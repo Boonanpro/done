@@ -259,9 +259,39 @@ export function ThumbPatterns({ roomId, currentId, liveDoc, link, compact, befor
     return () => window.removeEventListener('keydown', onKey, true);
   }, [link.videoId, currentId]);
 
+  // 案が増えて帯からはみ出しても全部押せるように（2026-11-29 本人「下の一覧を横スクロールできるようにして。じゃないと画像が増えた時に
+  // ＋や画像に選択できないものが出てくる」）。マウスのホイール（縦）でも横に流れる・今開いている案は見える所へ寄せる・＋は右端に留める
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max - 1)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  const shownCurrent = useRef<string | null>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || !currentId || shownCurrent.current === currentId) return;
+    const card = el.querySelector<HTMLElement>(`[data-thumb-pattern="${currentId}"]`);
+    if (!card) return;
+    shownCurrent.current = currentId;
+    const add = el.querySelector<HTMLElement>('[data-thumb-pattern-add-wrap]');
+    const pad = (add?.offsetWidth || 0) + 12;
+    const left = card.offsetLeft; // 帯が relative なので帯の中での位置
+    if (left < el.scrollLeft + 8) el.scrollTo({ left: Math.max(0, left - 12), behavior: 'smooth' });
+    else if (left + card.offsetWidth > el.scrollLeft + el.clientWidth - pad) el.scrollTo({ left: left + card.offsetWidth - el.clientWidth + pad, behavior: 'smooth' });
+  }, [currentId, items]);
+
   const cardW = compact ? 112 : 132;
   return (
-    <div ref={boxRef} className="flex shrink-0 items-end gap-2 overflow-x-auto px-3 py-2" data-thumb-patterns
+    <div ref={boxRef} className="relative flex shrink-0 items-end gap-2 overflow-x-auto px-3 py-2 [&::-webkit-scrollbar-thumb]:bg-muted-foreground/40 [&::-webkit-scrollbar-thumb:hover]:bg-muted-foreground/60" data-thumb-patterns
       onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}
       title="引きずって並べ替え・マウスを乗せて ← → で前後の案へ">
       <style>{'@keyframes thumbDanIn{from{opacity:0;transform:translateY(8px) scale(.85)}to{opacity:1;transform:none}}'}</style>
@@ -333,12 +363,14 @@ export function ThumbPatterns({ roomId, currentId, liveDoc, link, compact, befor
           </div>
         );
       })}
-      <div className="relative shrink-0 self-start" style={{ width: Math.round(cardW * 0.6) }}>
+      <div className="sticky right-0 z-10 shrink-0 self-stretch bg-background/90 pl-2 backdrop-blur-sm" data-thumb-pattern-add-wrap>
+      <div className="relative" style={{ width: Math.round(cardW * 0.6) }}>
         <button type="button" onClick={() => void add(null)} disabled={busy === 'add'} title="白紙の案を足す（複製は Ctrl+D か案の …）"
           className="flex w-full items-center justify-center rounded-md border-2 border-dashed border-border text-muted-foreground hover:border-sky-400 hover:text-sky-500"
           style={{ aspectRatio: '16 / 9' }} data-thumb-pattern-add>
           {busy === 'add' ? <Loader2 className="h-5 w-5 animate-spin" /> : <Plus className="h-5 w-5" />}
         </button>
+      </div>
       </div>
     </div>
   );
