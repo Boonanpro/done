@@ -153,7 +153,7 @@ def _place_on_lane(seq: dict[str, Any], kind: str, ts: float, te: float) -> dict
         _, t = _place_visual(seq, ts, te)
         return t
     for t in _tracks(seq):
-        if t.get("type") == kind and _span_free(t, ts, te):
+        if t.get("type") == kind and not (t.get("locked") or t.get("hidden") or t.get("muted")) and _span_free(t, ts, te):
             return t
     t = {"id": _new_id("lane_" + kind[0]), "type": kind, "clips": []}
     _tracks(seq).append(t)
@@ -1177,6 +1177,7 @@ def split_clip(seq: dict[str, Any], *, clip_id: str, at: float) -> dict[str, Any
         ts, te = _f(c.get("timeline_start")), _f(c.get("timeline_end"))
         rel = at - ts
         second = json.loads(json.dumps(c))
+        second["split_from"] = c["id"]
         second["id"] = _new_id("clip_ag_s")
         if new_link:
             second["link_id"] = new_link
@@ -1338,6 +1339,7 @@ def ripple_delete(seq: dict[str, Any], *, timeline_start: float, timeline_end: f
                     continue
                 if left and right:
                     second = json.loads(json.dumps(c))
+                    second["split_from"] = c["id"]
                     second["id"] = _new_id("clip_ag_s")
                     if c.get("link_id"):
                         second["link_id"] = new_links.setdefault(str(c["link_id"]), _new_id("lk_ag"))

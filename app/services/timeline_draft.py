@@ -292,6 +292,11 @@ def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False) -> 
             draft["sequence"].update(merged)
             if checkpoint and existing:
                 draft["baseline_problems"] = sorted(set(draft.get("baseline_problems", [])) | existing)
+        if live_seq != draft["sequence"]:
+            from app.services.visual_lane_layout import compact_draft
+            packing = compact_draft(draft, live_seq or {})
+            if not packing['ok']:
+                return {"ok": False, "conflict": False, "problems": [packing['error']]}
         # picture clips are stored in one form (サイズ・左右・上下・キーフレーム): whatever this draft
         # still holds in the old box form converts here — this work only, in place (the draft's
         # base hash below is taken after it)
