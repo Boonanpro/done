@@ -781,9 +781,17 @@ def _render_caption_overlays(
     )
     script = PROJECT_ROOT / "scripts" / "render_caption_pngs.py"
     cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    # Allow a second per sampled frame plus page setup for each caption. A short
+    # export keeps its old ceiling; a dense or animated one gets time to finish.
+    budget = 0.0
+    for item in items:
+        start = item.get("sample_start", item.get("start", 0))
+        end = item.get("sample_end", item.get("end", 0))
+        frames = item.get("frames") or max(1, math.ceil((end - start) * item.get("fps", 0)))
+        budget += 2 + frames
     result = subprocess.run(
         [sys.executable, str(script), str(spec_path)],
-        capture_output=True, text=True, timeout=600, creationflags=cflags,
+        capture_output=True, text=True, timeout=max(600, budget), creationflags=cflags,
     )
     if result.returncode != 0:
         raise RuntimeError(f"caption png render failed: {(result.stdout or '')[-400:]} | {(result.stderr or '')[-300:]}")
@@ -2068,77 +2076,44 @@ def _meta_has_audio(metadata: dict[str, Any], source_path: Any) -> bool:
         return False
 
 
-# A long timeline in ONE filtergraph opens a decoder per clip at once (a 17-minute video with
-# 1,361 clips stops with "Resource temporarily unavailable"). Above this size the export is
-# drawn in windows of about _EXPORT_WINDOW_SEC and joined; every picture clip lies wholly
-# inside one window, so each window draws exactly what the whole graph would.
+# Keep the number of simultaneous decoders bounded. Long logos and captions can
+# cross a boundary: trim_sequence carries their source and animation clocks on.
 _EXPORT_CHUNK_MIN_CLIPS = 150
-_EXPORT_WINDOW_SEC = 40.0
+_EXPORT_WINDOW_SEC = 12.0
 
 
 def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> list[tuple[float, float]]:
-    """[(start, end)] export windows. One window = the old single pass."""
-    tracks = [t for t in (sequence.get("tracks") or []) if isinstance(t, dict)]
-    n_clips = sum(len(t.get("clips") or []) for t in tracks)
-    base, z_items = _sequence_z_items(sequence)
+    tracks = [t for t in sequence.get("tracks", []) if isinstance(t, dict)]
+    base, _ = _sequence_z_items(sequence)
     if not base:
         return [(0.0, 0.0)]
-    end = float(base[-1].get("timeline_end") or 0)
-    if n_clips < _EXPORT_CHUNK_MIN_CLIPS or os.environ.get("DAN_EXPORT_SINGLE_PASS"):
-        return [(0.0, end)]
-    eps = 1e-3
-    # The base lane is concatenated, so a window may only start where it is contiguous from 0.
-    if abs(float(base[0].get("timeline_start") or 0)) > eps:
-        return [(0.0, end)]
-    spans = [(float(c.get("timeline_start") or 0), float(c.get("timeline_end") or 0)) for _, c in z_items]
-    spans += [(float(a.get("start") or 0), float(a.get("end") or (float(a.get("start") or 0) + 0.5)))
-              for a in _blur_annotations(instruction)]
-    spans.sort()
-    cuts: list[float] = []
-    for prev, clip in zip(base, base[1:]):
-        t = float(clip.get("timeline_start") or 0)
-        if abs(float(prev.get("timeline_end") or 0) - t) > eps:
-            return [(0.0, end)]  # a gap: the concat would not keep timeline time
-        cuts.append(t)
+    end = float(base[-1]["timeline_end"])
+    single = [(0.0, end)]
+    fps = _sequence_frame_rate(sequence)
+    if os.environ.get("DAN_EXPORT_SINGLE_PASS"):
+        return single
+    if sum(len(t.get("clips") or []) for t in tracks) < _EXPORT_CHUNK_MIN_CLIPS and end <= 120:
+        return single
+    # The base concat is continuous in frames (editor times may differ by a few ms).
+    at = 0
+    cuts = []
+    for clip in base:
+        start = float(clip.get("timeline_start") or 0)
+        if _frame_index(start, fps) != at:
+            return single
+        cuts.append(start)
+        at = _frame_index(float(clip["timeline_end"]), fps)
     import bisect
-    starts = [a for a, _ in spans]
-    # prefix max of span ends: "does any picture clip cross t" in O(log n)
-    ends_max: list[float] = []
-    m = float("-inf")
-    for _, b in spans:
-        m = max(m, b)
-        ends_max.append(m)
-    def crossed_fast(t: float) -> bool:
-        k = bisect.bisect_left(starts, t - eps)
-        return k > 0 and ends_max[k - 1] > t + eps
-    windows: list[tuple[float, float]] = []
-    w0 = 0.0
-    for t in cuts:
-        if t - w0 >= _EXPORT_WINDOW_SEC and end - t > _EXPORT_WINDOW_SEC / 4 and not crossed_fast(t):
-            windows.append((w0, t))
-            w0 = t
-    windows.append((w0, end))
+    windows = []
+    start = 0.0
+    while end - start > _EXPORT_WINDOW_SEC * 1.25:
+        target = start + _EXPORT_WINDOW_SEC
+        i = bisect.bisect_left(cuts, target)
+        stop = cuts[i] if i < len(cuts) and cuts[i] <= target + _EXPORT_WINDOW_SEC / 2 else round(target * fps) / fps
+        windows.append((start, stop))
+        start = stop
+    windows.append((start, end))
     return windows
-
-
-def _window_sequence(sequence: dict[str, Any], w0: float, w1: float, shift: float) -> dict[str, Any]:
-    """Picture lanes of one window, moved back by `shift` (the window's first frame time, so frame
-    indices move by a whole number), audio lanes left empty."""
-    eps = 1e-3
-    tracks = []
-    for t in sequence.get("tracks") or []:
-        if not isinstance(t, dict):
-            continue
-        clips = []
-        if t.get("type") != "audio":
-            for c in t.get("clips") or []:
-                if not isinstance(c, dict):
-                    continue
-                a, b = float(c.get("timeline_start") or 0), float(c.get("timeline_end") or 0)
-                if a >= w0 - eps and b <= w1 + eps and b > a:
-                    clips.append({**c, "timeline_start": a - shift, "timeline_end": b - shift})
-        tracks.append({**t, "clips": clips})
-    return {**sequence, "tracks": tracks, "duration": w1 - shift}
 
 
 def _export_audio_clips(sequence: dict[str, Any], assets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2316,6 +2291,7 @@ def _render_audio_window(room_id: str, sequence: dict[str, Any], w0: float, w1: 
 def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                              out_path: Path, windows: list[tuple[float, float]]) -> tuple[int, int, int] | None:
     from concurrent.futures import ThreadPoolExecutor
+    from app.services.sequence_window import trim_sequence
     timeline = instruction.get("timeline") if isinstance(instruction.get("timeline"), dict) else {}
     sequence = timeline["sequence"]
     assets = _assets_by_id(room_id)
@@ -2337,7 +2313,8 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
             en = float(a.get("end") or (st + 0.5))
             if en > w0 and st < w1:
                 anns.append({**a, "start": st - shift, "end": en - shift})
-        sub = {**instruction, "timeline": {**timeline, "sequence": _window_sequence(sequence, w0, w1, shift), "annotations": anns}}
+        window = trim_sequence(sequence, assets, _frame_index(w0, fps), _frame_index(w1, fps), fps)
+        sub = {**instruction, "timeline": {**timeline, "sequence": window, "annotations": anns}}
         # each window draws its captions into its own folder (the names are per-pass indices)
         scratch = parts / f"w{i:03d}"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -2360,7 +2337,13 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
         raise RuntimeError("区間の書き出しで描く物が見つかりませんでした")
     exe = _ffmpeg()
     vlist = parts / "video.txt"
-    vlist.write_text("".join(f"file '{parts / f'v{i:03d}.mp4'}'\n" for i in range(len(windows))), encoding="utf-8")
+    # MP4 container durations round up to milliseconds. Give the concat demuxer
+    # the frame-clock duration so rounding cannot accumulate across windows.
+    listing = []
+    for i, (w0, w1) in enumerate(windows):
+        frames = _frame_index(w1, fps) - _frame_index(w0, fps)
+        listing.append(f"file '{parts / f'v{i:03d}.mp4'}'\nduration {frames / fps:.9f}\n")
+    vlist.write_text("".join(listing), encoding="utf-8")
     cmd = [exe, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist)]
     if sound:
         alist = parts / "audio.txt"
@@ -3125,7 +3108,13 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     # conversion has nothing to drop or repeat (a stamp a hair early or late moved a cut by a frame).
     # One output format whatever the layers were (an RGBA overlay otherwise turns a window into
     # full-range yuvj420p, and joined windows of both kinds play back with the wrong brightness).
-    filters.append(f"[{video_out}]scale=out_range=tv,format=yuv420p,settb=1/{fps_filter},setpts=N[vgrid]")
+    # An overlay extending to the boundary can repeat the final base frame.
+    # Each joined segment owns exactly its window's number of frames.
+    segment_trim = ""
+    if segment:
+        frames = _frame_index(float(sequence["duration"]), timeline_fps)
+        segment_trim = f"tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},"
+    filters.append(f"[{video_out}]{segment_trim}scale=out_range=tv,format=yuv420p,settb=1/{fps_filter},setpts=N[vgrid]")
     video_out = "vgrid"
     maps = ["-map", f"[{video_out}]"]
     audio_args = ["-an"]

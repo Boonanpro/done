@@ -21,9 +21,11 @@ Because the route renders the SAME <CaptionLayer> as the live editor preview, th
 timeline. Prints one line per item: "OK ..." or "FAIL ...". Exit 0 if all succeeded.
 """
 import base64
+import bisect
 import json
 import math
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -44,8 +46,8 @@ def _dbg(msg: str) -> None:
         pass
 
 
-def payload_url(web_base: str, out_w: int, out_h: int, item: dict, time_val: float) -> str:
-    payload = {
+def caption_payload(out_w: int, out_h: int, item: dict, time_val: float) -> dict:
+    return {
         "outW": out_w,
         "outH": out_h,
         "time": float(time_val),
@@ -57,10 +59,6 @@ def payload_url(web_base: str, out_w: int, out_h: int, item: dict, time_val: flo
             "words": item.get("words") or [],
         }],
     }
-    # URL-SAFE base64: a '+' in a normal base64 query value is decoded as a space by the browser's
-    # URLSearchParams, corrupting any payload (e.g. kanji) whose base64 contains '+' or '/'.
-    raw = base64.urlsafe_b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
-    return f"{web_base.rstrip('/')}/caption-frame?p={raw}"
 
 
 def wait_for_caption(page):
@@ -69,6 +67,27 @@ def wait_for_caption(page):
     error = page.locator("body").get_attribute("data-caption-font-error")
     if error:
         raise RuntimeError(error)
+
+
+def reveal_boundaries(item: dict) -> list[float] | None:
+    """Times at which a typewriter PNG can change (same clock as CaptionLayer).
+    Include both word clocks to cover legacy words that the preview shifts to the
+    caption start. Extra boundaries only cost a screenshot."""
+    if (item.get("design") or {}).get("animation") != "typewriter":
+        return None
+    start, end = float(item["start"]), float(item["end"])
+    times = [start, end]
+    # CaptionLayer gates visibility by its nearest frame (the page defaults to 30fps).
+    times.extend((math.floor(t * 30 + 0.5) - 0.5) / 30 for t in (start, end))
+    words = item.get("words") or []
+    if words:
+        try:
+            starts = [float(word["start"]) for word in words]
+        except (KeyError, TypeError, ValueError):
+            return None
+        times.extend(starts)
+        times.extend(t + start - starts[0] for t in starts)
+    return sorted(times)
 
 
 def render_scene(page, web_base: str, out_w: int, out_h: int, item: dict) -> None:
@@ -114,9 +133,12 @@ def main() -> int:
     _dbg("starting playwright driver")
     with sync_playwright() as pw:
         _dbg("driver up; launching chromium (channel=chrome)")
-        browser = pw.chromium.launch(headless=True, channel="chrome")
+        browser = pw.chromium.launch(headless=True, channel="chrome", args=["--mute-audio"])
         _dbg("browser up; opening page")
         page = browser.new_page(viewport={"width": out_w, "height": out_h}, device_scale_factor=1)
+        page.goto(f"{web_base.rstrip('/')}/caption-frame", wait_until="domcontentloaded", timeout=30000)
+        wait_for_caption(page)
+        page.wait_for_function("() => typeof window.__setCaptionPayload === 'function'", timeout=15000)
         _dbg("page open; rendering items")
         for item in items:
             try:
@@ -136,26 +158,29 @@ def main() -> int:
                         n = max(1, round((end - start) * fps))
                     seq = Path(item["seq_dir"])
                     seq.mkdir(parents=True, exist_ok=True)
-                    page.goto(payload_url(web_base, out_w, out_h, item, start),
-                              wait_until="domcontentloaded", timeout=30000)
-                    wait_for_caption(page)
-                    page.wait_for_function("() => typeof window.__renderCaptionAt === 'function'", timeout=4000)
+                    page.evaluate("(p) => window.__setCaptionPayload(p)", caption_payload(out_w, out_h, item, start))
+                    boundaries = reveal_boundaries(item)
+                    previous_phase = previous_png = None
                     for f in range(n):
                         t = s0 + (f + 0.5) / fps  # sample mid-frame
-                        try:
+                        png = seq / f"{f:05d}.png"
+                        phase = bisect.bisect_right(boundaries, t) if boundaries is not None else f
+                        # Keep the image2 frame grid without repainting unchanged words.
+                        png.unlink(missing_ok=True)
+                        if phase == previous_phase and previous_png is not None:
+                            try:
+                                os.link(previous_png, png)
+                            except OSError:
+                                shutil.copyfile(previous_png, png)
+                        else:
                             page.evaluate("(t) => window.__renderCaptionAt(t)", t)
-                        except Exception:
-                            page.wait_for_timeout(16)
-                        page.screenshot(path=str(seq / f"{f:05d}.png"), omit_background=True, clip=clip)
+                            page.screenshot(path=str(png), omit_background=True, clip=clip)
+                            previous_phase, previous_png = phase, png
                     print(f"OK {seq} ({n} frames @ {fps}fps)")
                 else:
                     png = item["png"]
-                    page.goto(payload_url(web_base, out_w, out_h, item, float(item.get("time") or 0.0)),
-                              wait_until="domcontentloaded", timeout=30000)
-                    _dbg("goto done")
-                    wait_for_caption(page)
-                    page.wait_for_timeout(120)
-                    _dbg("ready; screenshotting")
+                    page.evaluate("(p) => window.__setCaptionPayload(p)",
+                                  caption_payload(out_w, out_h, item, float(item.get("time") or 0)))
                     Path(png).parent.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=png, omit_background=True, clip=clip)
                     _dbg("screenshot done")

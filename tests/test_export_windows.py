@@ -132,3 +132,34 @@ def test_cut_caption_keeps_its_animation_phase():
     assert abs(cut['_caption_sample'][0] - 2.0) < 1e-9 and abs(cut['_caption_at']) < 1e-9
     untouched = sw.trim_sequence(seq, {}, 0, 150, 30.0)['tracks'][0]['clips'][0]
     assert '_caption_span' not in untouched and untouched['timeline_start'] == 1.0
+
+
+def test_windowed_export_with_crossing_overlay_and_subframe_gap(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (64, 36))
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)
+    room = _with_pip(room)
+    room['no_register'] = True
+    seq = room['timeline']['sequence']
+    seq['tracks'][0]['clips'][3]['timeline_start'] += 0.002
+    assert len(r._export_windows(seq, room)) > 1
+    outputs = []
+    for path in (tmp_path / 'windowed', tmp_path / 'single'):
+        path.mkdir()
+        output = r._render_sequence_job('room', path.name, 'c', room, path)
+        outputs.append(_frames(Path(output['output_path'])))
+        monkeypatch.setenv('DAN_EXPORT_SINGLE_PASS', '1')
+    assert outputs[0].shape == outputs[1].shape == (90, 36, 64)
+    assert np.abs(outputs[0] - outputs[1]).mean((1, 2)).max() < 2
+
+
+def test_whole_caption_in_later_window_uses_original_word_clock():
+    from app.services.sequence_window import trim_sequence
+    clip = {'text': '前半後半', 'timeline_start': 62, 'timeline_end': 65,
+            'words': [{'text': '前半', 'start': 62}, {'text': '後半', 'start': 63.5}]}
+    seq = {'tracks': [{'type': 'caption', 'clips': [clip]}]}
+    local = trim_sequence(seq, {}, 60 * FPS, 70 * FPS, FPS)['tracks'][0]['clips'][0]
+    assert local['_caption_span'] == [62, 65]
+    assert local['_caption_sample'] == [62, 65]
+    assert local['_caption_at'] == 2
+    assert local['words'] == clip['words']
