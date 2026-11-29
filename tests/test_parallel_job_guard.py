@@ -23,19 +23,21 @@ import job_tool_hook  # noqa: E402
 
 
 class HookTests(unittest.TestCase):
-    def test_background_agent_and_wakeup_are_refused_in_a_job_only(self):
+    def test_background_agent_and_wakeup_are_refused_at_their_actual_lifetime_boundary(self):
         job = {'DAN_COMMAND_JOB_ID': 'j1'}
         self.assertIn('前面', job_tool_hook.decide('Agent', {'run_in_background': True}, job))
         self.assertIn('眠れません', job_tool_hook.decide('ScheduleWakeup', {'delaySeconds': 1800}, job))
         self.assertIn('前面', job_tool_hook.decide('Agent', {'prompt': 'x'}, job))  # left out = background now
         self.assertEqual('', job_tool_hook.decide('Agent', {'run_in_background': False}, job))
         self.assertEqual('', job_tool_hook.decide('Bash', {'command': 'ls'}, job))
-        room = {'DAN_LOCK_OWNER': 'room:r1'}   # a chat room keeps its input open: nothing is refused there
-        self.assertEqual('', job_tool_hook.decide('Agent', {'run_in_background': True}, room))
+        room = {'DAN_LOCK_OWNER': 'room:r1'}
+        self.assertTrue(job_tool_hook.decide('Agent', {'run_in_background': True}, room))
+        self.assertTrue(job_tool_hook.decide('Agent', {}, room))
+        self.assertEqual('', job_tool_hook.decide('Agent', {'run_in_background': False}, room))
         self.assertEqual('', job_tool_hook.decide('ScheduleWakeup', {}, room))
 
     def test_hook_process_answers_claude_code(self):
-        env = {k: v for k, v in os.environ.items() if k != 'DAN_COMMAND_JOB_ID'}
+        env = {k: v for k, v in os.environ.items() if k not in {'DAN_COMMAND_JOB_ID', 'DAN_ROOM_ID', 'DAN_LOCK_OWNER'}}
         call = json.dumps({'tool_name': 'Agent', 'tool_input': {'run_in_background': True, 'prompt': 'x'}})
         out = subprocess.run([sys.executable, str(HOOK)], input=call, capture_output=True, text=True,
                              env={**env, 'DAN_COMMAND_JOB_ID': 'j1'})
