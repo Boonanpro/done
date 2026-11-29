@@ -45,7 +45,7 @@ def test_blocks_once_then_passes(tmp_path):
     tr.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "<latest_user_message>どうなった？</latest_user_message>"}},
                              ensure_ascii=False) + "\n", encoding="utf-8")
     body = {"hook_event_name": "Stop", "session_id": "s1", "transcript_path": str(tr),
-            "last_assistant_message": "直しました。終わったら知らせます。"}
+            "last_assistant_message": "作業は反映待ちです。"}
     first = _run({**body, "_dir": tmp_path})
     assert json.loads(first)["decision"] == "block" and "返事の全部" in json.loads(first)["reason"]
     assert _run({**body, "_dir": tmp_path}) == ""                     # 同じ返事は2回止めない

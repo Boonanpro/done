@@ -10,8 +10,8 @@ working, slept again, and the owner's words could no longer reach it. A job's wo
 foreground (one at a time, their answer comes back in the same turn) and never sleeps.
 2026-11-05 (台本の添削学習 44b86591): Claude Code now starts an Agent in the background when run_in_background is left
 out, so an Agent call without it went through this hook, the turn ended and the job failed with an empty answer. A job's
-Agent call must say run_in_background: false. Chat rooms (no job id) keep their
-input open between turns and are not touched.
+Agent call must say run_in_background: false. Room workers also exit or rotate when a turn ends.
+A detached Agent in a chat room has no delivery path to the owner (2026-11-29).
 """
 import json
 import os
@@ -26,6 +26,12 @@ WAKEUP = ('並行作業では ScheduleWakeup で眠れません。眠った時�
 def decide(tool_name, tool_input, env):
     """The denial reason for this call, or '' when it may go ahead."""
     if not env.get('DAN_COMMAND_JOB_ID'):
+        if (tool_name == 'Agent' and (tool_input or {}).get('run_in_background') is not False
+                and (env.get('DAN_ROOM_ID') or env.get('DAN_LOCK_OWNER', '').startswith('room:'))):
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from app.services import prompt_store
+            return prompt_store.text('chat/continue-work')
         return ''
     if tool_name == 'ScheduleWakeup':
         return WAKEUP

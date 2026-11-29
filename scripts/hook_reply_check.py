@@ -26,9 +26,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+from app.agent.reply_text import is_keep_reply, resolve_reply
+from reply_continuation import backed, clauses
+
 STORE = Path(os.environ.get("DAN_REPLY_CHECK_DIR") or (ROOT / ".data" / "reply_check"))
 QUIET = "WATCH_NO_CHANGE"
-KEEP_MARK = "REPLY_UNCHANGED"   # app/agent/reply_text.py: 止められる前に書いた返事がそのまま届く印
 
 
 def strip(text: str) -> str:
@@ -172,8 +176,8 @@ def owner_words(path: str) -> str:
     return "" if "<runtime_system_context>" in last else last[-4000:]
 
 
-def last_text(path: str) -> str:
-    text = ""
+def last_text(path: str, keep: bool = False) -> str:
+    parts = []
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -184,17 +188,18 @@ def last_text(path: str) -> str:
                 msg = row.get("message") or row.get("payload") or {}
                 if isinstance(msg, dict) and (row.get("type") == "assistant" or msg.get("role") == "assistant"):
                     t = _text_of(msg.get("content"))
-                    if t.strip() and KEEP_MARK not in t:
-                        text = t
+                    if t.strip():
+                        parts.append(t)
     except OSError:
         pass
-    return text
+    if not parts:
+        return ""
+    return resolve_reply("REPLY_UNCHANGED" if keep else parts[-1], parts)
 
 
 def reason(hits: list[dict]) -> str:
     """止めた理由。Codex の橋渡しは理由を600字で切るので、いちばん大事な「全部をもう一度書く」を先に置き、短く保つ。"""
-    if any(hit['id'] == 'start-only' for hit in hits):
-        sys.path.insert(0, str(ROOT))
+    if any(hit['id'] in ('start-only', 'unsupported-continuation') for hit in hits):
         from app.services import prompt_store
         return prompt_store.text('chat/continue-work')
     head = ("[返事の点検] この後に書く文だけがみきさんに届く。下の所を直した返事の全部を、前置きなしでもう一度書いて終えること"
@@ -225,15 +230,18 @@ def main() -> int:
         return 0
     path = payload.get("transcript_path") or ""
     message = payload.get("last_assistant_message") or (last_text(path) if path else "")
-    if KEEP_MARK in message and path:   # 印だけなら、本人に届くのは止められる前の返事。その返事を点検する
-        message = last_text(path)
+    keeping = is_keep_reply(message)
+    if keeping:
+        message = last_text(path, keep=True) if path else ""
     hits = check(message, owner_words(path) if path else "")
+    if (keeping and not message) or not backed(clauses(strip(message)), os.environ.get("DAN_ROOM_ID")):
+        hits.append({"id": "unsupported-continuation"})
     if payload.get("stop_hook_active"):
-        hits = [h for h in hits if h['id'] == 'local-delivery-link']
+        hits = [h for h in hits if h['id'] in ('local-delivery-link', 'unsupported-continuation')]
     if not hits:
         return 0
     session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])
-    if not any(h["id"] in {"local-delivery-link", "start-only"} for h in hits) and blocked_before(session, hashlib.sha1(message.encode("utf-8")).hexdigest()[:16]):
+    if not any(h["id"] in {"local-delivery-link", "start-only", "unsupported-continuation"} for h in hits) and blocked_before(session, hashlib.sha1(message.encode("utf-8")).hexdigest()[:16]):
         return 0
     sys.stdout.write(json.dumps({"decision": "block", "reason": reason(hits)}, ensure_ascii=False))
     sys.stdout.flush()
