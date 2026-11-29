@@ -69,6 +69,7 @@ import { isRetiredFont } from './adobe-fonts';
 import { CaptionEditContext, moveWordStyles, styleWords, type WordLook, type WordRange } from './caption-word-edit';
 import { CaptionLayer, type RenderCaption } from './caption-layer';
 import { applyOwnStep, rebaseSequence, type HistSnapshot, type HistStep } from './undo-history';
+import { retimeCaptionCuts } from './caption-cut-timing';
 import { closeMainGaps, insertPoints, mainGapAt, mainLayerOf, riderIds, rippleDeleteMain, rippleMoveGroups, rippleTrim } from './ripple-edit';
 import { applyRoll, applySlide, applySlip, editPoints, multiTrimMoved, insertBlock, overwriteMoved, resolveFree, selectionRoll, touchingNeighbor, trimRoom, withPartners, type Placement } from './timeline-ops';
 
@@ -2145,7 +2146,7 @@ export function VideoReviewEditor({
       });
       setSelectedSequenceClipId(freeze.id);
       setSelectedSequenceClipIds([freeze.id]);
-      return { ...current, tracks: nextTracks };
+      return retimeCaptionCuts(current, { ...current, tracks: nextTracks });
     });
     setAnnotations((prev) => {
       const out: ReviewAnnotation[] = [];
@@ -2802,7 +2803,7 @@ export function VideoReviewEditor({
         const rest = new Set(Array.from(want).filter((id) => !isMainId(id) && !allNow.some((c) => c.id === id && c.link_id && mainLinks.has(c.link_id))));
         const pruned = rest.size ? { ...editSequence, tracks: (editSequence.tracks || []).map((t) => ({ ...t, clips: (t.clips || []).filter((c) => !rest.has(c.id)) })) } : editSequence;
         const res = rippleDeleteMain(pruned, annotations, mainIds);
-        setEditSequence(res.seq);
+        setEditSequence(retimeCaptionCuts(editSequence, res.seq));
         setAnnotations(res.anns);
         clearSelection();
         return;
@@ -2842,7 +2843,7 @@ export function VideoReviewEditor({
         return { ...track, clips: out };
       });
       const nextDuration = Math.max(0, ...tracks.flatMap((t) => (t.clips || []).map((c) => c.timeline_end || 0)));
-      return { ...current, duration: Number(nextDuration.toFixed(3)), tracks };
+      return retimeCaptionCuts(current, { ...current, duration: Number(nextDuration.toFixed(3)), tracks });
     });
     clearSelection();
   }, [clearSelection, deleteSelected, linkAV, selectedSequenceClipId, selectedSequenceClipIds, rippleOn, mainLayer, editSequence, annotations]);
@@ -2862,7 +2863,7 @@ export function VideoReviewEditor({
     setPlaying(false);
     const d = which === 'start' ? t - head.timeline_start : t - head.timeline_end;
     const res = rippleTrim(editSequence, annotations, ids, which, d, lanesNow, mainLayer);
-    setEditSequence(res.seq);
+    setEditSequence(retimeCaptionCuts(editSequence, res.seq));
     setAnnotations(res.anns);
     // Q は頭を詰めたので、赤線をつなぎ目（クリップの頭）へ戻す
     if (which === 'start') seekTimeline(head.timeline_start);
@@ -2873,7 +2874,7 @@ export function VideoReviewEditor({
     if (!editSequence || mainLayer === null) return;
     const res = closeMainGaps(editSequence, annotations, computeClipLanes(editSequence.tracks || []), mainLayer, only);
     if (res.closed <= 0) { toast.message('メインの段に隙間はありません'); return; }
-    setEditSequence(res.seq);
+    setEditSequence(retimeCaptionCuts(editSequence, res.seq));
     setAnnotations(res.anns);
   }, [annotations, editSequence, mainLayer]);
 
@@ -2926,7 +2927,7 @@ export function VideoReviewEditor({
         return { ...track, clips: out };
       });
       if (cut === 0) return current;
-      return { ...current, tracks };
+      return retimeCaptionCuts(current, { ...current, tracks });
     });
   }, [linkAV, nativeShell, nativeSend]);
 
@@ -3028,7 +3029,7 @@ export function VideoReviewEditor({
     for (const c of cs) moved.set(c.id, { timeline_start: r(c.timeline_start + d), timeline_end: r(c.timeline_end + d) });
     const map = moved as unknown as Map<string, Record<string, unknown>>;
     const placed = overwrite ? map : resolveFree(editSequence, map, clipLanes, { locked: lockedLanes, extra: annPlacements });
-    setEditSequence(overwriteMoved(editSequence, placed, clipLanes) as EditSequence);
+    setEditSequence(retimeCaptionCuts(editSequence, overwriteMoved(editSequence, placed, clipLanes) as EditSequence));
   }, [editSequence, selectedClipIdList, isLockedClip, linkAV, clipLanes, mainLayer, fps, annPlacements, allSequenceClips, lockedLanes]);
 
   // Alt+↑/↓: 選んだクリップを1つ上・下の段へ（空いている段まで。一番上より上は新しい段）
@@ -3058,7 +3059,7 @@ export function VideoReviewEditor({
       obst.push({ id: c.id, zone: l.zone, layer: L, start: c.timeline_start, end: c.timeline_end });
     }
     if (!moved.size) { toast.message('その向きに空いている段がありません'); return; }
-    setEditSequence(overwriteMoved(editSequence, moved as unknown as Map<string, Record<string, unknown>>, clipLanes) as EditSequence);
+    setEditSequence(retimeCaptionCuts(editSequence, overwriteMoved(editSequence, moved as unknown as Map<string, Record<string, unknown>>, clipLanes) as EditSequence));
   }, [editSequence, selectedClipIdList, isLockedClip, allSequenceClips, clipLanes, annPlacements, lockedLanes]);
 
   // ↑/↓: 前・次のつなぎ目（クリップの頭と終わり）へ
@@ -4348,7 +4349,7 @@ export function VideoReviewEditor({
   // middle (DaVinci/Premiere overwrite). The overlap-aware target lookup lets several moved
   // clips on one lane each overwrite their own neighbour.
   const commitMovedSet = useCallback((snap: EditSequence, moved: Map<string, Partial<SequenceClip>>) => {
-    setEditSequence(overwriteMoved(snap, moved as Map<string, Partial<SequenceClip> & Record<string, unknown>>, computeClipLanes(snap.tracks || [])) as EditSequence);
+    setEditSequence(retimeCaptionCuts(snap, overwriteMoved(snap, moved as Map<string, Partial<SequenceClip> & Record<string, unknown>>, computeClipLanes(snap.tracks || [])) as EditSequence));
   }, []);
   // 動かしたクリップを置く。Ctrl/⌘ を押していなければ、重なる相手を消さずに空いている段へ逃がす（Final Cut と同じ）。
   // fixed は段を変えないクリップ（端を伸ばしているクリップ）。2026-11-25 本人「置いただけで下にあった映像や音声が消滅する」
@@ -4492,7 +4493,7 @@ export function VideoReviewEditor({
       anns = [...anns, ...copies];
       annIds.push(...copies.map((a) => a.id));
     }
-    return { clipIds: newClipIds, annIds, seq: nextSeq, anns };
+    return { clipIds: newClipIds, annIds, seq: baseSeq && nextSeq ? retimeCaptionCuts(baseSeq, nextSeq) : nextSeq, anns };
   }, []);
 
   // 写しを置いて、写しを選んだ状態にする。置いた写しの id と、置いた後の形を返す。
@@ -4902,11 +4903,11 @@ export function VideoReviewEditor({
           const edge = sequenceClipDrag.mode === 'end' ? sequenceClipDrag.originalTimelineEnd : sequenceClipDrag.originalTimelineStart;
           if (snapEnabled && Math.abs(edge + d - liveTimeRef.current) < snapTolR) d = liveTimeRef.current - edge;
           d = clamp(d, td.room.minStart, td.room.maxEnd);
-          setEditSequence(applyRoll(td.snap, td.prevIds, td.nextIds, d, durOf).seq);
+          setEditSequence(retimeCaptionCuts(td.snap, applyRoll(td.snap, td.prevIds, td.nextIds, d, durOf).seq));
         } else if (td.tool === 'slip') {
-          setEditSequence(applySlip(td.snap, td.ids, d, durOf).seq);
+          setEditSequence(retimeCaptionCuts(td.snap, applySlip(td.snap, td.ids, d, durOf).seq));
         } else {
-          setEditSequence(applySlide(td.snap, td.ids, td.prevIds, td.nextIds, d, durOf, td.room).seq);
+          setEditSequence(retimeCaptionCuts(td.snap, applySlide(td.snap, td.ids, td.prevIds, td.nextIds, d, durOf, td.room).seq));
         }
         return;
       }
@@ -4981,7 +4982,7 @@ export function VideoReviewEditor({
             }
           }
           (rip as { applied?: boolean }).applied = true;
-          setEditSequence(res.seq);
+          setEditSequence(retimeCaptionCuts(ripSnap, res.seq));
           setAnnotations(res.anns);
           return;
         }
