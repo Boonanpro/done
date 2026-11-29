@@ -53,7 +53,7 @@ def trim_sequence(sequence: dict[str, Any], assets: dict[str, dict[str, Any]],
                 cut["timeline_start"] = (na - k0) / fps
                 cut["timeline_end"] = (nb - k0) / fps
                 rel = (na - fa) / fps
-                if str(clip.get("text") or "").strip() and (na > fa or nb < fb):
+                if str(clip.get("text") or "").strip() and (k0 or nb < fb):
                     # The caption keeps its own start/end so an animation is in the same phase,
                     # and its drawings stay on the export's grid (frame i drawn at
                     # a + (i + 0.5) / F, shown from a + i / F); only the drawn part changes.
