@@ -142,11 +142,17 @@ export type CaptionSpan = {
 
 export type CaptionShadow = { color?: string; blur?: number; dx?: number; dy?: number; repeat?: number };
 
-// The CSS filter for a caption shadow (repeat = the same drop-shadow stacked 1..6 times).
+export function captionShadowSettings(s: CaptionShadow, fs: number) {
+  return {
+    dx: num(s.dx, 0), dy: num(s.dy, Math.round(fs * 0.06)),
+    blur: num(s.blur, Math.round(fs * 0.12)), color: s.color || 'rgba(0,0,0,0.55)',
+    repeat: Math.max(1, Math.min(6, Math.round(num(s.repeat, 1)))),
+  };
+}
+
 export function captionShadowFilter(s: CaptionShadow, fs: number): string {
-  const one = `drop-shadow(${num(s.dx, 0)}px ${num(s.dy, Math.round(fs * 0.06))}px ${num(s.blur, Math.round(fs * 0.12))}px ${s.color || 'rgba(0,0,0,0.55)'})`;
-  const n = Math.max(1, Math.min(6, Math.round(num(s.repeat, 1))));
-  return Array(n).fill(one).join(' ');
+  const { dx, dy, blur, color, repeat } = captionShadowSettings(s, fs);
+  return Array(repeat).fill(`drop-shadow(${dx}px ${dy}px ${blur}px ${color})`).join(' ');
 }
 
 // Font size in output pixels for a design (base = outH * 0.052).
