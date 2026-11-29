@@ -1,20 +1,33 @@
 'use client';
 
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { CaptionEditContext, type CaptionEdit } from './caption-word-edit';
 import { HEADING_FONTS, loadHeadingKit } from './adobe-fonts';
 import { revealTokens } from './caption-reveal';
 import type { CSSProperties } from 'react';
 import {
   CAPTION_FONT_FACE_CSS,
-  type CaptionDesign, type CaptionSpan, captionFont,
+  type CaptionDesign, type CaptionShadow, type CaptionSpan, captionFont,
   captionAnchorStyle,
   captionBoxStyle,
-  captionFontPx, captionShadowFilter, captionShadowPerRun,
+  captionFontPx, captionShadowSettings, captionShadowPerRun,
   captionTextStyle, captionStrokeColor, outlinePercent,
   easeOut,
   popScale,
 } from './caption-design';
+
+// The foreground controls wrapping, selection and editing. The decoration copies
+// have the same line box but never receive pointer events or a caret.
+const CAPTION_PAINT_CSS = `
+  [data-caption-paint="shadow"], [data-caption-paint="stroke"] {
+    position: absolute; inset: 0; pointer-events: none; user-select: none;
+  }
+  [data-caption-paint="stroke"], [data-caption-paint="stroke"] * {
+    -webkit-text-fill-color: transparent !important; background-image: none !important;
+  }
+  [data-caption-paint="fill"] { position: relative; }
+  [data-caption-paint="fill"] * { -webkit-text-stroke-width: 0 !important; }
+`;
 
 export type CaptionWord = { text: string; start: number; end: number };
 
@@ -88,13 +101,33 @@ function spanAt(spans: ColorSpan[] | undefined, idx: number): ColorSpan | undefi
   return undefined;
 }
 // 範囲の大きさ: 行の他の文字に対する倍率（強調の言葉だけ大きく）
-// shadow: 言葉ごとに影を描く時の、この字幕の影（sp に影が無い文字に使う）
-type RunShadow = { base?: string; fs: number };
-function spanStyle(sp: ColorSpan | undefined, shadow?: RunShadow): CSSProperties | undefined {
-  const runFilter = shadow ? (sp?.shadow ? captionShadowFilter(sp.shadow, shadow.fs) : shadow.base) : undefined;
-  if (!sp) return runFilter ? { filter: runFilter } : undefined;
-  const st: CSSProperties = {};
-  if (runFilter) st.filter = runFilter;
+type ShadowFilters = Map<CaptionShadow, string>;
+
+// Only the shadow is needed here. Merge each new drop behind the previous silhouette
+// to seed the next drop, then return the drops without the source glyph.
+function WordShadow({ id, shadow, fs }: { id: string; shadow: CaptionShadow; fs: number }) {
+  const { dx, dy, blur, color, repeat } = captionShadowSettings(shadow, fs);
+  const drops = Array.from({ length: repeat }, (_, i) => i);
+  return <filter id={id} x="-200%" y="-200%" width="500%" height="500%" colorInterpolationFilters="sRGB">
+    {drops.map(i => <Fragment key={i}>
+      <feGaussianBlur in={i ? 'silhouette' : 'SourceAlpha'} stdDeviation={blur} />
+      <feOffset dx={dx} dy={dy} result="offset" />
+      <feFlood floodColor={color} />
+      <feComposite in2="offset" operator="in" result={`drop${i}`} />
+      {i < repeat - 1 && <feMerge result="silhouette">
+        <feMergeNode in={`drop${i}`} /><feMergeNode in={i ? 'silhouette' : 'SourceAlpha'} />
+      </feMerge>}
+    </Fragment>)}
+    <feMerge>{drops.slice().reverse().map(i => <feMergeNode key={i} in={`drop${i}`} />)}</feMerge>
+  </filter>;
+}
+
+function spanStyle(sp: ColorSpan | undefined, filters?: ShadowFilters, baseShadow?: CaptionShadow): CSSProperties | undefined {
+  const shadow = sp?.shadow ?? baseShadow;
+  const id = shadow && filters?.get(shadow);
+  const effect = filters ? (id ? { filter: `url(#${id})` } : { opacity: 0 }) : undefined;
+  if (!sp) return effect;
+  const st: CSSProperties = { ...effect };
   if (sp.color) { st.color = sp.color; st.WebkitTextFillColor = sp.color; }
   if (sp.font) {
     const font = captionFont(sp.font);
@@ -117,7 +150,7 @@ function spanStyle(sp: ColorSpan | undefined, shadow?: RunShadow): CSSProperties
 
 // テキストをスパン境界で分割し、色付き区間を <span> で包む。gradient 使用時は
 // WebkitTextFillColor が transparent になっているため両方上書きする。
-function textRuns(text: string, spans: ColorSpan[] = [], offset = 0, shadow?: RunShadow) {
+function textRuns(text: string, spans: ColorSpan[] = [], offset = 0, filters?: ShadowFilters, baseShadow?: CaptionShadow) {
   const limit = offset + text.length;
   const cuts = new Set([offset, limit]);
   for (const span of spans) {
@@ -126,13 +159,13 @@ function textRuns(text: string, spans: ColorSpan[] = [], offset = 0, shadow?: Ru
   }
   const points = [...cuts].sort((a, b) => a - b);
   return points.slice(0, -1).map((start, i) => ({
-    start, text: text.slice(start - offset, points[i + 1] - offset), style: spanStyle(spanAt(spans, start), shadow),
+    start, text: text.slice(start - offset, points[i + 1] - offset), style: spanStyle(spanAt(spans, start), filters, baseShadow),
   }));
 }
 
-function renderSpanned(text: string, spans?: ColorSpan[], offset = 0, highlight?: string, shadow?: RunShadow) {
+function renderSpanned(text: string, spans?: ColorSpan[], offset = 0, highlight?: string, filters?: ShadowFilters, baseShadow?: CaptionShadow) {
   if (!spans?.length) return text;
-  return textRuns(text, spans, offset, shadow).map(run =>
+  return textRuns(text, spans, offset, filters, baseShadow).map(run =>
     run.style ? <span key={run.start} style={highlight ? { ...run.style, color: highlight, WebkitTextFillColor: highlight } : run.style}>{run.text}</span> : run.text);
 }
 
@@ -161,7 +194,7 @@ function textPoint(el: HTMLElement, offset: number): [Node, number] {
 
 // The browser owns the live DOM (and IME composition). Repaint style runs on a
 // committed change, retaining both ends of a backwards or forwards selection.
-function EditableCaption({ cap, style, edit, shadow }: { cap: RenderCaption; style: CSSProperties; edit: CaptionEdit; shadow?: RunShadow }) {
+function EditableCaption({ cap, style, edit }: { cap: RenderCaption; style: CSSProperties; edit: CaptionEdit }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const composing = useRef(false);
   const point = useRef(edit.point);
@@ -172,7 +205,7 @@ function EditableCaption({ cap, style, edit, shadow }: { cap: RenderCaption; sty
     const caret = pendingCaret.current;
     pendingCaret.current = null;
     const selection = caret == null ? offsets(el) : [caret, caret];
-    const children: Node[] = textRuns(cap.text, cap.design?.colorSpans, 0, shadow).map(run => {
+    const children: Node[] = textRuns(cap.text, cap.design?.colorSpans).map(run => {
       if (!run.style) return document.createTextNode(run.text);
       const span = document.createElement('span');
       span.textContent = run.text;
@@ -189,7 +222,7 @@ function EditableCaption({ cap, style, edit, shadow }: { cap: RenderCaption; sty
     if (selection && document.activeElement === el) {
       window.getSelection()?.setBaseAndExtent(...textPoint(el, selection[0]), ...textPoint(el, selection[1]));
     }
-  }, [cap.text, cap.design?.colorSpans, shadow?.base, shadow?.fs]);
+  }, [cap.text, cap.design?.colorSpans]);
   useLayoutEffect(() => {
     const el = ref.current!;
     el.focus({ preventScroll: true });
@@ -285,9 +318,16 @@ function SingleCaption({ cap, time, outW, outH }: { cap: RenderCaption; time: nu
   const highlight = design.highlightColor || '#ffe14d';
   const hlScale = num(design.highlightScale, 1.12);
   const colorSpans = design.colorSpans;
-  const runShadow: RunShadow | undefined = captionShadowPerRun(design)
-    ? { base: design.shadow ? captionShadowFilter(design.shadow, captionFontPx(design, outH)) : undefined, fs: captionFontPx(design, outH) }
-    : undefined;
+  const filterPrefix = useId();
+  const shadowFilters = useMemo(() => {
+    if (!captionShadowPerRun(design)) return undefined;
+    const filters: ShadowFilters = new Map();
+    for (const shadow of [design.shadow, ...(colorSpans || []).map(sp => sp.shadow)]) {
+      if (shadow && !filters.has(shadow)) filters.set(shadow, `${filterPrefix}-${filters.size}`);
+    }
+    return filters;
+  }, [design.shadow, design.bg, colorSpans, filterPrefix]);
+  const hasStroke = num(design.outlineWidth, 1) > 0 || colorSpans?.some(sp => Number(sp.outlineWidth) > 0);
   // トークン先頭の文字インデックス（範囲色をトークン単位に対応付ける）。Whisper 語は
   // 空白がトークンに含まれないことがあるので progressive indexOf で照合する
   const tokenOffsets = useMemo(() => {
@@ -301,60 +341,68 @@ function SingleCaption({ cap, time, outW, outH }: { cap: RenderCaption; time: nu
     });
   }, [tokens, cap.text]);
 
-  let content: React.ReactNode;
-  if (edit && edit.id === cap.id) {
-    content = <EditableCaption cap={cap} style={textStyle} edit={edit} shadow={runShadow} />;
-  } else if (tokens) {
-    content = (
-      <p style={textStyle}>
-        {tokens.map((tok, i) => {
-          const spoken = time >= tok.end;
-          const activeWord = time >= tok.start && time < tok.end;
-          const offset = tokenOffsets?.[i] ?? 0;
-          const runs = renderSpanned(tok.text, colorSpans, offset, anim === 'karaoke' && activeWord ? highlight : undefined, runShadow);
-          if (anim === 'typewriter') {
-            // reveal: hide tokens not yet reached (keep layout stable via visibility)
-            const shown = time >= tok.start;
-            return (
-              <span
-                key={i}
-                style={{
-                  visibility: shown ? 'visible' : 'hidden',
-                }}
-              >
-                {runs}
-              </span>
-            );
-          }
-          // karaoke: dim upcoming words, highlight the one being spoken
-          const col = activeWord ? highlight : undefined;
-          return (
-            <span
-              key={i}
-              style={{
-                display: 'inline-block',
-                color: col,
-                WebkitTextFillColor: col,
-                opacity: spoken || activeWord ? 1 : 0.45,
-                transform: activeWord ? `scale(${hlScale})` : undefined,
-                transition: 'none',
-              }}
-            >
-              {runs}
-            </span>
-          );
-        })}
-      </p>
-    );
-  } else {
-    content = <p style={textStyle}>{renderSpanned(cap.text, colorSpans, 0, undefined, runShadow)}</p>;
+  const editing = edit && edit.id === cap.id;
+  function letters(filters?: ShadowFilters) {
+    if (!tokens || editing) return renderSpanned(cap.text, colorSpans, 0, undefined, filters, design.shadow);
+    return tokens.map((tok, i) => {
+      const spoken = time >= tok.end;
+      const activeWord = time >= tok.start && time < tok.end;
+      const offset = tokenOffsets?.[i] ?? 0;
+      const runs = renderSpanned(tok.text, colorSpans, offset, anim === 'karaoke' && activeWord ? highlight : undefined, filters, design.shadow);
+      if (anim === 'typewriter') {
+        // reveal: hide tokens not yet reached (keep layout stable via visibility)
+        const shown = time >= tok.start;
+        return (
+          <span
+            key={i}
+            style={{
+              visibility: shown ? 'visible' : 'hidden',
+            }}
+          >
+            {runs}
+          </span>
+        );
+      }
+      // karaoke: dim upcoming words, highlight the one being spoken
+      const col = activeWord ? highlight : undefined;
+      return (
+        <span
+          key={i}
+          style={{
+            display: 'inline-block',
+            color: col,
+            WebkitTextFillColor: col,
+            opacity: spoken || activeWord ? 1 : 0.45,
+            transform: activeWord ? `scale(${hlScale})` : undefined,
+            transition: 'none',
+          }}
+        >
+          {runs}
+        </span>
+      );
+    });
   }
 
   const motion = captionMotionAt(cap,time);
   return (
     <div style={{position:'absolute',inset:0,transformOrigin:'0 0',transform:`translate(${motion.x*outW}px,${motion.y*outH}px) scale(${motion.w},${motion.h})`,opacity:cap.opacity??1}}>
       <div style={captionAnchorStyle(design, outH)}>
-        <div data-caption-id={cap.id || undefined} style={boxStyle}>{content}</div>
+        <div data-caption-id={cap.id || undefined} style={boxStyle}>
+          <div style={{ position: 'relative' }}>
+            {shadowFilters && <>
+              <svg aria-hidden width="0" height="0" style={{ position: 'absolute' }}>
+                <defs>{[...shadowFilters].map(([shadow, id]) =>
+                  <WordShadow key={id} id={id} shadow={shadow} fs={captionFontPx(design, outH)} />)}</defs>
+              </svg>
+              <p aria-hidden data-caption-paint="shadow" style={design.gradient ? { ...textStyle, backgroundImage: 'none', color: 'black' } : textStyle}>{letters(shadowFilters)}</p>
+            </>}
+            {hasStroke && <p aria-hidden data-caption-paint="stroke" style={textStyle}>{letters()}</p>}
+            <div data-caption-paint="fill">
+              {editing ? <EditableCaption cap={cap} style={textStyle} edit={edit} />
+                : <p style={textStyle}>{letters()}</p>}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -396,7 +444,7 @@ export function CaptionLayer({
 
   return (
     <div style={{ position: 'relative', width: outW, height: outH, overflow: 'hidden', pointerEvents: 'none' }}>
-      <style>{CAPTION_FONT_FACE_CSS}{editingId && '::highlight(caption-selection){background-color:rgba(50,145,255,.42)}'}</style>
+      <style>{CAPTION_FONT_FACE_CSS + CAPTION_PAINT_CSS + (editingId ? '::highlight(caption-selection){background-color:rgba(50,145,255,.42)}' : '')}</style>
       {actives.map((cap, i) => (
         <SingleCaption key={cap.id || i} cap={cap} time={time} outW={outW} outH={outH} />
       ))}
