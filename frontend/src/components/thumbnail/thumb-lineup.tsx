@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, MousePointer2, Pencil, Star } from 'lucide-react';
 
 import { ThumbCanvas } from './thumb-canvas';
+import { AutoTextarea } from './auto-textarea';
 import { asThumbDoc, type ThumbDoc } from './thumb-doc';
 
 type Pattern = { id: string; title: string; doc: ThumbDoc };
@@ -171,7 +172,7 @@ export function ThumbLineup({ roomId, videoId, currentId, liveDoc, compact, onOp
                   <span className="ml-4 mt-[-2px] block w-max rounded-full bg-sky-500 px-2 py-[2px] text-[11px] font-semibold text-white shadow">ダン 直しました</span>
                 </div>
               ) : null}
-              <textarea rows={2} value={d.title} placeholder="テキスト" aria-label="タイトル"
+              <AutoTextarea minRows={1} value={d.title} placeholder="テキスト" aria-label="タイトル"
                 onFocus={() => { focused.current = `${p.id}:title`; }} onBlur={() => { focused.current = null; }}
                 onChange={(e) => edit(p.id, 'title', e.target.value)}
                 className="mt-2 block w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[16px] font-bold leading-snug outline-none placeholder:font-normal placeholder:text-muted-foreground/50 hover:border-border focus:border-sky-500" data-thumb-lineup-title />

@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import { PartPreview, ThumbCanvas, partBounds, partCenter, type PartBox } from './thumb-canvas';
 import { ThumbPatterns, cachedThumbDoc, rememberThumbDoc, type ThumbPatternActions, type ThumbPatternLink } from './thumb-patterns';
 import { ThumbLineup } from './thumb-lineup';
+import { AutoTextarea } from './auto-textarea';
 import { useChatAttachStore, useChatAttachments } from '@/stores/chat-attach-store';
 import {
   THUMB_FONTS, applyFinish, asThumbDoc, finishPart, loadThumbFonts, mergeThumbDocs, newPartId, removeFinish, reorderParts, stepParts,
@@ -2160,9 +2161,9 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
   // 2026-11-26 本人「メモっていうやつは項目ごと全部いらん。タイトルっていうテキストも要らん。ただ文字が入れられる空白がそこに
   // あれば良い。空白だった場合は中身にテキストとだけ薄い字で入れとけ」→ 見出しも文字数も無い、枠の無い1つの欄
   const titleField = (fontPx: number, attr: Record<string, string>) => (
-    <textarea rows={2} value={doc?.title || ''} placeholder="テキスト" aria-label="タイトル"
+    <AutoTextarea minRows={1} value={doc?.title || ''} placeholder="テキスト" aria-label="タイトル"
       onChange={(e) => editMeta('title', e.target.value)} onBlur={() => endMeta('title')}
-      style={{ fontSize: fontPx, lineHeight: 1.35 }}
+      style={{ fontSize: fontPx, lineHeight: 1.35, maxHeight: '35vh' }}
       className="block w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 font-bold text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/50 hover:border-border focus:border-sky-500"
       {...attr} />
   );
