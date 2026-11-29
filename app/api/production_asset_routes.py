@@ -2337,7 +2337,13 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
         raise RuntimeError("区間の書き出しで描く物が見つかりませんでした")
     exe = _ffmpeg()
     vlist = parts / "video.txt"
-    vlist.write_text("".join(f"file '{parts / f'v{i:03d}.mp4'}'\n" for i in range(len(windows))), encoding="utf-8")
+    # MP4 container durations round up to milliseconds. Give the concat demuxer
+    # the frame-clock duration so rounding cannot accumulate across windows.
+    listing = []
+    for i, (w0, w1) in enumerate(windows):
+        frames = _frame_index(w1, fps) - _frame_index(w0, fps)
+        listing.append(f"file '{parts / f'v{i:03d}.mp4'}'\nduration {frames / fps:.9f}\n")
+    vlist.write_text("".join(listing), encoding="utf-8")
     cmd = [exe, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(vlist)]
     if sound:
         alist = parts / "audio.txt"
@@ -3102,7 +3108,13 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     # conversion has nothing to drop or repeat (a stamp a hair early or late moved a cut by a frame).
     # One output format whatever the layers were (an RGBA overlay otherwise turns a window into
     # full-range yuvj420p, and joined windows of both kinds play back with the wrong brightness).
-    filters.append(f"[{video_out}]scale=out_range=tv,format=yuv420p,settb=1/{fps_filter},setpts=N[vgrid]")
+    # An overlay extending to the boundary can repeat the final base frame.
+    # Each joined segment owns exactly its window's number of frames.
+    segment_trim = ""
+    if segment:
+        frames = _frame_index(float(sequence["duration"]), timeline_fps)
+        segment_trim = f"tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},"
+    filters.append(f"[{video_out}]{segment_trim}scale=out_range=tv,format=yuv420p,settb=1/{fps_filter},setpts=N[vgrid]")
     video_out = "vgrid"
     maps = ["-map", f"[{video_out}]"]
     audio_args = ["-an"]
