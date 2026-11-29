@@ -59,14 +59,15 @@ def commit(draft, baseline, canceled=None):
         td.discard_draft(room_id,draft['draft_id'],lambda *_:None)
         return {'ok':False,'changed':False,'committed':False,'error':'変更前と同じ状態です。変更は保存されていません。'}
     td.save_draft(draft)
-    result=td.commit_draft(room_id,draft['draft_id'],lambda seq,rid:[p for p in tc.validate_sequence(seq,tl._assets(rid),asset_dir=str(td._room_dir(rid))) if p not in baseline])
+    result=td.commit_draft(room_id,draft['draft_id'],lambda seq,rid:[p for p in tc.validate_sequence(seq,tl._assets(rid),asset_dir=str(td._room_dir(rid))) if p not in baseline], include_changes=True)
     if not result.get('ok'):
         td.discard_draft(room_id,draft['draft_id'],lambda *_:None)
         return {'ok':False,'error':'; '.join(result.get('problems',[]))}
-    old=scope.clips(draft['base_sequence']);new=scope.clips(draft['sequence'])
+    changes = result['changes']
     return {'ok':True,'committed':True,'draft_id':draft['draft_id'],'sequence_hash':result['sequence_hash'],
-            'changed':True,'changes':tl.describe_changes(draft['base_sequence'],draft['sequence']),
-            'new_clip_ids':list(new.keys()-old.keys()),'changed_clip_ids':[i for i in new if new[i]!=old.get(i)]}
+            'changed':True,'changes':changes,
+            'new_clip_ids':[c['clip_id'] for c in changes if c['after'].get('id')],
+            'changed_clip_ids':[c['clip_id'] for c in changes if not c['removed']]}
 
 
 def resize_captions(room_id, content_id, clip_ids, factor, edit_scope, expected_hash, canceled=None):

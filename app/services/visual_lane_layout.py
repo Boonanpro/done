@@ -142,7 +142,7 @@ def compact(seq, *, eligible=None, previous=None):
             protected = (c.get('approved') or c.get('locked') or c.get('hidden') or
                          t.get('locked') or t.get('hidden') or t.get('muted'))
             if protected or (eligible is not None and cid not in eligible) or (
-                    old_z in reserved[zone] and (same_placement or previous is None)):
+                    old_z in reserved[zone] and (str(cid) in old_positions or previous is None)):
                 if same_placement:
                     z = old_z
             else:
