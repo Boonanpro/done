@@ -26,7 +26,7 @@ const CAPTION_PAINT_CSS = `
     -webkit-text-fill-color: transparent !important; background-image: none !important;
   }
   [data-caption-paint="fill"] { position: relative; }
-  [data-caption-paint="fill"] * { -webkit-text-stroke-width: 0 !important; }
+  [data-caption-paint="fill"], [data-caption-paint="fill"] * { -webkit-text-stroke-width: 0 !important; }
 `;
 
 export type CaptionWord = { text: string; start: number; end: number };
@@ -100,7 +100,7 @@ function spanAt(spans: ColorSpan[] | undefined, idx: number): ColorSpan | undefi
   }
   return undefined;
 }
-// 範囲の大きさ: 行の他の文字に対する倍率（強調の言葉だけ大きく）
+
 type ShadowFilters = Map<CaptionShadow, string>;
 
 // Only the shadow is needed here. Merge each new drop behind the previous silhouette
@@ -282,7 +282,7 @@ function EditableCaption({ cap, style, edit }: { cap: RenderCaption; style: CSSP
     if (!composing.current) edit.onText(el.textContent || '');
     reportRange();
   }
-  return <p ref={ref} contentEditable="plaintext-only" role="textbox" aria-label="テロップ本文"
+  return <p ref={ref} data-caption-paint="fill" contentEditable="plaintext-only" role="textbox" aria-label="テロップ本文"
     aria-multiline spellCheck={false}
     style={{ ...style, pointerEvents: 'auto', userSelect: 'text', cursor: 'text', outline: 'none', minWidth: '0.35em', minHeight: '1em', caretColor: 'currentColor' }}
     onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}
@@ -319,14 +319,15 @@ function SingleCaption({ cap, time, outW, outH }: { cap: RenderCaption; time: nu
   const hlScale = num(design.highlightScale, 1.12);
   const colorSpans = design.colorSpans;
   const filterPrefix = useId();
+  const perRunShadow = captionShadowPerRun(design);
   const shadowFilters = useMemo(() => {
-    if (!captionShadowPerRun(design)) return undefined;
+    if (!perRunShadow) return undefined;
     const filters: ShadowFilters = new Map();
     for (const shadow of [design.shadow, ...(colorSpans || []).map(sp => sp.shadow)]) {
       if (shadow && !filters.has(shadow)) filters.set(shadow, `${filterPrefix}-${filters.size}`);
     }
     return filters;
-  }, [design.shadow, design.bg, colorSpans, filterPrefix]);
+  }, [design.shadow, perRunShadow, colorSpans, filterPrefix]);
   const hasStroke = num(design.outlineWidth, 1) > 0 || colorSpans?.some(sp => Number(sp.outlineWidth) > 0);
   // トークン先頭の文字インデックス（範囲色をトークン単位に対応付ける）。Whisper 語は
   // 空白がトークンに含まれないことがあるので progressive indexOf で照合する
@@ -383,6 +384,7 @@ function SingleCaption({ cap, time, outW, outH }: { cap: RenderCaption; time: nu
     });
   }
 
+  const text = letters();
   const motion = captionMotionAt(cap,time);
   return (
     <div style={{position:'absolute',inset:0,transformOrigin:'0 0',transform:`translate(${motion.x*outW}px,${motion.y*outH}px) scale(${motion.w},${motion.h})`,opacity:cap.opacity??1}}>
@@ -396,11 +398,9 @@ function SingleCaption({ cap, time, outW, outH }: { cap: RenderCaption; time: nu
               </svg>
               <p aria-hidden data-caption-paint="shadow" style={design.gradient ? { ...textStyle, backgroundImage: 'none', color: 'black' } : textStyle}>{letters(shadowFilters)}</p>
             </>}
-            {hasStroke && <p aria-hidden data-caption-paint="stroke" style={textStyle}>{letters()}</p>}
-            <div data-caption-paint="fill">
-              {editing ? <EditableCaption cap={cap} style={textStyle} edit={edit} />
-                : <p style={textStyle}>{letters()}</p>}
-            </div>
+            {hasStroke && <p aria-hidden data-caption-paint="stroke" style={textStyle}>{text}</p>}
+            {editing ? <EditableCaption cap={cap} style={textStyle} edit={edit} />
+              : <p data-caption-paint="fill" style={textStyle}>{text}</p>}
           </div>
         </div>
       </div>

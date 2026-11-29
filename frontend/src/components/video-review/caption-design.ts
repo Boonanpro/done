@@ -150,7 +150,7 @@ export function captionShadowSettings(s: CaptionShadow, fs: number) {
   };
 }
 
-function captionShadowFilter(s: CaptionShadow, fs: number): string {
+export function captionShadowFilter(s: CaptionShadow, fs: number): string {
   const { dx, dy, blur, color, repeat } = captionShadowSettings(s, fs);
   return Array(repeat).fill(`drop-shadow(${dx}px ${dy}px ${blur}px ${color})`).join(' ');
 }
