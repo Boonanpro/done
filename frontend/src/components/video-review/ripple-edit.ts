@@ -101,6 +101,14 @@ function shiftWords(c: RClip, d: number): { words?: unknown } {
   return { words: ws.map((w) => ({ ...w, start: r3(Number(w.start) + d), ...(w.end != null ? { end: r3(Number(w.end) + d) } : {}) })) };
 }
 
+function spliceWords(c: RClip, mapTime: (t: number) => number) {
+  const words = c.words as Array<{ start: number; end?: number | null }> | undefined;
+  if (!words?.length) return {};
+  return { words: words.map(w => ({
+    ...w, start: r3(mapTime(w.start)), ...(w.end != null ? { end: r3(mapTime(w.end)) } : {}),
+  })) };
+}
+
 type AnnData = { keyframes?: Array<{ t: number } & Record<string, unknown>>; track_boxes?: Record<string, number[]> };
 function shiftAnn(a: RAnn, d: number): RAnn {
   if (Math.abs(d) < 1e-6) return a;
@@ -117,6 +125,7 @@ export function removeRange<S extends RSeq, A extends RAnn>(
 ): { seq: S; anns: A[] } {
   if (len <= EPS) return { seq, anns };
   const y = x + len;
+  const afterCut = (t: number) => Math.min(t, Math.max(x, t - len));
   const tracks = (seq.tracks || []).map((track) => {
     const out: RClip[] = [];
     for (const c of track.clips || []) {
@@ -131,7 +140,7 @@ export function removeRange<S extends RSeq, A extends RAnn>(
         continue;
       }
       if (s < x && e > y) {
-        out.push({ ...c, timeline_end: r2(e - len), ...(av ? { source_end: r3(Number(c.source_end) - srcAdvance(c, len)) } : {}) });
+        out.push({ ...c, ...spliceWords(c, afterCut), timeline_end: r2(e - len), ...(av ? { source_end: r3(Number(c.source_end) - srcAdvance(c, len)) } : {}) });
         continue;
       }
       if (s < x) {
@@ -141,7 +150,7 @@ export function removeRange<S extends RSeq, A extends RAnn>(
       // 頭が区間の中、後ろが区間の外: 頭を切って区間の頭から始める
       const cut = y - s;
       const keys = c.motion_keys && c.motion_keys.length ? { motion_keys: c.motion_keys.map((k) => ({ ...k, t: Number((k.t - cut).toFixed(4)) })) } : {};
-      out.push({ ...c, timeline_start: r2(x), timeline_end: r2(e - len), ...(av ? { source_start: r3(Number(c.source_start || 0) + srcAdvance(c, cut)) } : {}), ...keys, ...shiftWords(c, -len) });
+      out.push({ ...c, timeline_start: r2(x), timeline_end: r2(e - len), ...(av ? { source_start: r3(Number(c.source_start || 0) + srcAdvance(c, cut)) } : {}), ...keys, ...spliceWords(c, afterCut) });
     }
     return { ...track, clips: out };
   });
@@ -168,7 +177,12 @@ export function insertRange<S extends RSeq, A extends RAnn>(
     ...track,
     clips: (track.clips || []).map((c) => {
       if (skip.has(String(c.id))) return c;
-      if (c.timeline_start < x - EPS) return c;
+      if (c.timeline_start < x - EPS) {
+        if (track.type === 'caption' && c.timeline_end > x + EPS && Array.isArray(c.words) && c.words.length) {
+          return { ...c, timeline_end: r2(c.timeline_end + len), ...spliceWords(c, t => t < x ? t : t + len) };
+        }
+        return c;
+      }
       const lane = lanes.get(String(c.id));
       const onMain = lane?.zone === 'visual' && lane.layer === mainLayer;
       if (!onMain && c.timeline_start < x + EPS && isSpanning(c, lane)) return c;
