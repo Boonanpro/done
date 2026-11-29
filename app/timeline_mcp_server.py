@@ -198,7 +198,7 @@ def tool_definitions() -> list[types.Tool]:
         _tool('check_skill', '制作スキルを読む。name省略で利用可能なスキル一覧。', {'name': _STR}),
         _tool("clip_history", "タイムラインを誰が（みきさんの手／どのダンの作業）・いつ・何を変えたかの記録を新しい順に読む。clip_idで1本に絞る。見覚えのない変更を見つけたら、本人に聞く前にこれで確かめる。",
               {"clip_id": _STR, "limit": {"type": "integer"}}),
-        _tool("compact_visual_lanes", "重なって見える順と再生時刻を保ち、映像・字幕を空いた下の段に整理する。", {}),
+        _tool("compact_visual_lanes", "重なり順と再生時刻を保ち、ダンが置いた映像・字幕・音声を空いた段に整理する。", {}),
         _tool("timeline_outline", "タイムライン全体の構造（レーン/クリップ/時刻/種類）を読む。作業前に必ず一度読むこと。", {}),
         _tool('list_envato_components', 'Envatoの部品を用途と差し替え欄で探す。素材ページで現在の作品への利用登録を確かめる。', {'query': _STR}),
         _tool('place_envato_component', '作品名でEnvatoの利用登録を確認した部品に文字・数字・作品内の写真素材IDを入れ、After Effectsで書き出して指定秒に置く。license_projectは実際に登録した作品名。fontは有効なAdobe FontsのPostScript名。text_sizeは文字の大きさの倍率(0.5〜4、テンプレートの元の大きさが1)、text_colorは文字の色、text_outlineは文字の縁の色(どちらも#rrggbb)。', {'component': _STR, 'values': {'type':'object'}, 'at': _NUM, 'font': _STR, 'license_project': _STR, 'text_size': _NUM, 'text_color': _STR, 'text_outline': _STR}, ['component','values','at','license_project']),
@@ -712,7 +712,7 @@ async def _dispatch(name: str, a: dict) -> list:
 
     # ---- mutating commands on the draft ----
     cmd = {
-        "compact_visual_lanes": lambda: visual_lane_layout.compact(seq),
+        "compact_visual_lanes": lambda: visual_lane_layout.compact_draft(draft, draft.get("published_sequence") or draft["base_sequence"]),
         "add_region": lambda: tc.add_region(seq, timeline_start=float(a["timeline_start"]),
                                             timeline_end=float(a["timeline_end"]),
                                             x=float(a["x"]), y=float(a["y"]),

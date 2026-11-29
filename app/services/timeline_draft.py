@@ -244,7 +244,7 @@ def track_generated_asset(draft: dict[str, Any], asset_id: str) -> None:
     save_draft(draft)
 
 
-def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False) -> dict[str, Any]:
+def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False, include_changes=False) -> dict[str, Any]:
     """Validate then apply the draft to the live content with compare-and-swap.
 
     `validate` is a callable(sequence, room_id) -> list[str] of problems; commit
@@ -292,6 +292,11 @@ def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False) -> 
             draft["sequence"].update(merged)
             if checkpoint and existing:
                 draft["baseline_problems"] = sorted(set(draft.get("baseline_problems", [])) | existing)
+        if live_seq != draft["sequence"]:
+            from app.services.visual_lane_layout import compact_draft
+            packing = compact_draft(draft, live_seq or {})
+            if not packing['ok']:
+                return {"ok": False, "conflict": False, "problems": [packing['error']]}
         # picture clips are stored in one form (サイズ・左右・上下・キーフレーム): whatever this draft
         # still holds in the old box form converts here — this work only, in place (the draft's
         # base hash below is taken after it)
@@ -309,7 +314,8 @@ def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False) -> 
             content['timeline']['format'] = fmt
             content['format'] = fmt
         _write_contents_raw(room_id, contents)
-        _append_edit_feed(room_id, draft, before_seq)
+        changes = describe_changes(before_seq, draft["sequence"])
+        _append_edit_feed(room_id, draft, changes)
         # 誰がどのクリップを動かしたかを残す（2026-11-15 本人「誰が動かしたか分かるようにしないと」）
         from app.services import timeline_authors
         log = draft.get("log") or []
@@ -324,7 +330,8 @@ def commit_draft(room_id: str, draft_id: str, validate, *, checkpoint=False) -> 
         draft["committed_at"] = time.time()
     save_draft(draft)
     return {"ok": True, "conflict": False, "problems": [],
-            "sequence_hash": sequence_hash(draft["sequence"])}
+            "sequence_hash": sequence_hash(draft["sequence"]),
+            **({"changes": changes} if include_changes else {})}
 
 
 def describe_changes(before, after):
@@ -354,13 +361,12 @@ def edit_feed_path(room_id: str, content_id: str) -> Path:
     return _room_dir(room_id) / "edit_feed" / f"{safe}.jsonl"
 
 
-def _append_edit_feed(room_id: str, draft: dict[str, Any], before: dict[str, Any]) -> None:
+def _append_edit_feed(room_id: str, draft: dict[str, Any], changes: list[dict[str, Any]]) -> None:
     """Record each published AI step so an open editor can replay it as visible motion.
 
     Called under ContentsLock right after the live write, so entries are in commit order.
     Display-only: a failure here must never fail the commit."""
     try:
-        changes = describe_changes(before, draft["sequence"])
         if not changes:
             return
         log = draft.get("log") or []

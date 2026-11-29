@@ -27,7 +27,7 @@ OWNER = {"kind": "owner", "label": "みきさん"}
 _KEY_WORDS = [
     ({"timeline_start", "timeline_end"}, None),  # handled specially (位置 / 長さ)
     ({"source_start", "source_end"}, "使う範囲"),
-    ({"track"}, "段"),
+    ({"track", "layer"}, "段"),
     ({"volume", "muted", "fade_in", "fade_out", "audio_keys"}, "音量"),
     ({"position", "transform", "motion_keys", "transform_keys", "crop", "fit", "scale", "rotation"}, "画面での大きさ・位置"),
     ({"text", "words"}, "文字"),
@@ -81,11 +81,35 @@ def _index(seq: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         for c in t.get("clips") or []:
             if c.get("id") is None:
                 continue
-            row = {k: v for k, v in c.items() if k not in ("track", "layer")}
+            row = {k: v for k, v in c.items() if k != "track"}
             row["track"] = tid  # the lane's identity, not its index (adding a lane below must not "move" every clip)
             row["_lane"] = n
             out[str(c["id"])] = row
     return out
+
+
+def placements(seq):
+    """Last known placement, independent of unrelated edits to the clip."""
+    return {str(c['id']): [t.get('id') or f'#{i}', c.get('layer'),
+                           c.get('timeline_start'), c.get('timeline_end')]
+            for i, t in enumerate((seq or {}).get('tracks', []))
+            for c in t.get('clips', []) if c.get('id') is not None}
+
+
+def automatic_placements(old_positions, seq, authors):
+    """An unknown legacy placement is fixed. Both halves of a cut inherit their parent's placement."""
+    managed = {cid for cid, pos in old_positions.items() if authors.get(cid, {}).get('auto_placement') == pos}
+    parents = {str(c['id']): c.get('split_from') for t in (seq or {}).get('tracks', [])
+               for c in t.get('clips', []) if c.get('id') is not None and str(c['id']) not in old_positions}
+    for cid in parents:
+        ancestor = cid
+        seen = set()
+        while ancestor in parents and ancestor not in seen:
+            seen.add(ancestor)
+            ancestor = parents[ancestor]
+        if ancestor is None or ancestor in managed:
+            managed.update(seen)
+    return managed
 
 
 def _close(a: Any, b: Any) -> bool:
@@ -126,7 +150,7 @@ def diff(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[di
         keys = {k for k in (a.keys() | b.keys()) - {"_lane"} if not _close(a.get(k), b.get(k))}
         if not keys:
             continue
-        small = {k for k in keys if k in ("timeline_start", "timeline_end", "source_start", "source_end", "volume", "track",
+        small = {k for k in keys if k in ("timeline_start", "timeline_end", "source_start", "source_end", "volume", "track", "layer",
                                           "transform", "position", "crop", "opacity")}
         rows.append({"clip_id": cid, "what": _what(a, b, keys), "lane": b["_lane"],
                      "start": b.get("timeline_start"), "end": b.get("timeline_end"),
@@ -166,8 +190,14 @@ def record(room_id: str, content_id: str, before: dict[str, Any] | None, after: 
                 data = {}
             clips = data.get("clips") if isinstance(data.get("clips"), dict) else {}
             log = data.get("log") if isinstance(data.get("log"), list) else []
+            old_positions, new_positions = placements(before), placements(after)
+            automatic = automatic_placements(old_positions, after, clips)
             for ch in changes:
+                cid = ch['clip_id']
+                old_pos, new_pos = old_positions.get(cid), new_positions.get(cid)
+                managed = cid in automatic and (who['kind'] == 'dan' or old_pos == new_pos)
                 clips[ch["clip_id"]] = {**who, "t": now, "what": ch["what"],
+                                        **({"auto_placement": new_pos} if managed and new_pos else {}),
                                         **({"removed": True} if ch.get("removed") else {}),
                                         **({"added": True} if ch.get("added") else {}),
                                         **({"before": ch["before"], "after": ch["after"]} if ch.get("before") else {})}

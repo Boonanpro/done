@@ -126,7 +126,6 @@ def apply_edit(room_id: str, content_id: str, op: str, args: dict[str, Any],
     if not result.get("ok"):
         td.discard_draft(room_id, draft["draft_id"], lambda *_: None)
         return result
-    changes = describe_changes(draft['base_sequence'], seq)
     if td.sequence_hash(seq) == draft['base_hash']:
         td.discard_draft(room_id, draft['draft_id'], lambda *_: None)
         return {'ok': False, 'changed': False, 'committed': False,
@@ -138,15 +137,15 @@ def apply_edit(room_id: str, content_id: str, op: str, args: dict[str, Any],
         probs = tc.validate_sequence(sequence, _assets(rid), asset_dir=str(td._room_dir(rid)))
         return [p for p in probs if p not in baseline]
 
-    commit = td.commit_draft(room_id, draft["draft_id"], _validate)
+    commit = td.commit_draft(room_id, draft["draft_id"], _validate, include_changes=True)
     if not commit.get("ok"):
         td.discard_draft(room_id, draft["draft_id"], lambda *_: None)
         return {"ok": False, "error": "; ".join(commit.get("problems") or ["commit failed"]),
                 "conflict": commit.get("conflict", False)}
     # caption PNGs are NOT baked here (a browser spawn ≈ 40s would defeat the fast lane);
     # the editor preview draws captions live and the exporter bakes missing PNGs itself.
-    before_ids = {str(c.get('id')) for t in draft['base_sequence'].get('tracks', []) for c in t.get('clips', [])}
-    new_ids = [str(c.get('id')) for t in seq.get('tracks', []) for c in t.get('clips', []) if str(c.get('id')) not in before_ids]
+    changes = commit['changes']
+    new_ids = [c['clip_id'] for c in changes if c['after'].get('id')]
     return {**result, "committed": True, "draft_id": draft["draft_id"], "new_clip_ids": new_ids,
             "changed": True, "changes": changes,
             "sequence_hash": commit["sequence_hash"],
