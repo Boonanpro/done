@@ -40,7 +40,9 @@ public final class DanPhoneLifelog {
   private final Context context;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final AtomicReference<Thread> worker = new AtomicReference<>();
-  private volatile boolean pinReady, callActive, injecting;
+  private volatile boolean pinReady, callActive, injecting, external;
+  private OpusEncoder externalEncoder;   // the earbuds' call copy (DanBudsCallCopy), one call at a time
+  private final byte[] externalOut = new byte[1275];
   private volatile String state = "off";
   private volatile long frames;   // frames handed over since the app started (diagnostics)
   private int index;              // packet index, counted as the pin counts
@@ -122,6 +124,33 @@ public final class DanPhoneLifelog {
     if (i != null) { i.callActive = active; i.refresh(active ? "call" : "call ended"); }
   }
 
+  /**
+   * DanBudsCallCopy: the earbuds began (true) or stopped (false) copying a call's two voices. Meanwhile the phone
+   * microphone pauses (Android gives it only silence during a call) and the copy is recorded in its place.
+   */
+  public static void externalChanged(Context ctx, boolean active) {
+    DanPhoneLifelog i = get(ctx);
+    synchronized (i) { i.external = active; i.externalEncoder = null; }
+    i.refresh(active ? "buds call copy" : "buds call copy ended");
+  }
+
+  /** DanBudsCallCopy: one 10 ms frame (16 kHz mono) of the call, both voices mixed. Recorded only with the switch on. */
+  public static void offerExternal(Context ctx, short[] pcm) {
+    DanPhoneLifelog i = get(ctx);
+    if (!isEnabled(ctx) || i.pinReady) return;
+    synchronized (i) {
+      if (!i.external) return;
+      try {
+        DanPinLifelog sink = DanPinLifelog.get(i.context);
+        if (sink == null) return;
+        if (i.externalEncoder == null) i.externalEncoder = encoder();
+        i.hand(i.externalEncoder, sink, pcm, i.externalOut);
+      } catch (Exception e) {
+        android.util.Log.w(TAG, "phone lifelog: buds frame not recorded: " + e);
+      }
+    }
+  }
+
   /** The standing service (DanVoiceCallService PIN). Started from the screen, Android grants the microphone type. */
   private void ensureService() {
     try {
@@ -134,8 +163,8 @@ public final class DanPhoneLifelog {
   public synchronized void refresh(String why) {
     boolean enabled = isEnabled(context);
     boolean permitted = micAllowed();
-    boolean want = enabled && !pinReady && !callActive && !injecting && permitted;
-    String next = !enabled ? "off" : !permitted ? "no_permission" : pinReady ? "pin" : callActive ? "call" : injecting ? "test_input" : "recording";
+    boolean want = enabled && !pinReady && !callActive && !injecting && !external && permitted;
+    String next = !enabled ? "off" : !permitted ? "no_permission" : pinReady ? "pin" : callActive ? "call" : injecting ? "test_input" : external ? "buds_call" : "recording";
     if (want && worker.get() == null) start();
     else if (!want) stop();
     if (!next.equals(state)) {
