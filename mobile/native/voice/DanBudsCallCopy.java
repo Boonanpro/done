@@ -46,6 +46,7 @@ public final class DanBudsCallCopy {
   private volatile boolean inCall;
   private volatile String state = "idle";
   private volatile long records, bytes;
+  private long retryAt, callEndedAt;   // elapsedRealtime: next attach attempt; when the phone left the call
   private final Runnable poll = this::check;
 
   private DanBudsCallCopy(Context ctx) {
@@ -75,21 +76,30 @@ public final class DanBudsCallCopy {
         || (android.os.Build.VERSION.SDK_INT >= 33 && mode == AudioManager.MODE_COMMUNICATION_REDIRECT);
   }
 
-  /** Main thread: on a call, make sure a reader is attached; otherwise let it end with the bud's call-end record. */
+  /** Main thread: on a call, make sure a reader is attached; after the call, make sure it ends. */
   private synchronized void check() {
     main.removeCallbacks(poll);
+    long now = android.os.SystemClock.elapsedRealtime();
     boolean call = callMode(audio.getMode()) && !DanAudioLease.active();   // Dan's own calls are recorded by Dan
-    if (call && !inCall) android.util.Log.i(TAG, "call began (mode " + audio.getMode() + ")");
-    if (!call && inCall) android.util.Log.i(TAG, "call ended (mode " + audio.getMode() + ")");
+    if (call && !inCall) { android.util.Log.i(TAG, "call began (mode " + audio.getMode() + ")"); retryAt = 0; }
+    if (!call && inCall) { android.util.Log.i(TAG, "call ended (mode " + audio.getMode() + ")"); callEndedAt = now; }
     inCall = call;
-    if (call && reader == null) {
+    if (call && reader == null && now >= retryAt) {
       Thread t = new Thread(this::run, "DanBudsCallCopy");
       t.setDaemon(true);
       reader = t;
       t.start();
     }
-    // in a call: look again soon (a dropped link is picked up again); otherwise rarely
-    main.postDelayed(poll, call ? 2_000 : 10_000);
+    // The call is over but the bud never sent its end record: close the link after 5 s, or the always-on
+    // recording would stay paused for the bud.
+    if (!call && reader != null && now - callEndedAt > 5_000) {
+      android.util.Log.i(TAG, "call over without the bud's end record: closing");
+      reader = null;
+      BluetoothSocket s = socket;
+      if (s != null) { try { s.close(); } catch (Exception ignored) {} }
+    }
+    // in a call or still attached: look again soon; otherwise rarely
+    main.postDelayed(poll, call || reader != null ? 2_000 : 10_000);
   }
 
   @SuppressLint("MissingPermission")
@@ -164,6 +174,8 @@ public final class DanBudsCallCopy {
       socket = null;
       if (s != null) { try { s.close(); } catch (Exception ignored) {} }
       if (mixer != null) DanPhoneLifelog.externalChanged(context, false);
+      // no Dan earbuds on this call (other earbuds, the phone's own speaker): ask again only every 30 s
+      synchronized (this) { retryAt = android.os.SystemClock.elapsedRealtime() + ("no_service".equals(state) ? 30_000 : 2_000); }
       if (!"no_service".equals(state)) state = "idle";
       if (reader == me) reader = null;
       android.util.Log.i(TAG, "closed records=" + records + " bytes=" + bytes);
