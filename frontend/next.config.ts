@@ -43,6 +43,9 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     '/api/*/editorial': ['**/*'],
     '/artifacts/*/editorial': ['**/*'],
+    // エディターの文字の描画（AE）も同じく ../scripts を spawn するローカル専用ルートで、
+    // 関数が 260MB になり 11/28 から Vercel の本番ビルドが毎回落ちていた。
+    '/api/editor-typography': ['**/*'],
   },
   compress: false, // SSE ストリーミングのバッファリング防止
   devIndicators: false,
