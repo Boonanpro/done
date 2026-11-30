@@ -86,6 +86,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
       running = true
       startTask(HeadlessJsTaskConfig("DanVoiceCall", Arguments.createMap(), 0, true))
       handler.post(tick)
+      DanBudsCallCopy.start(this)   // the earbuds' copy of LINE and phone calls (needs no button)
       // Brought back after a crash with the microphone type: nothing else would start the recording again (the screen
       // does so only at sign-in). Without the type the microphone would deliver silence, so the recording then waits.
       if (restarted && withMicrophone) DanPhoneLifelog.get(this).refresh("service restarted")

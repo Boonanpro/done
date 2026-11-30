@@ -73,7 +73,7 @@ object DanPinSelfTest {
     }
     intent.getStringExtra("phone_wav")?.let { DanPhoneLifelog.get(context).inject(it, intent.getIntExtra("speed", 1)); handled = true }
     if (intent.getBooleanExtra("status", false)) {
-      android.util.Log.i("DanPinBle", "selftest: phone lifelog state=${DanPhoneLifelog.status()} capturing=${DanPhoneLifelog.capturing()} frames=${DanPhoneLifelog.framesHanded()} pinMode=${DanVoiceCallService.pinMode}")
+      android.util.Log.i("DanPinBle", "selftest: phone lifelog state=${DanPhoneLifelog.status()} buds=${DanBudsCallCopy.status()} capturing=${DanPhoneLifelog.capturing()} frames=${DanPhoneLifelog.framesHanded()} pinMode=${DanVoiceCallService.pinMode}")
       handled = true
     }
     return handled
