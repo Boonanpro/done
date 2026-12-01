@@ -154,6 +154,8 @@ async def maybe_login(params, result):
     if not recipes.login_like(snap):
         return result   # the usual case: not a login page, one look and out
     snap = await steady(page, observe)
+    if not recipes.login_screen(snap):
+        return result
     kind, _, _ = shape(snap)
     if kind == 'other' and not methods(snap):
         return result

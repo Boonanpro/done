@@ -58,6 +58,7 @@ SNAPSHOT = r"""() => {
   const deep = s => window.__danDeep ? window.__danDeep(s) : [...document.querySelectorAll(s)];
   const elements = deep('[data-dan-ref]').filter(vis).slice(0, 1000).map(e => ({
     ref:'@'+e.getAttribute('data-dan-ref'), role:role(e), name:name(e).slice(0,120), tag:e.tagName,
+    path:e.closest('a[href]')?.pathname || '', autocomplete:e.autocomplete || '',
     type:e.type || '', id:e.id || '', name_attr:e.getAttribute('name') || '', disabled:!!e.disabled,
     // what a text field already holds, and its form: a value the site filled in (the last search's departure) is part of
     // the procedure when the form is sent, though nobody typed it (2026-09-24, Yahoo!乗換案内)
@@ -87,6 +88,65 @@ def url_key(url):
 def login_like(snapshot):
     from app.agent.v2.tools import _looks_like_login_url
     return bool(snapshot.get('password')) or _looks_like_login_url(snapshot.get('url') or '')
+
+
+ACCOUNT_ACTION = re.compile(
+    r'ログアウト|ログオフ|サインアウト|(?:アカウント|ユーザ[ーｰ]?).{0,12}(?:切[り替換]|変更|選択)|'
+    r'(?:別の|他の)(?:アカウント|ユーザー)|(?:log|sign)[\s_/-]*(?:out|off)|'
+    r'(?:switch|change|choose|select)[\s_/-]*(?:an?[\s_-]*)?(?:account|user)|'
+    r'(?:another|other)\s+(?:account|user)|account[\s_/-]*(?:switch|chooser)', re.I)
+ACCOUNT_CHOICE_PAGE = re.compile(r'/(?:accountchooser|select_account|switch_account|signin_prompt)(?:/|$)', re.I)
+
+
+def account_control(element):
+    return any(ACCOUNT_ACTION.search(str(element.get(key) or '')) for key in ('name', 'path', 'id', 'name_attr'))
+
+
+def account_click(step):
+    return step['action'] == 'click' and (
+        ACCOUNT_CHOICE_PAGE.search(step.get('pre', '')) or
+        any(account_control(target) for target in step.get('targets', {}).values()))
+
+
+def replayable_login(recipe):
+    steps = recipe.get('steps') or []
+    return bool(steps and steps[0]['pre'] == recipe['landing'] and not any(account_click(s) for s in steps))
+
+
+def login_screen(snap):
+    """Positive evidence on the current screen, even for a remembered URL."""
+    elements = snap.get('elements', [])
+    if not snap.get('url') or ACCOUNT_CHOICE_PAGE.search(urlsplit(snap['url']).path):
+        return False
+    if any(account_control(e) and re.search(r'ログアウト|サインアウト|(?:log|sign)[ _-]*out', e['name'], re.I)
+           for e in elements if e['role'] in {'button', 'link'}):
+        return False
+    fields = [e for e in elements if e['role'] == 'textbox' and not e['disabled']]
+    passwords = [e for e in fields if e['type'] == 'password']
+    buttons = [e for e in elements if e['role'] == 'button' and not account_control(e)]
+    sign_in = any(re.search(r'ログイン|ログオン|サインイン|sign\s*in|log\s*(?:in|on)', e['name'], re.I) for e in buttons)
+    auth_path = login_like({'url': urlsplit(snap['url'])._replace(query='', fragment='').geturl()})
+    if passwords:
+        return (len(passwords) == 1 and passwords[0].get('autocomplete') != 'new-password'
+                and (auth_path or sign_in))
+    if any(e.get('autocomplete') == 'one-time-code' or re.search(
+            r'認証コード|確認コード|verification code|one.time (?:code|password)', e['name'], re.I) for e in fields):
+        return True
+    if not auth_path:
+        return False
+    return any(e.get('autocomplete') in {'username', 'email', 'one-time-code'} or e['type'] == 'email'
+               or re.search(r'ユーザ|メール|ログインID|username|e-?mail|認証コード', e['name'], re.I)
+               for e in fields) or any(
+        e['role'] in {'button', 'link'} and re.search(r'パスワードを使用|continue with email|use (?:a )?password', e['name'], re.I)
+        for e in elements)
+
+
+def clicked_account_control(params, snap):
+    if not snap:
+        return False
+    ref = str(params.get('ref') or snap.get('ref_at_point') or '').lstrip('@')
+    target = next((e for e in snap['elements'] if e['ref'].lstrip('@') == ref), None)
+    return bool(ACCOUNT_CHOICE_PAGE.search(urlsplit(snap['url']).path) or (target and account_control(target)))
 
 
 def landmarks(snapshot):
@@ -143,7 +203,7 @@ def recipes_for(host):
 def find(landing_key):
     """Enabled recipes whose login page is the page we just landed on."""
     host = landing_key.split('/')[0]
-    return [r for r in recipes_for(host) if r.get('enabled', True) and r['landing'] == landing_key]
+    return [r for r in recipes_for(host) if r.get('enabled', True) and r['landing'] == landing_key and replayable_login(r)]
 
 
 def signature(steps):
@@ -153,6 +213,8 @@ def signature(steps):
 
 def save_recipe(run, end_index):
     steps = run['steps'][:end_index+1]
+    if not steps[0].get('login_screen') or not replayable_login({'landing': run['landing'], 'steps': steps}):
+        return None
     end = steps[-1]['post']
     recipe = {'id': run['id'], 'landing': run['landing'], 'start_url': run['start_url'],
               'steps': [{k: s[k] for k in ('action', 'params', 'targets', 'pre')} for s in steps],
@@ -203,7 +265,7 @@ def entry_hint(*places):
                 continue
             text = str(place)
             host = urlsplit(text if '//' in text else '//'+text).hostname
-            known = [r for r in recipes_for(host) if r.get('enabled', True) and r.get('start_url')] if host else []
+            known = [r for r in recipes_for(host) if r.get('enabled', True) and r.get('start_url') and replayable_login(r)] if host else []
             if known:
                 best = max(known, key=lambda r: (r.get('successes', 0), r.get('created', 0)))
                 return ('このサイトはログイン手順を記憶済み。ログインが必要なら browser(action="open_target", url="'+best['start_url']+
@@ -319,6 +381,8 @@ async def around(action, params, execute):
                 # Dan often reaches the login page through a "ログイン" link, not by URL.
                 # Only an arrival counts: a click that stays on the page is Dan's own work.
                 from app.tools.browser import get_executor_page
+                if clicked_account_control(params, pre):
+                    return result  # The caller is changing accounts and chooses the next identity.
                 if url_before is None or url_key((await get_executor_page()).url or '') == url_before:
                     return result
             result = await maybe_replay(params, result)
@@ -361,7 +425,7 @@ async def before_action(action, params):
     """Element identity must be captured before the action can replace the page."""
     if not enabled() or replaying.get() or action in SESSION_CONTROL or action in {'open', 'open_target'}:
         return None
-    if action in OBSERVE_ONLY or not _run_file().exists():
+    if action in OBSERVE_ONLY or (action != 'click' and not _run_file().exists()):
         return None  # nothing to identify; keeps ordinary browsing free of extra work
     from app.tools.browser import get_executor_page
     page = await get_executor_page()
@@ -429,8 +493,15 @@ async def after_action(action, params, result, pre):
     _settle(run, pre)
     post = await snapshot(page)
     from app.services import browser_flows
+    if (action == 'click' and clicked_account_control(params, pre)) or (
+            login_screen(post) and not login_like(pre) and not any(s['action'] in AUTH for s in run['steps'])):
+        browser_flows.save_flow(run, _task_words())
+        start_run(None, url_key(post['url']))
+        return
     browser_flows.record_step(run, action, params, pre, post)   # the flow recording: every step with its value, secrets excluded
     _write(path, run)
+    if not login_screen(pre):
+        return
     if action == 'type':
         converted = await _username_step(page, params, pre)
         if converted:
@@ -464,7 +535,10 @@ async def after_action(action, params, result, pre):
         return
     if run.get('login_over'):
         run['updated'] = time.time(); _write(path, run); return
-    run['steps'].append({'action': action, 'params': safe, 'targets': targets, 'pre': url_key(pre['url']),
+    if not run['steps'] and run['landing'] != url_key(pre['url']):
+        run['landing'] = url_key(pre['url'])
+        run['start_url'] = None
+    run['steps'].append({'login_screen': login_screen(pre), 'action': action, 'params': safe, 'targets': targets, 'pre': url_key(pre['url']),
                          'pre_landmarks': landmarks(pre),
                          'post': {'key': url_key(post['url']), 'login_like': login_like(post), 'landmarks': landmarks(post)}})
     run['updated'] = time.time()
@@ -505,8 +579,8 @@ def _save_if_logged_in(run):
     end = _login_end(run['steps'])
     # Re-saved when a later auth step (OTP after password) extends the login.
     if end is not None and run.get('saved') != end:
-        save_recipe(run, end)
-        run['saved'] = end
+        if save_recipe(run, end):
+            run['saved'] = end
 
 
 def _login_end(steps):

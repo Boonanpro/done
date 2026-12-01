@@ -253,10 +253,11 @@ async def test_login_started_from_the_top_page_with_twin_links(bank):
     await _execute_browser_tool('fill_credential', {'ref': await ref(page, '#user'), 'field': 'username', 'url': ORIGIN+'/entry'})
     await _execute_browser_tool('fill_credential', {'ref': await ref(page, '#pw'), 'url': ORIGIN+'/entry'})
     await _execute_browser_tool('click', {'ref': await ref(page, '#go')})
-    first = saved(directory)[0]['steps'][0]
-    assert first['targets']['ref']['nth'] == 0 and first['targets']['ref']['of'] == 2
+    assert saved(directory)[0]['landing'] == 'bank.example.test/entry'
     result = await _execute_browser_tool('open_target', {'url': ORIGIN+'/top'})
-    assert result['replay']['replayed_login'] and page.url == ORIGIN+'/account'  # header link, not the footer twin
+    assert 'replay' not in result and page.url == ORIGIN+'/top'
+    result = await _execute_browser_tool('click', {'ref': await ref(page, 'header a')})
+    assert result['replay']['replayed_login'] and page.url == ORIGIN+'/account'
 
 
 @pytest.mark.asyncio
