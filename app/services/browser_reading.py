@@ -13,6 +13,8 @@ import json
 PRELUDE = r"""
 const deep = s => window.__danDeep ? window.__danDeep(s) : [...document.querySelectorAll(s)];
 const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+// A cut always says so; an ASCII token (URL, code) stays whole up to 4000 characters.
+const clip = (s, n) => { s = String(s || ''); if (s.length <= n || (s.length <= 4000 && /^[\x21-\x7e]+$/.test(s))) return s; return s.slice(0, n) + '…（全' + s.length + '字）'; };
 const vis = e => {const r=e.getBoundingClientRect(),s=getComputedStyle(e);
   return r.width>0 && r.height>0 && s.visibility!=='hidden' && s.display!=='none'};
 const label = e => norm(e.innerText || e.value || e.getAttribute('aria-label') || e.getAttribute('alt') || e.getAttribute('title') || e.placeholder || '');
@@ -25,8 +27,8 @@ const refOf = e => {
   e.setAttribute('data-dan-ref', ref);
   return '@' + ref;
 };
-const describe = e => ({ref: refOf(e), tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', text: label(e).slice(0, 120),
-  href: e.getAttribute('href') || '', onclick: (e.getAttribute('onclick') || '').slice(0, 100), disabled: !!e.disabled});
+const describe = e => ({ref: refOf(e), tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', text: clip(label(e), 120),
+  href: e.getAttribute('href') || '', onclick: clip(e.getAttribute('onclick') || '', 100), disabled: !!e.disabled});
 """
 
 PAGE_TEXT = "(limit) => {" + PRELUDE + r"""
@@ -52,9 +54,9 @@ FIND = "(args) => {" + PRELUDE + r"""
     seen.add(target);
     const item = describe(target);
     item.clickable = target.matches(CLICKABLE);
-    item.matched = label(e).slice(0, 160);
+    item.matched = clip(label(e), 160);
     const around = e.parentElement ? norm(e.parentElement.innerText) : '';
-    if (around && around !== item.matched) item.context = around.slice(0, 200);
+    if (around && around !== item.matched) item.context = clip(around, 200);
     out.push(item);
     if (out.length >= args.limit) break;
   }

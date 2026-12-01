@@ -1379,6 +1379,10 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
 
             const elements = [];
             const seen = new Set();
+            // Values and links are what the model copies from (a URL, a code, an invitation token): an ASCII
+            // token stays whole up to 4000 characters, and anything cut says so with its full length. A silent
+            // 50-character cut sent a 14-of-30-character LINE invitation token three times (2026-12-01).
+            const __danClip = (s, n) => { s = String(s || ''); if (s.length <= n || (s.length <= 4000 && /^[\x21-\x7e]+$/.test(s))) return s; return s.slice(0, n) + '…（全' + s.length + '字）'; };
             // Open shadow roots are part of what the user sees (consent/campaign
             // modals often live there). document.querySelectorAll stops at the host.
             window.__danDeep = (selector) => {
@@ -1416,12 +1420,15 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
                     // the current choice and the choices: the model otherwise read them with JavaScript
                     const opts = [...el.options].map(o => o.text.trim()).filter(Boolean);
                     const cur = el.selectedIndex >= 0 && el.options[el.selectedIndex] ? el.options[el.selectedIndex].text.trim() : '';
-                    text = ('選択中: ' + (cur || 'なし') + ' / 選択肢(' + opts.length + '): ' + opts.slice(0, 40).join(' / ')).slice(0, 400);
+                    text = __danClip('選択中: ' + (cur || 'なし') + ' / 選択肢(' + opts.length + '): ' + opts.slice(0, 40).join(' / '), 400);
                 } else {
                     // an image link has no words of its own: its image's alt/title says what it is
                     const img = !(el.innerText || '').trim() && el.querySelector && el.querySelector('img[alt]:not([alt=""]),img[title],svg title');
                     const pictured = img ? (img.getAttribute('alt') || img.getAttribute('title') || img.textContent || '') : '';
-                    text = ((target !== el ? target.innerText : '') || el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.getAttribute('title') || pictured || el.getAttribute('alt') || '').trim().slice(0, 50);
+                    text = ((target !== el ? target.innerText : '') || el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.getAttribute('title') || pictured || el.getAttribute('alt') || '').trim();
+                    // a field shows what is typed in it in full; the label words stay short
+                    const typed = (tagName === 'input' || tagName === 'textarea') && el.value && type !== 'password' && text === el.value.trim();
+                    text = __danClip(text, typed ? 300 : 50);
                 }
                 const states = [];
                 if (el.disabled || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
@@ -1533,11 +1540,12 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
         script = """
         () => {
             const ctx = {};
+            const __danClip = (s, n) => { s = String(s || ''); if (s.length <= n || (s.length <= 4000 && /^[\x21-\x7e]+$/.test(s))) return s; return s.slice(0, n) + '…（全' + s.length + '字）'; };
 
             // 1. 見出し（ページの文脈理解）
             ctx.headings = [...document.querySelectorAll('h1, h2, h3')]
                 .slice(0, 5)
-                .map(el => ({ level: el.tagName, text: el.innerText.trim().slice(0, 80) }))
+                .map(el => ({ level: el.tagName, text: __danClip(el.innerText.trim(), 80) }))
                 .filter(h => h.text);
 
             // 2. フィードバックメッセージ（成功/エラー/警告/情報）
@@ -1550,7 +1558,7 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
             const seen = new Set();
             ctx.feedback = [];
             feedbackEls.forEach(el => {
-                const text = (el.innerText || '').trim().slice(0, 120);
+                const text = __danClip((el.innerText || '').trim(), 120);
                 if (text && !seen.has(text) && text.length > 2) {
                     seen.add(text);
                     ctx.feedback.push(text);
@@ -1561,7 +1569,7 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
             // 3. モーダル/ダイアログの有無と内容
             const modal = document.querySelector('dialog[open], [role="dialog"], [class*="modal"][class*="show"]');
             if (modal) {
-                ctx.modal = (modal.innerText || '').trim().slice(0, 200);
+                ctx.modal = __danClip((modal.innerText || '').trim(), 200);
             } else {
                 ctx.modal = null;
             }
@@ -1592,7 +1600,7 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
                 if (!val) return;
                 const label = el.getAttribute('aria-label') || el.placeholder
                     || (el.labels && el.labels[0] ? el.labels[0].innerText : '') || el.name || '';
-                filledInputs.push({ label: label.trim().slice(0, 40), value: val.trim().slice(0, 50) });
+                filledInputs.push({ label: __danClip(label.trim(), 40), value: __danClip(val.trim(), 300) });
             });
             ctx.filledInputs = filledInputs.slice(0, 10);
 
