@@ -42,3 +42,24 @@ async def test_legacy_recipe_cannot_click_on_a_signed_in_page(bank):
     result = await _execute_browser_tool('open_target', {'url': ORIGIN+'/account'})
     assert page.url == ORIGIN+'/account'
     assert 'replay' not in result
+
+
+@pytest.mark.asyncio
+async def test_legacy_account_switch_step_blocks_the_whole_recipe_on_login_form(bank):
+    page, _, directory = bank
+    from tests.test_browser_replay import manual_login
+    await manual_login(page)
+    recipe, = saved(directory)
+    recipe['steps'][-1]['targets']['ref']['name'] = 'Switch account'
+    recipes._write(directory/'bank.example.test.json', [recipe])
+    result = await _execute_browser_tool('open_target', {'url': ORIGIN+'/login'})
+    assert 'replay' not in result
+    assert await page.input_value('#pw') == ''
+
+
+def test_password_change_form_is_not_a_login_screen():
+    screen = {'url': ORIGIN+'/settings?next=/login', 'password': True, 'elements': [
+        {'role': 'textbox', 'name': 'Current password', 'type': 'password', 'disabled': False},
+        {'role': 'button', 'name': 'Save password', 'disabled': False},
+    ]}
+    assert not recipes.login_screen(screen)

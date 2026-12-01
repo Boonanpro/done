@@ -123,9 +123,16 @@ def login_screen(snap):
         return False
     fields = [e for e in elements if e['role'] == 'textbox' and not e['disabled']]
     passwords = [e for e in fields if e['type'] == 'password']
+    buttons = [e for e in elements if e['role'] == 'button' and not account_control(e)]
+    sign_in = any(re.search(r'ログイン|ログオン|サインイン|sign\s*in|log\s*(?:in|on)', e['name'], re.I) for e in buttons)
+    auth_path = login_like({'url': urlsplit(snap['url'])._replace(query='', fragment='').geturl()})
     if passwords:
-        return len(passwords) == 1 and passwords[0].get('autocomplete') != 'new-password'
-    if not login_like(snap):
+        return (len(passwords) == 1 and passwords[0].get('autocomplete') != 'new-password'
+                and (auth_path or sign_in))
+    if any(e.get('autocomplete') == 'one-time-code' or re.search(
+            r'認証コード|確認コード|verification code|one.time (?:code|password)', e['name'], re.I) for e in fields):
+        return True
+    if not auth_path:
         return False
     return any(e.get('autocomplete') in {'username', 'email', 'one-time-code'} or e['type'] == 'email'
                or re.search(r'ユーザ|メール|ログインID|username|e-?mail|認証コード', e['name'], re.I)
@@ -418,7 +425,7 @@ async def before_action(action, params):
     """Element identity must be captured before the action can replace the page."""
     if not enabled() or replaying.get() or action in SESSION_CONTROL or action in {'open', 'open_target'}:
         return None
-    if action in OBSERVE_ONLY or not _run_file().exists():
+    if action in OBSERVE_ONLY or (action != 'click' and not _run_file().exists()):
         return None  # nothing to identify; keeps ordinary browsing free of extra work
     from app.tools.browser import get_executor_page
     page = await get_executor_page()
@@ -493,7 +500,7 @@ async def after_action(action, params, result, pre):
         return
     browser_flows.record_step(run, action, params, pre, post)   # the flow recording: every step with its value, secrets excluded
     _write(path, run)
-    if not run['steps'] and not login_screen(pre):
+    if not login_screen(pre):
         return
     if action == 'type':
         converted = await _username_step(page, params, pre)

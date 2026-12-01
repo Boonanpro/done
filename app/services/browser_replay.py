@@ -181,6 +181,11 @@ async def run(page, recipe, snap):
                         skipped += len(recipe['steps'])-index
                         break
                     raise Handoff('unexpected_screen')
+                if not recipes.login_screen(snap):
+                    if authed and reached(recipe, snap):
+                        skipped += len(recipe['steps'])-index
+                        break
+                    raise Handoff('unexpected_screen')
                 if refs is None:
                     refs = await rematch(step, snap, decisions)
                     jev_calls = decisions.calls
