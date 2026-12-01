@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
+import { backendUrl } from '@/lib/backend-url';
 
 // Always-on landing point for SMS OTP forwarded by the Android app.
 //
@@ -121,6 +122,27 @@ function supabaseConfig() {
   return { url, key };
 }
 
+async function forwardToBackend(request: NextRequest, deviceToken: string) {
+  try {
+    const res = await fetch(new URL('/api/v1/otp/apk/forward', backendUrl('sandbox')), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Dan-Otp-Device-Token': deviceToken,
+      },
+      body: await request.text(),
+      cache: 'no-store',
+    });
+    return new NextResponse(await res.text(), {
+      status: res.status,
+      headers: { 'Content-Type': res.headers.get('Content-Type') || 'application/json' },
+    });
+  } catch {
+    // 500 -> the phone retries with backoff, so a backend restart does not lose the code.
+    return NextResponse.json({ detail: 'Backend unreachable' }, { status: 500 });
+  }
+}
+
 type SupabaseResult = { ok: boolean; status: number; body: unknown };
 
 async function supabaseFetch(
@@ -162,12 +184,12 @@ export async function POST(request: NextRequest) {
 
   const { url, key } = supabaseConfig();
   if (!url || !key) {
-    // 500 -> the Android worker retries with backoff, so a transient
-    // misconfiguration does not throw the code away.
-    return NextResponse.json(
-      { detail: 'Supabase is not configured' },
-      { status: 500 },
-    );
+    // Dan's own server (the Mac since 2026-10-23) serves this page without
+    // Supabase settings, and dan.paina.info lands here. The sandbox next to it
+    // does the same work (app/services/otp_service.py save_apk_forwarded_sms),
+    // so hand the SMS over instead of answering 500 forever — that made the
+    // phone retry six times and then show "could not forward" (2026-12-01).
+    return forwardToBackend(request, deviceToken);
   }
 
   let payload: { sender?: string; body?: string; message_id?: string };
