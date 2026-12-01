@@ -135,7 +135,8 @@ async def maybe_replay(params, result):
         return result
     recipe, deadline = None, time.perf_counter()+START_WAIT_SECONDS
     while recipe is None:
-        recipe = next((r for r in found if startable(r['steps'], snap)), None)
+        if recipes.login_screen(snap):
+            recipe = next((r for r in found if r['landing'] == recipes.url_key(snap['url']) and startable(r['steps'], snap)), None)
         if recipe is None:
             if time.perf_counter() > deadline:
                 return result  # Not the remembered login page (already logged in, or redesigned).
@@ -175,15 +176,24 @@ async def run(page, recipe, snap):
                 if refs is None and step['action'] == 'click' and index+1 < len(recipe['steps']) and resolve(recipe['steps'][index+1], snap):
                     skipped += 1
                     continue
+                if recipes.url_key(snap['url']) != step['pre']:
+                    if reached(recipe, snap, by_url=True):
+                        skipped += len(recipe['steps'])-index
+                        break
+                    raise Handoff('unexpected_screen')
                 if refs is None:
                     refs = await rematch(step, snap, decisions)
                     jev_calls = decisions.calls
                 args = {**step['params'], **refs, 'observation': 'dom'}
                 if step['action'] == 'click':
+                    if recipes.clicked_account_control(args, snap):
+                        raise Handoff('account_change_needs_agent')
                     try:
                         target = await gate.browser_target(args)
                     except Exception:
                         raise Handoff('page_changed_before_action')
+                    if recipes.account_control({'name': target.get('label'), 'path': target.get('onclick')}):
+                        raise Handoff('account_change_needs_agent')
                     if gate.needs_confirmation(target):
                         raise Handoff('sensitive_action_needs_agent')
                 if job_id:
