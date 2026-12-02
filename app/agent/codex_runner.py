@@ -835,12 +835,18 @@ def run_codex_turn_in_thread(
         event_queue.put(cr._SENTINEL)
         return
 
+    from app.agent import chat_inbox
     env = _codex_env(room_id, project_id)
+    inbox_enabled = (run_id and project_id and not skip_save and not room_id.startswith("editor_")
+                     and env.get("DAN_CODEX_HOOKS", "1").strip().lower() not in ("0", "false", "off"))
     result_data = None
     done_saved = False
     profile = None
     _hb_stop = cr._start_run_heartbeat(run_id)
     try:
+        if inbox_enabled:
+            chat_inbox.start(room_id, run_id)
+            env["DAN_CHAT_INBOX_RUN"] = run_id
         resume_thread_id = thread_id_from_session(resume_session_id)
 
         # Thread rotation: Codex freezes developer_instructions per thread, so
@@ -1024,6 +1030,8 @@ def run_codex_turn_in_thread(
             )
         cr._update_run_sync(run_id, state="paused" if CancellationRegistry.is_cancelled(room_id) else "failed")
     finally:
+        if inbox_enabled:
+            chat_inbox.finish(room_id, run_id)
         _hb_stop.set()
         if project_id and not result_data and not done_saved:
             from app.services.cancellation import CancellationRegistry

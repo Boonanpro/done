@@ -28,13 +28,23 @@ TOOL = {
         '1〜2手で終わる返事や雑談では呼ばない。'
     ),
     'input_schema': {'type': 'object', 'properties': {
+        'reply': {'type': 'string', 'description': '本人の追加質問への答えや、すぐ使う確定済みの結果。普通のチャットに届けて元の作業を続ける。'},
         'done': {'type': 'string', 'description': '終わった段取り: 何をして何が分かったか（「〜しました」「〜でした」）'},
         'doing': {'type': 'string', 'description': '今始める段取り（「〜しています」）'},
     }, 'additionalProperties': False},
 }
 
 
-async def tool(params):
+async def tool(params, room_id=None):
+    reply = str((params or {}).get("reply") or "").strip()
+    if reply:
+        if not room_id:
+            return {"success": False, "error": "返事を届ける部屋がありません"}
+        import asyncio
+        from app.services.room_log import append
+        saved = await asyncio.to_thread(append, room_id, reply)
+        return {"success": bool(saved), "output": "届きました" if saved else "保存できませんでした"}
+
     done = str((params or {}).get('done') or '').strip()
     doing = str((params or {}).get('doing') or '').strip()
     if not done and not doing:
