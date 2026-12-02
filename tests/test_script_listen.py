@@ -451,3 +451,33 @@ def test_a_write_that_lost_the_race_is_tried_again(monkeypatch):
         return 'ok'
     monkeypatch.setattr(S.time, 'sleep', lambda s: None)
     assert write() == 'ok' and len(calls) == 3
+
+
+def test_pasting_over_the_script_heading_keeps_it():
+    # 12/2: the owner selected 「◎台本」 to the end and pasted a new script; the heading went and nothing was read.
+    old = '◎台本\n▼1 冒頭\n古い文です。'
+    new, mask, kept = S.keep_script_heading(old, '新しい台本です。\n\n次の文です。', '1' + '0' * 13)
+    assert kept and new == '◎台本\n新しい台本です。\n\n次の文です。'
+    assert len(mask) == len(new) and mask[len('◎台本\n')] == '1'
+    units = S.outline(_doc('◎サムネ', '◎タイトル', '題です', *new.split('\n')))
+    assert [u['speak'] for u in units if u['kind'] == 'say'] == ['新しい台本です。', '次の文です。']
+
+
+def test_script_heading_kept_below_unchanged_lines_and_left_alone_otherwise():
+    old = '題です\n\n◎台本\n古い文です。'
+    assert S.keep_script_heading(old, '題です\n\n新しい文です。')[0] == '題です\n\n◎台本\n新しい文です。'
+    # The lines above changed as well: it goes where the change starts.
+    assert S.keep_script_heading(old, '題です\n別の題\n新しい文。')[0] == '題です\n◎台本\n別の題\n新しい文。'
+    # Typed again by the owner, or never in the change: nothing is added.
+    assert S.keep_script_heading(old, '◎台本\n新しい文。')[2] is False
+    assert S.keep_script_heading('古い文です。', '新しい文です。') == ('新しい文です。', '', False)
+
+
+def test_sentences_pasted_over_a_heading_become_plain_text():
+    # 12/2: dialogue pasted over 「▼」 headings kept their heading style and was not read.
+    reqs = S.replace_requests([10, 13, 14, 16], '▼1x', '新しい文です。\n\n▼2 次', '000', '0' * 12)
+    plain = [r['updateParagraphStyle']['range'] for r in reqs if 'updateParagraphStyle' in r]
+    assert plain == [{'startIndex': 10, 'endIndex': 18}, {'startIndex': 18, 'endIndex': 19}]
+    # Words changed inside an existing paragraph leave its style alone.
+    assert not [r for r in S.replace_requests([10, 11, 12, 13], '古い文', '新しい文。', '000', '00000')
+                if 'updateParagraphStyle' in r]

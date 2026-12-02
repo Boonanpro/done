@@ -613,6 +613,21 @@ def replace_requests(pos, old, new, old_bmask, new_bmask, ops=None):
     for a, b, v in styles:
         reqs.append({'updateTextStyle': {'range': {'startIndex': npos[a], 'endIndex': npos[b]},
                                          'textStyle': {'bold': v}, 'fields': 'bold'}})
+    # A new paragraph takes the style of the one it was typed into (Docs does that): sentences pasted over 「▼」
+    # headings came out as headings, so they were drawn big and not read (12/2). A wholly new paragraph of sentences,
+    # or a new empty line, is plain text unless it is written as a heading.
+    kept = set()
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == 'equal': kept.update(range(j1, j2))
+    s = 0
+    for e in [k for k, ch in enumerate(new) if ch == '\n'] + [len(new)]:
+        text = new[s:e].strip()
+        if (not any(k in kept for k in range(s, e)) and (not text or '。' in text)
+                and not text.startswith(('◎', '▼', '［')) and not re.match(r'^【\d+】', text)):
+            reqs.append({'updateParagraphStyle': {'range': {'startIndex': npos[s], 'endIndex': npos[e] + 1},
+                                                  'paragraphStyle': {'namedStyleType': 'NORMAL_TEXT'},
+                                                  'fields': 'namedStyleType'}})
+        s = e + 1
     return reqs
 
 
@@ -638,6 +653,27 @@ def _locate(shown, para_from, para_to, old, new, old_bmask, new_bmask):
         if merged:
             return para_from, para_to, got[0], got[1], theirs, merged[0], merged[1], True
     raise ListenError(GONE_HERE, 409)
+
+
+def keep_script_heading(old, new, new_bmask=''):
+    """``new`` with the 「◎台本」 line of ``old`` kept, when a change takes it out. Everything under that line is what
+    the screen reads aloud; without it the whole script fell into the top part and nothing could be played
+    (12/2 本人: pasted a new script over 「◎台本」 to the end, 「編集したら読み上げれなくなった」). Returns
+    (new, new_bmask, kept)."""
+    lines = old.split('\n')
+    k = next((i for i, line in enumerate(lines) if line.strip().startswith(SCRIPT_HEADING)), None)
+    if k is None or any(line.strip().startswith(SCRIPT_HEADING) for line in new.split('\n')):
+        return new, new_bmask, False
+    head = lines[k].strip()
+    before = ''.join(line + '\n' for line in lines[:k])     # the lines above the heading, as they were
+    if new.startswith(before):
+        at = len(before)
+    else:
+        # The lines above it changed too: the heading goes where the change starts, at the start of that line.
+        same = len(os.path.commonprefix([old, new]))
+        at = new.rfind('\n', 0, same) + 1
+    new_bmask = (new_bmask or '')[:len(new)].ljust(len(new), '0')
+    return (new[:at] + head + '\n' + new[at:], new_bmask[:at] + '0' * (len(head) + 1) + new_bmask[at:], True)
 
 
 @_retry_stale
@@ -671,6 +707,8 @@ def replace(doc_id, para_from, para_to, old, new, old_bmask='', new_bmask='', mo
         para_from, para_to, toks, end, old, new, new_bmask, rebased = _locate(shown, para_from, para_to, old, new,
                                                                               old_bmask, new_bmask)
         if rebased: lead_of = None
+        new, new_bmask, kept_heading = keep_script_heading(old, new, new_bmask)
+        if kept_heading: lead_of = None
         # Boldness is compared on the screen's own terms (bold marks, not the heading style), so only what the owner
         # switched with Ctrl+B is written.
         if not rebased and len(old_bmask or '') == len(old):
@@ -710,6 +748,8 @@ def replace(doc_id, para_from, para_to, old, new, old_bmask='', new_bmask='', mo
             return {**out, 'changed': True, 'rebased': rebased or out.get('rebased', False),
                     'settled': {**need.decisions, **(out.get('settled') or {})}}
         out = _write(doc_id, doc, sugs, placed, para_from, para_to, toks, end, new_toks, mode, screen=None if rebased else screen)
+        # The screen took the heading out; the doc kept it, so the screen reads the doc again to show it.
+        if kept_heading: out['reload'] = True
         return {**out, 'rebased': rebased, 'settled': {**settled, **(out.get('settled') or {})}}
 
 
