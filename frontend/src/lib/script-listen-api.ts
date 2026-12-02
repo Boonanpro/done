@@ -18,11 +18,20 @@ export type ListenUnit =
   | { n: number; kind: 'heading'; level: number; text: string; read: boolean; segs?: Seg[]; para?: number }
   | { n: number; kind: 'note'; text: string; section?: string; para?: number; segs?: Seg[] }
   | { n: number; kind: 'blank'; text: string; section?: string; para: number; segs: Seg[] }
+  /** A character's tag 「＃名前」 on a line of its own: not read; the sentences after it are that character's. */
+  | { n: number; kind: 'speaker'; name: string; text: string; para: number; segs: Seg[] }
   | { n: number; kind: 'gone'; text: string; para: number; section?: string; segs: Seg[] }
   | {
       n: number; kind: 'say'; text: string; speak: string; para: number; start: number; end: number; bold: boolean;
       locked: boolean; section: string; gap: 's' | 'p' | 'h'; key: string; ready: boolean; seconds: number | null; segs?: Seg[];
+      /** The character saying it (the 「＃名前」 tag above) and the voice it is read in. */
+      who?: string; voice?: string;
     };
+
+/** A voice the screen can read in (男女2つずつ, 12/2). */
+export interface Voice { id: string; name: string; short?: string; gender?: 'm' | 'f' }
+/** A character of the script and the voice it speaks in (auto: not chosen yet, given one no other character has). */
+export interface CastMember { name: string; voice: string; auto?: boolean }
 
 export type SayUnit = Extract<ListenUnit, { kind: 'say' }>;
 
@@ -54,7 +63,8 @@ export interface ListenDoc {
   revision: string;
   version: string | null;
   voice: string;
-  voices: { id: string; name: string }[];
+  voices: Voice[];
+  cast?: CastMember[];
   units: ListenUnit[];
   suggestions: Suggestion[];
 }
@@ -168,7 +178,12 @@ export const listenApi = {
   doc: (id: string, voice: string) => json<ListenDoc>(`/doc/${encodeURIComponent(id)}?voice=${encodeURIComponent(voice)}`),
   references: (id: string) => json<{ refs: Reference[] }>(`/doc/${encodeURIComponent(id)}/references`),
   version: (id: string) => json<{ version: string | null }>(`/doc/${encodeURIComponent(id)}/version`),
-  ahead: (voice: string, items: { speak: string; gap: string }[]) => json<{ queued: number }>('/ahead', { voice, items }),
+  ahead: (voice: string, items: { speak: string; gap: string; voice?: string }[]) => json<{ queued: number }>('/ahead', { voice, items }),
+  /** 登場人物にこの台本での声を決める（ドキュメントには「＃名前」の札だけが残る） */
+  setCast: (id: string, name: string, voice: string) =>
+    json<{ name: string; voice: string }>(`/doc/${encodeURIComponent(id)}/cast`, { name, voice }),
+  /** その声の試しの一言（mp3） */
+  voiceSample: async (voice: string): Promise<Blob> => (await send(`/voice-sample/${encodeURIComponent(voice)}.mp3`)).blob(),
   edit: (id: string, old: string, next: string, start: number) =>
     json<{ changed: boolean }>(`/doc/${encodeURIComponent(id)}/edit`, { old, new: next, start }),
   /** 段落 para_from..para_to（'\n' でつないだ文）を old から new へ。new_bmask は1文字ずつの太字（'0'/'1'）。 */
@@ -194,7 +209,7 @@ export const listenApi = {
     json<{ done: boolean }>(`/doc/${encodeURIComponent(id)}/suggestion`, { id: sid, accept }),
   /** 1文の音声（mp3）。まだ無ければ裏で作ってから返る（1文2秒ほど）。 */
   clip: async (u: SayUnit, voice: string): Promise<Blob> => {
-    const q = new URLSearchParams({ t: u.speak, v: voice, g: u.gap });
+    const q = new URLSearchParams({ t: u.speak, v: u.voice || voice, g: u.gap });
     return (await send(`/clip/${u.key}.mp3?${q.toString()}`)).blob();
   },
 };

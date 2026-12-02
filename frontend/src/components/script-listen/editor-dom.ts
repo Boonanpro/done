@@ -43,12 +43,30 @@ const P_CLASS = {
   topNote: 'my-1 text-[14px] leading-relaxed text-stone-700',
   h2: 'mb-2 mt-8 border-b border-stone-300 pb-1 text-[17px] font-bold text-stone-800',
   h3: 'mb-1 mt-5 text-[15px] font-semibold text-amber-800',
-  note: 'my-2 text-[14px] leading-relaxed text-sky-700/80',
-  body: 'my-2.5 text-[16.5px] leading-[1.95]',
+  note: 'my-1.5 text-[14px] leading-relaxed text-sky-700/80',
+  // 12/2 本人「改行したところの行間が空きすぎている」: paragraphs were 10 px apart with a 32 px line between them, so each
+  // empty line in the doc made a 52 px hole. Lines sit closer now and an empty line is a small gap, about half a line.
+  body: 'my-1 text-[16.5px] leading-[1.85]',
+  blank: 'my-0 text-[16.5px] leading-[0.8]',
+  speaker: 'mb-0.5 mt-3 w-fit rounded-md px-2 text-[13px] font-bold leading-6',
 } as const;
 
-/** The whole doc as one editable piece of HTML, paragraph by paragraph in the doc's order. */
-export function buildHtml(units: ListenUnit[]) {
+/** The colour of each character of the script, in the order they first speak: their tag and a line beside their words. */
+export const CAST_COLORS = [
+  { chip: 'bg-sky-100 text-sky-800', bar: 'border-sky-300', dot: 'bg-sky-500' },
+  { chip: 'bg-rose-100 text-rose-800', bar: 'border-rose-300', dot: 'bg-rose-500' },
+  { chip: 'bg-amber-100 text-amber-900', bar: 'border-amber-300', dot: 'bg-amber-500' },
+  { chip: 'bg-emerald-100 text-emerald-800', bar: 'border-emerald-300', dot: 'bg-emerald-500' },
+  { chip: 'bg-violet-100 text-violet-800', bar: 'border-violet-300', dot: 'bg-violet-500' },
+  { chip: 'bg-teal-100 text-teal-800', bar: 'border-teal-300', dot: 'bg-teal-500' },
+] as const;
+export const castColor = (names: string[], name?: string | null) =>
+  CAST_COLORS[Math.max(0, name ? names.indexOf(name) : 0) % CAST_COLORS.length];
+
+/** The whole doc as one editable piece of HTML, paragraph by paragraph in the doc's order. ``cast`` gives each
+ * character its colour and the short name of its voice, shown on its tag. */
+export function buildHtml(units: ListenUnit[], cast: { name: string; label?: string }[] = []) {
+  const names = cast.map(c => c.name);
   let inScript = !units.some(u => u.kind === 'heading' && u.level === 1 && u.text.startsWith('◎台本'));
   const out: string[] = [];
   let box = false;
@@ -89,6 +107,18 @@ export function buildHtml(units: ListenUnit[]) {
     else if (u.kind === 'heading') cls = u.level === 1 ? (top ? P_CLASS.topHead : P_CLASS.scriptHead) : u.level === 2 ? P_CLASS.h2 : P_CLASS.h3;
     else if (top) cls = P_CLASS.topNote;
     else if (group.every(g => g.kind === 'note')) cls = P_CLASS.note;
+    if (u.kind === 'speaker') {
+      // A character's tag (12/2 本人「読み上げない登場人物の札を入れるパーツ」): its words stay editable text 「＃名前」 so the
+      // doc keeps them; the voice it speaks in is drawn after it and is not part of the text.
+      const c = castColor(names, u.name);
+      const label = cast.find(m => m.name === u.name)?.label;
+      out.push(`<p id="u-${u.n}" data-n="${u.n}" data-para="${para}" data-speaker="${esc(u.name)}"${label ? ` data-voice-label="${esc(label)}"` : ''} title="登場人物の札（読み上げません）。押すと声を変えられます" class="${P_CLASS.speaker} ${c.chip}">${segsHtml(u.segs, u.text) || '<br>'}</p>`);
+      continue;
+    }
+    if (u.kind === 'blank' && group.length === 1 && !top) cls = P_CLASS.blank;
+    // A character's words: a thin line of their colour beside them, so who is speaking shows down the page.
+    const who = (group.find(g => g.kind === 'say' && g.who) as { who?: string } | undefined)?.who;
+    if (who && cls === P_CLASS.body) cls = `${cls} border-l-[3px] pl-3 ${castColor(names, who).bar}`;
     if (group.length === 1 && u.kind !== 'say') {
       const segs = 'segs' in u ? u.segs : undefined;
       const inner = segsHtml(segs, u.text);

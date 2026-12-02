@@ -14,7 +14,7 @@
 // - コメント: 文字を選ぶと右の余白（スマホは選んだ所の下）にコメントの印が出る。ドキュメントのコメントとして入るので、ダンが
 //   返事と直しをし、学習にも入る。ダンの直しは提案（緑＝足す、赤の線＝消す）で出て、ここで承認・却下できる。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Bot, CheckCheck, Columns2, ExternalLink, ImagePlus, Loader2, MessageSquare, MessageSquarePlus, Pause, PenLine, Pencil, Play, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
+import { Bot, CheckCheck, Columns2, ExternalLink, Loader2, MessageSquare, MessageSquarePlus, Pause, PenLine, Pencil, Play, SkipBack, SkipForward, Volume2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { del as idbDel, keys as idbKeys } from 'idb-keyval';
 
@@ -23,7 +23,8 @@ import {
 } from '@/lib/script-listen-api';
 import { cn } from '@/lib/utils';
 
-import { buildHtml, diffLines, extract, getPos, isOwnSuggestion, leaves, nodeAt, OWN_DEL, OWN_INS, setPos, type Line, type Pos } from './editor-dom';
+import { InsertButton, SpeakerMenu, VoiceButton } from './listen-cast';
+import { buildHtml, castColor, diffLines, extract, getPos, isOwnSuggestion, leaves, nodeAt, OWN_DEL, OWN_INS, setPos, type Line, type Pos } from './editor-dom';
 import { Composer, SuggestionCard, ThreadCard } from './listen-cards';
 import { DanLiveContext, isLive } from './listen-dan';
 import { RefsPanel, type SectionHead } from './listen-refs';
@@ -491,7 +492,7 @@ export function ListenScreen({ docId }: { docId: string }) {
 
   // ---------------------------------------------------------------- audio
   const getClip = useCallback((u: SayUnit): Promise<Clip> => {
-    const k = `${voiceRef.current}|${u.key}`;
+    const k = `${u.voice || voiceRef.current}|${u.key}`;
     let p = clips.current.get(k);
     if (!p) {
       p = listenApi.clip(u, voiceRef.current).then(blob => {
@@ -522,7 +523,7 @@ export function ListenScreen({ docId }: { docId: string }) {
   const sendAhead = useCallback((from: number) => {
     const list = saysRef.current;
     if (!list.length) return;
-    const order = [...list.slice(from), ...list.slice(0, from)].map(u => ({ speak: u.speak, gap: u.gap }));
+    const order = [...list.slice(from), ...list.slice(0, from)].map(u => ({ speak: u.speak, gap: u.gap, voice: u.voice }));
     listenApi.ahead(voiceRef.current, order).catch(() => {});
   }, []);
 
@@ -629,6 +630,11 @@ export function ListenScreen({ docId }: { docId: string }) {
       // Coming from last time's copy: stay on the sentence that is showing (or playing).
       const here = staleRef.current && !keepText ? saysRef.current[curRef.current] : undefined;
       readVersion.current = d.version ?? null;
+      // A voice the list no longer has (before 12/2 there were others): the server read it in its default voice.
+      if (d.voice && d.voice !== voiceRef.current) {
+        voiceRef.current = d.voice;
+        try { localStorage.setItem(VOICE_KEY, d.voice); } catch { /* ignore */ }
+      }
       show(d, keepText || (here ? { start: here.start, text: here.text } : undefined));
       staleRef.current = false;
       setStale(false);
@@ -840,7 +846,10 @@ export function ListenScreen({ docId }: { docId: string }) {
   const openCount = threads.filter(t => !t.resolved).length;
 
   // ---------------------------------------------------------------- the editing surface
-  const html = useMemo(() => buildHtml(units), [units]);
+  const cast = useMemo(() => doc?.cast || [], [doc]);
+  const castNames = useMemo(() => cast.map(c => c.name), [cast]);
+  const castLabels = useMemo(() => cast.map(c => ({ name: c.name, label: doc?.voices.find(v => v.id === c.voice)?.short })), [cast, doc]);
+  const html = useMemo(() => buildHtml(units, castLabels), [units, castLabels]);
   const hasDoc = !!doc;
 
   // The words being commented on stay marked from the moment the comment button is pressed, while the comment is
@@ -1392,6 +1401,12 @@ export function ListenScreen({ docId }: { docId: string }) {
 
   const onEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
+    // A character's tag: its voice (and whose tag it is) right under it; the caret still goes there to type the name.
+    const sp = t.closest('[data-speaker]') as HTMLElement | null;
+    if (sp && contentRef.current) {
+      const a = sp.getBoundingClientRect(), c = contentRef.current.getBoundingClientRect();
+      setSpeakerAt({ name: sp.dataset.speaker || '', top: a.bottom - c.top + 4, left: a.left - c.left, para: Number(sp.dataset.para) });
+    } else if (speakerAt) setSpeakerAt(null);
     const del = (t.closest('[data-img-del]') as HTMLElement | null)?.dataset.imgDel;
     if (del) { e.preventDefault(); void dropImage(del); return; }
     // A thumbnail: open it in the thumbnail editor (its button, or the picture itself).
@@ -1569,6 +1584,67 @@ export function ListenScreen({ docId }: { docId: string }) {
     try { localStorage.setItem(VOICE_KEY, v); } catch { /* ignore */ }
     setVoice(v);
   };
+
+  // ---- characters (12/2): their tags 「＃名前」 and the voice each speaks in
+  const [speakerAt, setSpeakerAt] = useState<{ name: string; top: number; left: number; para: number } | null>(null);
+  const setCastVoice = useCallback(async (name: string, v: string) => {
+    if (!doc) return;
+    stop();
+    try {
+      if (dirtyRef.current) await settleRef.current({ focus: false, play: false });
+      await listenApi.setCast(doc.doc_id, name, v);
+      const here = saysRef.current[curRef.current];
+      await load(here ? { start: here.start, text: here.text } : undefined);
+      setBuild(b => b + 1);
+    } catch (e) { toast.error(errorText(e)); }
+  }, [doc, load, stop]);
+  /** Types the tag into the doc the way the owner would: a paragraph of its own above the one the caret is in (or into
+   * the empty line the caret is on). It goes through the same writing as typed text (edit or suggestion mode). */
+  const insertSpeaker = useCallback((name: string) => {
+    const root = editorRef.current;
+    const sel = window.getSelection();
+    if (!root || !sel || stale) { toast('台本を読み込んでから入れてください。'); return; }
+    let block: HTMLElement | null = null;
+    if (sel.rangeCount && root.contains(sel.getRangeAt(0).startContainer)) {
+      const n = sel.getRangeAt(0).startContainer;
+      block = ((n.nodeType === 1 ? n as Element : n.parentElement)?.closest('p') as HTMLElement | null) || null;
+    }
+    if (!block && lastParaRef.current != null) block = root.querySelector(`p[data-para="${lastParaRef.current}"]`);
+    if (!block || !root.contains(block)) { toast('札を入れたい段落を押してから、もう一度入れてください。'); return; }
+    if (block.closest('[data-box]')) { toast('札は「◎台本」より下の段落に入れてください。'); return; }
+    if (playingRef.current) stop();
+    root.focus();
+    const at = (el: Node) => { const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); };
+    const tag = `＃${name}`;
+    if (!(block.textContent || '').trim()) {
+      at(block);
+      document.execCommand('insertText', false, tag);
+    } else {
+      at(block);
+      document.execCommand('insertParagraph');
+      const n = sel.rangeCount ? sel.getRangeAt(0).startContainer : null;
+      const now = ((n && (n.nodeType === 1 ? n as Element : n.parentElement))?.closest('p') as HTMLElement | null) || null;
+      const above = now?.previousElementSibling as HTMLElement | null;
+      if (above && root.contains(above)) at(above);
+      document.execCommand('insertText', false, tag);
+    }
+    changed();
+    void settleRef.current({ focus: true, play: false });
+  }, [changed, stale, stop]);
+  const switchSpeaker = useCallback((para: number, to: string) => {
+    const root = editorRef.current;
+    const el = root?.querySelector(`p[data-speaker][data-para="${para}"]`);
+    const sel = window.getSelection();
+    setSpeakerAt(null);
+    if (!root || !el || !sel) return;
+    root.focus();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    sel.removeAllRanges(); sel.addRange(r);
+    document.execCommand('insertText', false, `＃${to}`);
+    changed();
+    void settleRef.current({ focus: true, play: false });
+  }, [changed]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
@@ -1912,7 +1988,7 @@ export function ListenScreen({ docId }: { docId: string }) {
   return (
     <DanLiveContext.Provider value={danLiveValue}>
     <div className="flex h-dvh flex-col bg-[#faf8f4] text-stone-900" onPointerDownCapture={letGoOfCard}>
-      <style>{'::highlight(cm-draft){background-color:rgb(252 211 77 / 0.75)}::highlight(cm-active){background-color:rgb(253 224 71 / 0.6)}'}</style>
+      <style>{'::highlight(cm-draft){background-color:rgb(252 211 77 / 0.75)}::highlight(cm-active){background-color:rgb(253 224 71 / 0.6)}[data-speaker][data-voice-label]::after{content:attr(data-voice-label);margin-left:.5em;font-size:11px;font-weight:500;opacity:.55;pointer-events:none}[data-speaker]{cursor:pointer}'}</style>
       <header className="shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <div className="mx-auto flex max-w-6xl items-center gap-2">
           <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
@@ -1967,19 +2043,13 @@ export function ListenScreen({ docId }: { docId: string }) {
             <MessageSquare className="h-3.5 w-3.5" />
             {wide ? (showResolved ? '解決済みを隠す' : `コメント ${openCount}`) : openCount}
           </button>
-          <button
-            type="button"
-            data-testid="image-add"
-            aria-label="画像を入れる"
-            title="押した文の下に画像を入れます（本文に貼り付け・ドラッグでも入ります）"
-            disabled={imageBusy || stale}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => fileRef.current?.click()}
-            className="flex shrink-0 items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[12px] text-stone-700 disabled:opacity-40"
-          >
-            {imageBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">画像</span>
-          </button>
+          <InsertButton
+            names={castNames}
+            disabled={stale}
+            imageBusy={imageBusy}
+            onSpeaker={insertSpeaker}
+            onImage={() => fileRef.current?.click()}
+          />
           <input
             ref={fileRef}
             type="file"
@@ -1991,14 +2061,7 @@ export function ListenScreen({ docId }: { docId: string }) {
               if (f) void putImage(f);
             }}
           />
-          <select
-            aria-label="声"
-            value={voice}
-            onChange={e => changeVoice(e.target.value)}
-            className="max-w-[4.5rem] shrink rounded-md border border-stone-300 bg-white px-1 py-1 text-[12px] sm:max-w-[8rem] sm:px-1.5"
-          >
-            {doc.voices.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>
+          <VoiceButton voices={doc.voices} cast={cast} voice={voice} onNarration={changeVoice} onCast={(n, v) => void setCastVoice(n, v)} />
           <ListenShare docId={doc.doc_id} />
           {(
             <a
@@ -2028,6 +2091,16 @@ export function ListenScreen({ docId }: { docId: string }) {
           <div ref={contentRef} className="relative min-w-0 max-w-3xl flex-1" onMouseMove={onContentMove} onMouseLeave={() => setHoverPara(null)}>
             {/* The strip left of the text, so the mouse stays "in" the text on its way to the play button. */}
             {!touch && <div aria-hidden data-play-gutter className="absolute inset-y-0 -left-10 w-10" />}
+            {speakerAt && (
+              <SpeakerMenu
+                at={speakerAt}
+                voices={doc.voices}
+                cast={cast}
+                onVoice={(n, v) => void setCastVoice(n, v)}
+                onSwitch={to => switchSpeaker(speakerAt.para, to)}
+                onClose={() => setSpeakerAt(null)}
+              />
+            )}
             {!touch && hoverPara && (() => {
               const here = says[cur];
               const on = playing && !!here && hoverPara.ns.includes(here.n);
@@ -2178,7 +2251,12 @@ export function ListenScreen({ docId }: { docId: string }) {
               above the player, so the script keeps its height (11/20 本人「上下に重ねるんじゃなくて右側に」). */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1">
             <div className="min-w-0 text-[11.5px] leading-tight text-stone-500 sm:text-[12px]">
-              <div className="tabular-nums">{says.length ? `${cur + 1} / ${says.length}文` : '読む文がありません'}</div>
+              <div className="flex items-center gap-1.5 tabular-nums">
+                {says.length ? `${cur + 1} / ${says.length}文` : '読む文がありません'}
+                {says[cur]?.who && (
+                  <span data-testid="now-speaker" className={cn('truncate rounded px-1 text-[11px] font-bold', castColor(castNames, says[cur].who).chip)}>{says[cur].who}</span>
+                )}
+              </div>
               <div className="flex items-center gap-1">
                 {saving && <><Loader2 className="h-3 w-3 shrink-0 animate-spin" /><span className="truncate">ドキュメントに入れています</span></>}
                 {!saving && waiting && <><Loader2 className="h-3 w-3 shrink-0 animate-spin" /><span className="truncate">声を作っています</span></>}

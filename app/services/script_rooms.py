@@ -228,7 +228,8 @@ def text(doc_id: str) -> str:
         elif k in ('blank',):
             continue
         else:
-            tag = {'say': '', 'heading': '見出し ', 'note': '注 ', 'title': '題 ', 'gone': '消す提案 '}.get(k, '')
+            tag = {'say': '', 'heading': '見出し ', 'note': '注 ', 'title': '題 ', 'gone': '消す提案 ',
+                   'speaker': '登場人物の札（読まない） '}.get(k, '')
             out.append(f"[段落{u.get('para')}] {tag}{u.get('text', '')}")
     return '\n'.join(out)
 
