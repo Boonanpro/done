@@ -5,7 +5,7 @@ Gmail の SMTP(アプリパスワード)で、フォーム送信内容を運用�
 """
 import logging
 import smtplib
-from email.mime.text import MIMEText
+from app.services.email_attachments import mail_body
 from email.utils import formataddr
 from typing import Optional
 
@@ -34,14 +34,17 @@ def _send_smtp(
     from_name: str = "株式会社パイナ お問い合わせ",
     reply_to: Optional[str] = None,
     headers: Optional[dict] = None,
+    files: Optional[list[tuple[str, bytes]]] = None,
 ) -> None:
     sender = settings.GMAIL_ADDRESS
     password = settings.GMAIL_APP_PASSWORD
     if not sender or not password:
+        if files:
+            raise RuntimeError("送信元メールの認証が設定されていません。")
         logger.warning("GMAIL_ADDRESS/APP_PASSWORD 未設定のため問い合わせ通知メールを送信できません")
         return
 
-    msg = MIMEText(body, "plain", "utf-8")
+    msg = mail_body(body, files)
     msg["Subject"] = subject
     msg["From"] = formataddr((from_name, sender))
     msg["To"] = to_addr
@@ -52,7 +55,7 @@ def _send_smtp(
         if v:
             msg[k] = v
 
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20 + sum(len(data) for _, data in files or []) // (100 * 1024)) as server:
         server.login(sender, password)
         server.sendmail(sender, [to_addr], msg.as_string())
 

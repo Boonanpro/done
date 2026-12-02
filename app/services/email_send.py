@@ -15,14 +15,13 @@ from __future__ import annotations
 import logging
 import smtplib
 import uuid
-from email.mime.application import MIMEApplication
-from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr, make_msgid
 from pathlib import Path
 from typing import Optional, Sequence
 
 from app.config import settings
+from app.services.email_attachments import LIMIT, mail_body, read_limited
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +133,7 @@ def send_tracked_email(
     contact_id: Optional[str] = None,
     campaign_id: Optional[str] = None,
     attachments: Optional[Sequence[str]] = None,
+    files: Optional[Sequence[tuple[str, bytes]]] = None,
     from_account: str = "gmail",
     in_reply_to: Optional[str] = None,
 ) -> dict:
@@ -152,23 +152,16 @@ def send_tracked_email(
     # 本文末尾に控えめな照合フッタ（返信で引用されればヘッダ無しでも拾える）
     full_body = f"{body}\n\n--\n[Ref: {routing_key}]"
 
-    paths = [Path(a) for a in (attachments or [])]
-    for ap in paths:
-        if not ap.is_file():
-            raise FileNotFoundError(f"添付ファイルが見つかりません: {ap}")
-    total = sum(ap.stat().st_size for ap in paths)
-    if total > 20 * 1024 * 1024:
-        raise ValueError(f"添付の合計が大きすぎます（{total / 1024 / 1024:.1f}MB）。20MB以内にしてください。")
-
-    if paths:
-        msg = MIMEMultipart()
-        msg.attach(MIMEText(full_body, "plain", "utf-8"))
-        for ap in paths:
-            part = MIMEApplication(ap.read_bytes(), _subtype="octet-stream")
-            part.add_header("Content-Disposition", "attachment", filename=ap.name)
-            msg.attach(part)
-    else:
-        msg = MIMEText(full_body, "plain", "utf-8")
+    payloads = list(files or [])
+    total = sum(len(data) for _, data in payloads)
+    if total > LIMIT:
+        raise ValueError("添付の合計は20MB以内にしてください。")
+    for source in attachments or []:
+        path = Path(source)
+        data = read_limited(path, LIMIT - total)
+        total += len(data)
+        payloads.append((path.name, data))
+    msg = mail_body(full_body, payloads)
     msg["Subject"] = subject
     msg["From"] = formataddr((from_name, sender))
     msg["To"] = to
@@ -189,7 +182,7 @@ def send_tracked_email(
 
     logger.info(
         "tracked email sent to=%s ref=%s msgid=%s attachments=%d",
-        to, routing_key, message_id, len(paths),
+        to, routing_key, message_id, len(payloads),
     )
 
     # 送信済みフォルダへ控えを残す（サーバ側で自動保存しないアカウントのみ）。
@@ -247,7 +240,7 @@ def send_tracked_email(
 
     return {
         "sent": True,
-        "attachments": [ap.name for ap in paths],
+        "attachments": [name for name, _ in payloads],
         "routing_key": routing_key,
         "message_id": message_id,
         "route_id": route_id,

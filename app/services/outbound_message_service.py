@@ -136,7 +136,7 @@ class OutboundMessageService:
         sender: Optional[str] = None,
     ) -> dict:
         """reply_to: 既存スレッドへの返信なら {message_id, references, subject, detected_message_id}。
-        attachments: collab はローカルパス or URL、x_post はアップロード済みの画像・動画URL。
+        attachments: email はローカルファイルまたはアップロードURL、collab はローカルパス or URL、x_post はアップロード済みの画像・動画URL。
         sender: "dan"（既定）| "owner" — どちらの名義で相手に届くか。collab のみ。
         指定時は件名不要（Re: を自動付与し、email は In-Reply-To/References でスレッドに繋ぐ）。
         target: フォーム等の送信先 {url, note}。文面カードはそのまま、送信はダンが browser で行う。"""
@@ -371,6 +371,9 @@ class OutboundMessageService:
     def _stage_attachments(self, channel, collab_room_id, attachments):
         if not attachments:
             return []
+        if channel == 'email':
+            from app.services.email_attachments import stage_files
+            return stage_files(attachments)
         if channel == 'collab':
             return self._stage_collab_attachments(collab_room_id, attachments)
         # X is uploaded manually after approval. Keep the exact locally uploaded files
@@ -475,6 +478,11 @@ class OutboundMessageService:
         if not to:
             raise ValueError("宛先がありません")
 
+        attachment_args = {}
+        if channel == "email" and ad.get("attachments"):
+            from app.services.email_attachments import approved_files
+            attachment_args["files"] = approved_files(ad["attachments"])
+
         self._claim_for_send(row, ad)
 
         if channel == "email":
@@ -491,7 +499,7 @@ class OutboundMessageService:
                     send_tracked_email, to, subject, body,
                     user_id=user_id, origin_room_id=row["source_room_id"],
                     from_name=from_name, from_account=acct,
-                    in_reply_to=reply.get("message_id"),
+                    in_reply_to=reply.get("message_id"), **attachment_args,
                 )
             else:
                 from app.services.inquiry_notify import _send_smtp, OWNER_REPLY_TO
@@ -502,7 +510,7 @@ class OutboundMessageService:
                     headers["References"] = f"{refs} {reply['message_id']}".strip()
                 await asyncio.to_thread(
                     _send_smtp, to, subject, body, from_name=from_name, reply_to=OWNER_REPLY_TO,
-                    headers=headers or None,
+                    headers=headers or None, **attachment_args,
                 )
             try:
                 from app.services.external_message_routing import get_external_message_routing_service
