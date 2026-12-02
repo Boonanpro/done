@@ -52,7 +52,7 @@ async def test_approved_attachments_reach_smtp(tmp_path, monkeypatch, account):
         monkeypatch.setattr(inquiry_notify.settings, prefix + "_ADDRESS", "from@example.invalid")
         monkeypatch.setattr(inquiry_notify.settings, prefix + "_APP_PASSWORD", "fake")
     monkeypatch.setattr("app.services.external_message_routing.get_external_message_routing_service",
-                        lambda: AsyncMock())
+                        lambda: MagicMock(record_outbound=AsyncMock(return_value={})))
     await svc.send("sample", "owner", sent_by="user")
     send = smtp.return_value.__enter__.return_value.sendmail
     send.assert_called_once()
