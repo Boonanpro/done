@@ -19,8 +19,8 @@ watches:
   - frontend/src/components/script-listen/listen-screen.tsx
   - frontend/src/components/script-listen/listen-chat.tsx
   - app/services/script_rooms.py
-fingerprint: 393f77096e487c2a
-described: e0c9b8f5482ca6dd
+fingerprint: 6a3cb22ad7db2383
+described: 60361fa3f5a4db10
 last_review: "2026-11-21 説明は変えない: main の開く速さの直しを取り込んだだけ。説明は今回のサムネの会話の分で書き直し済み"
 ---
 # 台本室の「ダンと台本」
@@ -57,8 +57,8 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 `python scripts/place_map.py stamp script-room` が書き直す。手で直さない。
 
 - 見張るファイル: `app/services/script_rooms.py`, `frontend/src/components/script-listen/listen-screen.tsx`
-- ラベル: 「書き方」、「画像を入れる」、「声」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
-- 試験の印: 「script-editor」、「chat-toggle」、「compare-toggle」、「image-add」、「play-para」、「dan-bar」、「ref-panel」、「listen-thumb」、「dan-glow」
+- ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
+- 試験の印: 「script-editor」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
 
-<!-- place_map:files {"app/services/script_rooms.py": "19edcaf482", "frontend/src/components/script-listen/listen-screen.tsx": "822fde9a95"} -->
+<!-- place_map:files {"app/services/script_rooms.py": "aa616349f0", "frontend/src/components/script-listen/listen-screen.tsx": "51a2dc0dc4"} -->
 <!-- place_map:auto:end -->
