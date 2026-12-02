@@ -7,8 +7,9 @@ speak: |
   - 成果物の中の物を言う時は、どの成果物の話かを名前で言い、ボタンや欄は地図の「中にある物」の名前で呼ぶ。今どの成果物が出ているかは前置きの行で判断し、分からない時は決めつけない。
 watches:
   - frontend/src/components/preview/preview-pane.tsx
-fingerprint: 0fd2255e1824073e
+fingerprint: 3c9baa3230b8ef23
 described: 83a08ba47098db50
+last_review: "2026-12-02 説明は変えない: preview-pane の変更は「開く」を入館証つきで開くだけで、地図の中にある物・行き方・道具は変わらない"
 ---
 # 成果物タブ
 
@@ -49,5 +50,5 @@ described: 83a08ba47098db50
 
 - 見張るファイル: `frontend/src/components/preview/preview-pane.tsx`
 
-<!-- place_map:files {"frontend/src/components/preview/preview-pane.tsx": "b9bbcad33b"} -->
+<!-- place_map:files {"frontend/src/components/preview/preview-pane.tsx": "68bfebd571"} -->
 <!-- place_map:auto:end -->

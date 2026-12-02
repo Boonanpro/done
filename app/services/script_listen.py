@@ -32,14 +32,21 @@ STATE = Path.home() / '.dan' / 'script-listen'
 CACHE = STATE / 'cache'
 ACCOUNTS = ('shub6923',)
 VOICES = [
-    # Chosen 11/18 by making the same four script sentences with 11 voices (AivisSpeech 7, OpenAI 4): this one was judged
-    # the most natural Japanese (9/10 twice), read every word right and scored NISQA 4.7. OpenAI's speech API retires
-    # 2027-01-06 and Gemini's needs paid credit, so the free local engine is the default.
-    {'id': 'aida-calm', 'name': '阿井田 茂（落ち着き）', 'speaker': '阿井田 茂', 'style': 'Calm'},
-    {'id': 'aida', 'name': '阿井田 茂（ふつう）', 'speaker': '阿井田 茂', 'style': 'ノーマル'},
-    {'id': 'shinjou', 'name': 'Shinjou Tomoharu', 'speaker': 'Shinjou Tomoharu', 'style': 'ノーマル'},
-    {'id': 'm1', 'name': 'M1', 'speaker': 'M1', 'style': 'ノーマル'},
+    # 11/18: 阿井田 茂 (Calm) chosen among 11 voices for the most natural Japanese. 12/2 本人「男女2種類ずつ…ちゃんと高品質な
+    # ものを」: 18 AivisHub voices made the same four lines of an interview script; these four were the most natural
+    # (gpt-audio 8〜9/10 twice, every word read right) and their pitch tells men from women (men 150〜180 Hz, women
+    # 290〜350 Hz). The samples are in dan-workspace/tts-compare/v2/. ``model`` is the AivisHub id the engine installs.
+    {'id': 'aida-calm', 'name': '男性1 落ち着いた声（阿井田）', 'short': '男性1', 'gender': 'm', 'speaker': '阿井田 茂', 'style': 'Calm',
+     'model': '47e53151-a378-46f3-abee-ce13aa07feb1'},
+    {'id': 'fumifumi', 'name': '男性2 やわらかい若い声（fumifumi）', 'short': '男性2', 'gender': 'm', 'speaker': 'fumifumi', 'style': 'ノーマル',
+     'model': '71e72188-2726-4739-9aa9-39567396fb2a'},
+    {'id': 'mai', 'name': '女性1 落ち着いた大人の声（まい）', 'short': '女性1', 'gender': 'f', 'speaker': 'まい', 'style': 'ノーマル',
+     'model': 'e9339137-2ae3-4d41-9394-fb757a7e61e6'},
+    {'id': 'chu2', 'name': '女性2 明るい若い声（中2）', 'short': '女性2', 'gender': 'f', 'speaker': '中2', 'style': 'ノーマル',
+     'model': '9107b8b6-1ed1-43f5-bebe-0de4df4d229d'},
 ]
+VOICE_IDS = {v['id'] for v in VOICES}
+SAMPLE_LINE = 'こんにちは。この声で台本を読み上げます。いかがでしょうか。'
 DEFAULT_VOICE = 'aida-calm'
 # Pause put after a clip, in seconds at 1x (the player's speed shortens it with the voice).
 GAPS = {'s': 0.16, 'p': 0.32, 'h': 0.65}
@@ -48,6 +55,9 @@ RECIPE = 'v1'              # bump when the way a clip is made changes, so old cl
 
 SKIP_HEADINGS = ('◎サムネ', '◎タイトル', '◎前提と狙い', '◎タイトルとサムネ')
 SCRIPT_HEADING = '◎台本'
+# A character's tag: a paragraph of only 「＃名前」 (12/2 本人「#ヨダ #スヤ…読み上げちゃう。読み上げない登場人物の札を」).
+# It is not read; the sentences after it, up to the next tag, are that character's and take the character's voice.
+SPEAKER_TAG = re.compile(r'^[#＃]\s*([^\s#＃]{1,16})$')
 END = '。！？!?'
 CLOSE = '」』）)】〉》"\'”’'
 
@@ -226,6 +236,7 @@ def outline(doc):
         for el in content)
     if seen_script: mode = 'before'
     section = ''
+    who = None             # the character speaking (the last 「＃名前」 tag above)
     for pi, el in enumerate(content):
         p = el.get('paragraph')
         if not p: continue
@@ -257,7 +268,7 @@ def outline(doc):
         if style == 'TITLE' or style == 'HEADING_1':
             units.append({'kind': 'title', 'text': text, 'segs': _segs(chars), 'para': pi}); continue
         if text.startswith('◎'):
-            if text.startswith(SCRIPT_HEADING): mode = 'script'
+            if text.startswith(SCRIPT_HEADING): mode = 'script'; who = None
             elif any(text.startswith(h) for h in SKIP_HEADINGS): mode = 'before' if seen_script else 'skip'
             elif mode == 'script':
                 # A ◎ line inside the script (◎追加特典① …) is a small heading of the script, not a new top part.
@@ -267,6 +278,10 @@ def outline(doc):
             units.append({'kind': 'heading', 'level': 1, 'text': text, 'read': mode == 'script', 'segs': _segs(chars), 'para': pi}); continue
         if mode != 'script':
             units.append({'kind': 'note', 'text': text, 'section': 'top', 'segs': _segs(chars), 'para': pi}); continue
+        tag = SPEAKER_TAG.match(text)
+        if tag:
+            who = tag.group(1)
+            units.append({'kind': 'speaker', 'name': who, 'text': text, 'segs': _segs(chars), 'para': pi}); continue
         if style in ('HEADING_2', 'HEADING_3') or re.match(r'^【\d+】', text) or text.startswith('▼'):
             level = 2 if (style == 'HEADING_2' or text.startswith('【')) else 3
             section = text
@@ -292,6 +307,7 @@ def outline(doc):
                  'bmask': ''.join('1' if c[2]['bold'] else '0' for c in part),
                  'bold': all(c[2]['bold'] for c in part if c[1].strip()),
                  'locked': any(c[2]['ins'] or c[2]['del'] for c in inside), 'section': section, 'gap': 's'}
+            if who: u['who'] = who
             units.append(u); mine.append((u, last(part)))
         # Characters between sentences (spaces, a deleted sentence) go to the sentence after them. By their place in
         # the paragraph, not their doc index: the owner's added words all sit at one index (11/21: a suggestion of two
@@ -463,13 +479,63 @@ def view(doc_id, doc=None):
     return shown, sugs, placed
 
 
+CAST = STATE / 'cast'
+
+
+def _cast_file(doc_id):
+    if not re.fullmatch(r'[\w-]{10,100}', doc_id or ''): raise ListenError('台本が分かりません。')
+    return CAST / f'{doc_id}.json'
+
+
+def _saved_cast(doc_id):
+    try: return json.loads(_cast_file(doc_id).read_text())
+    except Exception: return {}
+
+
+def cast_of(doc_id, units, voice=DEFAULT_VOICE):
+    """The characters of the script (by their 「＃名前」 tags, in the order they first speak) with the voice each speaks in.
+    A character the owner has not given a voice gets one no other character has: the first the voice chosen for the
+    lines without a character, the next ones the other voices in the list's order."""
+    names = []
+    for u in units:
+        if u.get('kind') == 'speaker' and u['name'] not in names: names.append(u['name'])
+    saved = _saved_cast(doc_id)
+    out = [{'name': n, 'voice': saved.get(n) if saved.get(n) in VOICE_IDS else None} for n in names]
+    taken = {c['voice'] for c in out if c['voice']}
+    pool = [voice] + [v['id'] for v in VOICES if v['id'] != voice]
+    for c in out:
+        if c['voice']: continue
+        c['voice'] = next((v for v in pool if v not in taken), voice)
+        c['auto'] = True
+        taken.add(c['voice'])
+    return out
+
+
+def set_cast(doc_id, name, voice):
+    """Give a character a voice for this script (kept on this machine; the doc keeps only the 「＃名前」 tags)."""
+    if voice not in VOICE_IDS: raise ListenError('その声はありません。')
+    if not SPEAKER_TAG.match('＃' + (name or '')): raise ListenError('登場人物の名前が正しくありません。')
+    f = _cast_file(doc_id)
+    saved = _saved_cast(doc_id)
+    saved[name] = voice
+    CAST.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix('.tmp')
+    tmp.write_text(json.dumps(saved, ensure_ascii=False))
+    tmp.replace(f)
+    return {'name': name, 'voice': voice}
+
+
 def read(doc_id, voice=DEFAULT_VOICE):
+    if voice not in VOICE_IDS: voice = DEFAULT_VOICE      # a voice the list no longer has (m1, shinjou before 12/2)
     doc, kept, _ = view(doc_id)
     units = outline(doc)
+    cast = cast_of(doc_id, units, voice)
+    voice_of = {c['name']: c['voice'] for c in cast}
     for n, u in enumerate(units):
         u['n'] = n
         if u['kind'] == 'say':
-            u['key'] = clip_key(u['speak'], voice, u['gap'])
+            u['voice'] = voice_of.get(u.get('who'), voice)
+            u['key'] = clip_key(u['speak'], u['voice'], u['gap'])
             u['ready'] = (CACHE / f"{u['key']}.mp3").exists()
             u['seconds'] = _meta(u['key']).get('seconds')
     try:
@@ -480,8 +546,10 @@ def read(doc_id, voice=DEFAULT_VOICE):
     _inline_images(units)
     title = doc.get('title', '')
     watch_soon(doc_id)
+    warm({u['voice'] for u in units if u['kind'] == 'say'})
     return {'doc_id': doc_id, 'title': title, 'revision': doc.get('revisionId'), 'version': doc.get('revisionId'),
-            'voice': voice, 'voices': [{'id': v['id'], 'name': v['name']} for v in VOICES], 'units': units,
+            'voice': voice, 'units': units, 'cast': cast,
+            'voices': [{'id': v['id'], 'name': v['name'], 'short': v['short'], 'gender': v['gender']} for v in VOICES],
             'suggestions': suggestions_of(units, kept)}
 
 
@@ -1691,6 +1759,36 @@ def _style(voice):
                 if st['name'] == spec['style']:
                     _styles[voice] = st['id']; return st['id']
     raise ListenError(f"声「{spec['name']}」が読み上げの道具に入っていません。", 503)
+
+
+_warmed: set = set()
+
+
+def warm(voices):
+    """Load the voices' models in the engine before the first sentence needs them (loading one takes 10〜20 s), and
+    install a voice the engine does not have yet from AivisHub. In the background; a failure only means the first clip
+    of that voice waits."""
+    todo = [v for v in voices if v in VOICE_IDS and v not in _warmed]
+    if not todo: return
+    _warmed.update(todo)
+
+    def run():
+        try:
+            if not _wake_engine(): return
+            have = httpx.get(ENGINE + '/aivm_models', timeout=10).json()
+            for vid in todo:
+                spec = next(v for v in VOICES if v['id'] == vid)
+                m = spec.get('model')
+                if not m: continue
+                if m not in have:
+                    httpx.post(ENGINE + '/aivm_models/install', timeout=600,
+                               files={'url': (None, f'https://api.aivis-project.com/v1/aivm-models/{m}/download?model_type=AIVMX')})
+                    _styles.pop(vid, None)
+                if not (have.get(m) or {}).get('is_loaded'):
+                    httpx.post(ENGINE + f'/aivm_models/{m}/load', timeout=120)
+        except Exception:
+            for v in todo: _warmed.discard(v)
+    threading.Thread(target=run, name='script-listen-warm', daemon=True).start()
 
 
 def _trim(samples, rate, floor_db=-42.0, keep=0.03):

@@ -481,3 +481,24 @@ def test_sentences_pasted_over_a_heading_become_plain_text():
     # Words changed inside an existing paragraph leave its style alone.
     assert not [r for r in S.replace_requests([10, 11, 12, 13], '古い文', '新しい文。', '000', '00000')
                 if 'updateParagraphStyle' in r]
+
+
+def test_character_tags_are_not_read_and_give_their_voice(tmp_path, monkeypatch):
+    # 12/2 本人「#ヨダ #スヤ…読み上げちゃう。読み上げない登場人物の札を」「男女2種類ずつ…切り替えて」
+    doc = _doc(('◎台本\n', 'HEADING_2'), '＃ヨダ\n', 'スヤさんお疲れ様です。\n', '\n', '#スヤ\n', 'そうだね。いいよ。\n',
+               '＃ヨダ ＃スヤ の対談\n')
+    units = S.outline(doc)
+    assert [u['name'] for u in units if u['kind'] == 'speaker'] == ['ヨダ', 'スヤ']
+    says = [u for u in units if u['kind'] == 'say']
+    assert [(u['speak'], u.get('who')) for u in says] == [
+        ('スヤさんお疲れ様です。', 'ヨダ'), ('そうだね。', 'スヤ'), ('いいよ。', 'スヤ'), ('＃ヨダ ＃スヤ の対談', 'スヤ')]
+    monkeypatch.setattr(S, 'CAST', tmp_path)
+    doc_id = 'x' * 20
+    # Not chosen yet: the first character takes the voice of lines without one, the next one another voice.
+    assert [(c['name'], c['voice']) for c in S.cast_of(doc_id, units, 'aida-calm')] == [('ヨダ', 'aida-calm'), ('スヤ', 'fumifumi')]
+    S.set_cast(doc_id, 'ヨダ', 'fumifumi')
+    # Chosen voices are kept; the other character does not take the same voice.
+    assert [(c['name'], c['voice']) for c in S.cast_of(doc_id, units, 'aida-calm')] == [('ヨダ', 'fumifumi'), ('スヤ', 'aida-calm')]
+    with pytest.raises(S.ListenError):
+        S.set_cast(doc_id, 'ヨダ', 'm1')
+    assert {v['gender'] for v in S.VOICES} == {'m', 'f'} and len(S.VOICES) == 4

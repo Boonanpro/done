@@ -54,14 +54,30 @@ async def get_version(doc_id: str, user: TokenData = Depends(get_current_user)):
 
 class Ahead(BaseModel):
     voice: str = S.DEFAULT_VOICE
-    items: list[dict]          # [{speak, gap}] in listening order, from the listener's place
+    items: list[dict]          # [{speak, gap, voice?}] in listening order, from the listener's place; a character's line
+                               # carries its own voice
 
 
 @router.post('/ahead')
 async def ahead(body: Ahead, user: TokenData = Depends(get_current_user)):
-    items = [(S.clip_key(i['speak'], body.voice, i.get('gap', 's')), i['speak'], body.voice, i.get('gap', 's'))
-             for i in body.items[:2000] if i.get('speak') and i.get('gap', 's') in S.GAPS]
+    items = []
+    for i in body.items[:2000]:
+        v = i.get('voice') or body.voice
+        g = i.get('gap', 's')
+        if i.get('speak') and g in S.GAPS and v in S.VOICE_IDS:
+            items.append((S.clip_key(i['speak'], v, g), i['speak'], v, g))
     return {'queued': S.prepare(items)}
+
+
+class Cast(BaseModel):
+    name: str
+    voice: str
+
+
+@router.post('/doc/{doc_id}/cast')
+async def set_cast(doc_id: str, body: Cast, user: TokenData = Depends(get_current_user)):
+    try: return await run_in_threadpool(S.set_cast, S.doc_id_from(doc_id), body.name, body.voice)
+    except Exception as exc: _fail(exc)
 
 
 @router.get('/clip/{key}.mp3')
@@ -70,6 +86,16 @@ async def clip(key: str, t: str = Query(..., max_length=2000), v: str = S.DEFAUL
     if g not in S.GAPS or S.clip_key(t, v, g) != key:
         raise HTTPException(status_code=400, detail='音声の指定が正しくありません。')
     try: await run_in_threadpool(S.synthesize, t, v, g)
+    except Exception as exc: _fail(exc)
+    return FileResponse(S.clip_path(key), media_type='audio/mpeg',
+                        headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
+
+@router.get('/voice-sample/{voice}.mp3')
+async def voice_sample(voice: str, user: TokenData = Depends(get_current_user)):
+    """A short line in that voice, to hear it before giving it to a character."""
+    if voice not in S.VOICE_IDS: raise HTTPException(status_code=404, detail='その声はありません。')
+    try: key = await run_in_threadpool(S.synthesize, S.SAMPLE_LINE, voice, 's')
     except Exception as exc: _fail(exc)
     return FileResponse(S.clip_path(key), media_type='audio/mpeg',
                         headers={'Cache-Control': 'private, max-age=31536000, immutable'})
