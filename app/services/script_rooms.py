@@ -52,15 +52,30 @@ async def _ensure(user_id: str, doc_id: str, sb) -> dict[str, Any]:
     origin = await asyncio.to_thread(T.room_of, doc_id)
 
     def _find():
-        rows = (sb.table('projects').select('id,room_id,title,metadata,created_at')
-                .eq('origin_room_id', origin).eq('user_id', user_id).execute()).data or []
+        # 台本の部屋は台本（doc_id）で探す。本体の部屋（origin）は後から変わることがあり（サムネを別の部屋で作った等）、
+        # origin で探すと前の会話が見つからず空の部屋ができていた（2026-12-02 本人「チャット履歴は？消えた？」）。
+        rows = (sb.table('projects').select('id,room_id,title,metadata,origin_room_id,created_at')
+                .eq('user_id', user_id).eq('metadata->script->>doc_id', doc_id).execute()).data or []
         rows.sort(key=lambda r: str(r.get('created_at') or ''))
         for r in rows:
             sc = _meta(r)
             if sc and sc.get('doc_id') == doc_id and r.get('room_id'):
+                if sc.get('origin_room_id') != origin or r.get('origin_room_id') != origin:
+                    _move(r, sc, origin)
                 return {'project_id': r['id'], 'room_id': r['room_id'], 'title': r.get('title') or ''}, None
         parent = (sb.table('projects').select('id,title,metadata').eq('room_id', origin).limit(1).execute()).data or []
         return None, (parent[0] if parent else {})
+
+    def _move(r, sc, new_origin):
+        """本体の部屋が変わった台本の部屋を、会話はそのままで新しい本体の部屋に付け替える。"""
+        old_origin = sc.get('origin_room_id')
+        meta = dict(r.get('metadata') or {})
+        meta['script'] = {**sc, 'origin_room_id': new_origin}
+        sb.table('projects').update({'metadata': meta, 'origin_room_id': new_origin}).eq('id', r['id']).execute()
+        for o in (old_origin, new_origin, r.get('origin_room_id')):
+            if o:
+                _children_cache.pop(o, None)
+        _info_cache.pop(r['room_id'], None)
 
     found, parent = await asyncio.to_thread(_find)
     if found:
