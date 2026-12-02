@@ -2458,6 +2458,7 @@ async def send_dan_message_stream(
                 _parallel_send_enabled
                 and bool(request.session_id)
                 and not request.replace_message_id
+                and not should_supersede_existing_run
                 and not _streaming_on
                 and not _voice_call
                 and not _answer_ctx   # an answer may be the same send tried again: saved first, so a retry never starts a second turn
@@ -2668,6 +2669,25 @@ async def send_dan_message_stream(
             except Exception:
                 _engine = "claude"
                 _route_as_followup = False
+
+            if (_engine == "codex" and should_supersede_existing_run and current_project_run and message and not _voice_call
+                    and not request.replace_message_id and not replan_requested):
+                from app.agent.chat_inbox import offer
+                delivered = offer(room_id, current_project_run["id"], message["id"],
+                                  reply_context_prefix + media_content, _begin_processing)
+                if delivered is None:
+                    done_sent = True
+                    yield _echo_only(message, room_id, sender_display_name)
+                    return
+                if delivered:
+                    done_sent = True
+                    result_saved = True
+                    echo = _user_message_echo(message, room_id, _reply_for(service, room_id, message, _reply_msg_data), sender_display_name)
+                    for event in ({"type": "user_message", "message": echo},
+                                  {"type": "followup_queued", "message_id": message["id"]},
+                                  {"type": "done"}):
+                        yield f"data: {json.dumps({**event, 'session_id': room_id})}\n\n"
+                    return
 
             # 準備中の印はここで立てる（2026-10-14 追補）。process_message_cli の中で立てるのでは、
             # そこへ着くまでの文脈の組み立てに約2秒かかり、1秒後に届いた追い連絡が「方針変更」に

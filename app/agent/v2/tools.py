@@ -2674,7 +2674,7 @@ async def execute_tool(
 
     if skill_name == "_progress":
         from app.services.work_progress import tool as progress_tool
-        return await progress_tool(params)
+        return await progress_tool(params, session_id)
     if skill_name == "_confirm_card":
         from app.services.confirm_cards import tool as confirm_card_tool
         return await confirm_card_tool(params)

@@ -174,8 +174,15 @@ def main() -> int:
     event = payload.get("hook_event_name") or (sys.argv[1] if len(sys.argv) > 1 else "")
     if event not in ("PreToolUse", "PostToolUse", "Stop"):
         return 0
+    incoming = ""
+    chat_run = os.environ.get("DAN_CHAT_INBOX_RUN")
+    if chat_run and event in ("PostToolUse", "Stop"):
+        sys.path.insert(0, str(PROJECT_ROOT))
+        from app.agent.chat_inbox import receive
+        if event == "PostToolUse":
+            incoming = receive(os.environ["DAN_ROOM_ID"], chat_run, stopping=False)
     hooks = _load_hooks(event)
-    if not hooks:
+    if not hooks and not (incoming or chat_run):
         return 0
     if event == "Stop":
         for _matcher, command in hooks:
@@ -185,6 +192,10 @@ def main() -> int:
             if reason:
                 print(json.dumps({"decision": "block", "reason": reason}))  # ASCII escapes (see above)
                 return 0
+        if chat_run:
+            incoming = receive(os.environ["DAN_ROOM_ID"], chat_run, stopping=True)
+            if incoming:
+                print(json.dumps({"decision": "block", "reason": incoming}))
         return 0
 
     contexts: list[str] = []
@@ -212,11 +223,11 @@ def main() -> int:
                     # Claude shows plain hook stdout to the model; Codex wants
                     # additionalContext.
                     contexts.append(text[:2000])
-    if event == "PostToolUse" and contexts:
+    if event == "PostToolUse" and (contexts or incoming):
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
-                "additionalContext": "\n".join(contexts)[:4000],
+                "additionalContext": "\n".join(filter(None, ["\n".join(contexts)[:4000], incoming])),
             }
         }))
     return 0

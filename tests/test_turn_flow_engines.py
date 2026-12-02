@@ -229,7 +229,9 @@ def test_each_engines_turn_end_asks_the_one_place_for_the_time():
 
 
 def test_the_send_entrance_decides_through_the_one_place():
-    source = (ROOT / "app/api/chat_routes.py").read_text(encoding="utf-8")
+    import inspect
+    from app.api.chat_routes import send_dan_message_stream
+    source = inspect.getsource(send_dan_message_stream)
     assert "turn_flow.waits_for_running_turn(" in source and "turn_flow.stopped_by_message(" in source
     assert "is_turn_active_or_preparing" not in source      # asked without the engine, a GPT room waited on nothing
     assert "claim_turn" not in source.replace("turn_flow.claim_new_turn", "")
