@@ -19,9 +19,9 @@ watches:
   - frontend/src/components/script-listen/listen-screen.tsx
   - frontend/src/components/script-listen/listen-chat.tsx
   - app/services/script_rooms.py
-fingerprint: 6a3cb22ad7db2383
+fingerprint: 4f56f26e2b95eb34
 described: 60361fa3f5a4db10
-last_review: "2026-11-21 説明は変えない: main の開く速さの直しを取り込んだだけ。説明は今回のサムネの会話の分で書き直し済み"
+last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話欄のまま。本体の部屋が変わった時に前の会話欄を探せなかった不具合を直しただけで、画面の見え方と使い方は同じ"
 ---
 # 台本室の「ダンと台本」
 
@@ -60,5 +60,5 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 - ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
 - 試験の印: 「script-editor」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
 
-<!-- place_map:files {"app/services/script_rooms.py": "aa616349f0", "frontend/src/components/script-listen/listen-screen.tsx": "51a2dc0dc4"} -->
+<!-- place_map:files {"app/services/script_rooms.py": "435b619d0f", "frontend/src/components/script-listen/listen-screen.tsx": "51a2dc0dc4"} -->
 <!-- place_map:auto:end -->
