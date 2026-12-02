@@ -723,7 +723,7 @@ COMPOSE_MESSAGE_TOOL = {
             "reply_to_post_url": {"type": "string", "description": "コメント返信用: 投稿URL"},
             "reply_to_comment_id": {"type": "string", "description": "コメント返信用: 返信先コメントのID"},
             "collab_room_id": {"type": "string", "description": "channel=\"collab\" 用: 送信先コラボルームのID（collab_thread の結果や受信通知にある）"},
-            "attachments": {"type": "array", "items": {"type": "string"}, "description": "collab: 相手に届ける画像・動画・ファイルのローカルパスまたは配信URL。x_post: 投稿に添付する画像・動画の /api/v1/files/<名前> URL。動画をtarget_noteに書くだけでは添付されない。確認画面と送信時に同じ添付を使う。"},
+            "attachments": {"type": "array", "items": {"type": "string"}, "description": "email: 添付するファイルのローカルパスまたは /api/v1/files/ URL（合計20MBまで）。collab: 相手に届ける画像・動画・ファイルのローカルパスまたは配信URL。x_post: 投稿に添付する画像・動画の /api/v1/files/<名前> URL。動画をtarget_noteに書くだけでは添付されない。確認画面と送信時に同じ添付を使う。"},
             "sender": {"type": "string", "enum": ["dan", "owner"], "description": "collab用: 名義。dan=ダンとして届く（既定）/ owner=ユーザー本人として届く"},
             "owner_reply": {"type": "string", "description": "propose時必須。本人から一緒に聞かれた質問への回答全文。本人の会話にだけ保存する。質問が無いか回答済みなら空文字。"},
             "body": {"type": "string", "description": "propose時必須。送る本文そのもの（挨拶〜署名まで完成形）"},
