@@ -1,19 +1,19 @@
 ---
 place: script-listen
-name: 台本を聞いて直す画面
+name: 台本室（台本を聞いて直す画面）
 open: /script-listen?doc=1YrEXisxuge_SOmcFNJ_7ecPjTxGQSVwOice25RYBfbA
 ready: '[data-testid="script-editor"] [data-para]'
 watches: [frontend/src/app/script-listen/page.tsx, frontend/src/components/script-listen/listen-screen.tsx, frontend/src/components/script-listen/editor-dom.ts, frontend/src/components/script-listen/listen-cards.tsx, frontend/src/lib/script-listen-api.ts, app/api/script_listen_screen.py, app/services/script_listen.py]
 errors: [このドキュメントを開けませんでした, 読む文がありません]
 speak: |
-  - 台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
+  - 台本室。台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
-fingerprint: 38dda52d2efa2a63
-described: 661468e971ea930f
+fingerprint: feb7cefc8e6d2828
+described: 2081665b5dfcfbfb
 last_review: "2026-11-21 説明は変えない: main の開く速さの直しを取り込んだだけ。説明は今回のサムネの会話の分で書き直し済み"
 ---
-# 台本を聞いて直す画面
+# 台本室（台本を聞いて直す画面）
 
 /script-listen?doc=<Google ドキュメントの ID か URL>。PC とスマホ。台本の正本は Google ドキュメントで、この画面はその中身をそのまま出す。
 
@@ -45,9 +45,9 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 
 - 見張るファイル: `app/api/script_listen_screen.py`, `app/services/script_listen.py`, `frontend/src/app/script-listen/page.tsx`, `frontend/src/components/script-listen/editor-dom.ts`, `frontend/src/components/script-listen/listen-cards.tsx`, `frontend/src/components/script-listen/listen-screen.tsx`, `frontend/src/lib/script-listen-api.ts`
 - ラベル: 「書き方」、「画像を入れる」、「声」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
-- 試験の印: 「card-dan-line」、「script-editor」、「chat-toggle」、「compare-toggle」、「image-add」、「play-para」、「dan-bar」、「ref-panel」、「listen-thumb」、「dan-glow」
+- 試験の印: 「thread-gone」、「card-dan-line」、「script-editor」、「chat-toggle」、「compare-toggle」、「image-add」、「play-para」、「dan-bar」、「ref-panel」、「listen-thumb」、「dan-glow」
 - ボタンの字: 「開く」、「やめる」
-- 見出し: 「台本を聞く」
+- 見出し: 「台本室」
 
-<!-- place_map:files {"app/api/script_listen_screen.py": "58e19a68f9", "app/services/script_listen.py": "24abe90507", "frontend/src/app/script-listen/page.tsx": "3e527407c1", "frontend/src/components/script-listen/editor-dom.ts": "8b7aa80f40", "frontend/src/components/script-listen/listen-cards.tsx": "fe1ec61c12", "frontend/src/components/script-listen/listen-screen.tsx": "9bfd0c1912", "frontend/src/lib/script-listen-api.ts": "58e75e7ffd"} -->
+<!-- place_map:files {"app/api/script_listen_screen.py": "58e19a68f9", "app/services/script_listen.py": "24abe90507", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "8b7aa80f40", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "822fde9a95", "frontend/src/lib/script-listen-api.ts": "58e75e7ffd"} -->
 <!-- place_map:auto:end -->

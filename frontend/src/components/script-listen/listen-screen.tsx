@@ -591,12 +591,15 @@ export function ListenScreen({ docId }: { docId: string }) {
     }, 15);
     if ('mediaSession' in navigator) {
       try {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: list[i].text.slice(0, 60), artist: list[i].section || '', album: '台本を聞く' });
+        navigator.mediaSession.metadata = new MediaMetadata({ title: list[i].text.slice(0, 60), artist: list[i].section || '', album: '台本室' });
       } catch { /* old browsers */ }
     }
   }, [docId, getClip, preload, stop]);
 
   useEffect(() => { playFromRef.current = (i: number, natural?: boolean) => void playFrom(i, natural); }, [playFrom]);
+  // The tab carries the screen's name (2026-12-02 本人「読み上げページって名前変えようか。台本室にしたらいいと思う」).
+  const docTitle = doc?.title || '';
+  useEffect(() => { document.title = docTitle ? `${docTitle}｜台本室` : '台本室'; }, [docTitle]);
 
   // ---------------------------------------------------------------- doc and comments
   const show = useCallback((d: ListenDoc, keepText?: { start: number; text: string }) => {

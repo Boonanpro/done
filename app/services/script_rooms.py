@@ -1,4 +1,4 @@
-"""台本の部屋: 台本を聞く画面（/script-listen）の右の「ダンと台本」の会話（2026-11-20 本人「台本エディターにもチャット
+"""台本の部屋: 台本室（台本を聞く画面 /script-listen）の右の「ダンと台本」の会話（2026-11-20 本人「台本エディターにもチャット
 いる。コメント機能だけじゃなくて常駐のチャットみたいなやつ」）。
 
 台本（Google ドキュメント）1つにつき1部屋。一覧に出さない部屋（projects.metadata.hidden）で、origin_room_id はその台本の
@@ -73,7 +73,7 @@ async def _ensure(user_id: str, doc_id: str, sb) -> dict[str, Any]:
         metadata['model'] = pmeta['model']
     project = await ProjectService().create_project(
         user_id=user_id, title=f'台本: {title}'[:80], origin_room_id=origin, metadata=metadata,
-        description=f'台本を聞く画面の右の「ダンと台本」の会話。台本 https://docs.google.com/document/d/{doc_id}/edit 。'
+        description=f'台本室（台本を読み上げで聞いて直す画面）の右の「ダンと台本」の会話。台本室 https://dan.paina.info/script-listen?doc={doc_id} 。'
                     f'本体の部屋は「{ptitle}」(room_id={origin})。この台本を一緒に作る・直す。')
     _children_cache.pop(origin, None)
     return {'project_id': project.get('id'), 'room_id': project.get('room_id'), 'title': project.get('title') or title}
@@ -158,15 +158,19 @@ def context_lines(room_id: str) -> list[str]:
         kids = children(room_id)
         if not kids:
             return []
-        lines = ['この部屋の台本を聞く画面の「ダンと台本」の会話（台本の部屋）。台本の作業の進みはここで話されている。'
-                 '読む時は lookup(source=messages, room_id=…)。']
+        lines = ['この部屋の台本室（台本を読み上げで聞いて直す画面）の「ダンと台本」の会話（台本の部屋）。台本の作業の進みはここで話されている。'
+                 '読む時は lookup(source=messages, room_id=…)。みきさんに台本を出す・案内する時は台本室のリンク '
+                 '（https://dan.paina.info/script-listen?doc=<ドキュメントのID>）を出す。Googleドキュメントは外の人への共有用で、'
+                 'みきさんへの案内には使わない（2026-12-02 本人）。']
         for c in kids[:6]:
-            lines.append(f"- {c['title']} (room_id={c['room_id']}) 最後: {c['last_message_at'][:16]} {c['preview']}")
+            lines.append(f"- {c['title']} (room_id={c['room_id']}) 台本室 https://dan.paina.info/script-listen?doc={c['doc_id']} "
+                         f"最後: {c['last_message_at'][:16]} {c['preview']}")
         return lines
     d, o = info['doc_id'], info['origin_room_id']
     lines = [
-        f"この部屋は台本の部屋（台本を聞く画面の右の「ダンと台本」）。台本: https://docs.google.com/document/d/{d}/edit "
-        f"（画面 https://dan.paina.info/script-listen?doc={d} ）。本体の部屋は「{info['parent_title']}」(room_id={o})。"
+        f"この部屋は台本の部屋（台本室の右の「ダンと台本」）。台本室: https://dan.paina.info/script-listen?doc={d} "
+        f"（みきさんにはこのリンクを出す。中身を持つGoogleドキュメント https://docs.google.com/document/d/{d}/edit は外の人への共有用）。"
+        f"本体の部屋は「{info['parent_title']}」(room_id={o})。"
         f"本体の部屋の話（決まったこと・前提・素材）は lookup(source=messages, room_id={o}) で読む。記憶・ルールは本体の部屋と同じ。",
         f"台本の今の中身（画面と同じ並び・段落番号つき）は {PY} -m app.services.script_rooms text {d} で読む（cwd {DONE}）。",
     ]

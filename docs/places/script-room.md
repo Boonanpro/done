@@ -1,11 +1,11 @@
 ---
 place: script-room
-name: 台本を聞く画面の「ダンと台本」（右の会話の欄）
+name: 台本室の「ダンと台本」（右の会話の欄）
 reach: 台本を出した時にダンが貼る「聞く」のリンクで台本を聞く画面を開く。PC は右の欄、スマホは上の「ダン」を押すと下から開く
 open: /script-listen?doc=1xxfzb0_99_KNNwWZHSjp9eu8LxIqDg3iw-AO367jNAc
 ready: '[data-testid="script-chat"]'
 speak: |
-  - この部屋は台本を聞く画面（台本を読み上げで聞いて、その場で直す画面）の右の欄（PC は約400px、スマホは下から開く欄）。左に台本の本文があり、みきさんは台本を見ながら・聞きながら話している。台本1本につき1部屋。2026-11-20 から、台本を作る・直す時はこの画面が中心で、Google ドキュメントはほかの人への共有用。
+  - この部屋は台本室（台本を読み上げで聞いて、その場で直す画面）の右の欄（PC は約400px、スマホは下から開く欄）。左に台本の本文があり、みきさんは台本を見ながら・聞きながら話している。台本1本につき1部屋。2026-11-20 から、台本を作る・直す時はこの画面が中心で、Google ドキュメントはほかの人への共有用。みきさんに台本を出す時は台本室のリンクを出す（2026-12-02 本人「台本室にしたらいいと思う」）。
   - 前置きの「みきさんの画面の今」が、みきさんのカーソルの文・選んでいる文字。「ここ」「この文」はそれ。
   - 本文を直す時は、コメントへの対応と同じ決まりで直す: 触る前に /Users/mikihonda/done/.claude/skills/talk-script/SKILL.md と revision.md を読み、文書の「◎前提と狙い」を確かめる。直す前後に `/Users/mikihonda/dan-venv/bin/python /Users/mikihonda/done/scripts/script_learning.py before|after --file <台本のID>` を実行する（本人の添削と混ぜないため）。直しは通常の Dan ブラウザで Google ドキュメントを提案モードにして入れる（Docs API で本文を直接書かない）。入れた提案は数秒で左の画面に緑と赤の線で出て、みきさんがその場で承認・却下する。
   - サムネを直してと言われたら、前置きの「台本の上のサムネ」の作品を thumb.py で直す。みきさんがサムネの編集を開いていれば、その画面がその場で変わる。閉じていても、直した形は数秒でドキュメントの絵に入る。直す時は今の作品をそのまま直し、新しいサムネの作品を作らない（サムネは動画とひと組で、増やすと制作ライブラリーの動画に案が並ぶ。別の案を頼まれた時だけ `thumb.py create --video`）。
@@ -18,11 +18,11 @@ watches:
   - frontend/src/components/script-listen/listen-screen.tsx
   - frontend/src/components/script-listen/listen-chat.tsx
   - app/services/script_rooms.py
-fingerprint: bdf9a57d67bfa012
-described: 182c3edf5cd82652
+fingerprint: 393f77096e487c2a
+described: e0c9b8f5482ca6dd
 last_review: "2026-11-21 説明は変えない: main の開く速さの直しを取り込んだだけ。説明は今回のサムネの会話の分で書き直し済み"
 ---
-# 台本を聞く画面の「ダンと台本」
+# 台本室の「ダンと台本」
 
 台本を聞いて直しながら、ダンと話す場所。コメントは文に付けるやり取り、ここは台本全体の相談・作り直し・サムネの相談。
 
@@ -56,5 +56,5 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 - ラベル: 「書き方」、「画像を入れる」、「声」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
 - 試験の印: 「script-editor」、「chat-toggle」、「compare-toggle」、「image-add」、「play-para」、「dan-bar」、「ref-panel」、「listen-thumb」、「dan-glow」
 
-<!-- place_map:files {"app/services/script_rooms.py": "8be46f2ffc", "frontend/src/components/script-listen/listen-screen.tsx": "9bfd0c1912"} -->
+<!-- place_map:files {"app/services/script_rooms.py": "19edcaf482", "frontend/src/components/script-listen/listen-screen.tsx": "822fde9a95"} -->
 <!-- place_map:auto:end -->

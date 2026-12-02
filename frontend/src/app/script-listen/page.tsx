@@ -1,6 +1,6 @@
 'use client';
 
-// 台本を読み上げで聞いて、その場で直す画面（2026-11-18）。/script-listen?doc=<GoogleドキュメントのID かURL>。
+// 台本室: 台本を読み上げで聞いて、その場で直す画面（2026-11-18。12/2 本人の言葉で「台本室」に）。/script-listen?doc=<GoogleドキュメントのID かURL>。
 // 中身は components/script-listen/listen-screen.tsx、裏側は app/api/script_listen_screen.py。
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -18,7 +18,7 @@ function Picker() {
   const [value, setValue] = useState('');
   return (
     <div className="mx-auto max-w-xl p-6">
-      <h1 className="text-lg font-bold">台本を聞く</h1>
+      <h1 className="text-lg font-bold">台本室</h1>
       <p className="mt-2 text-[14px] text-stone-600">台本のGoogleドキュメントのURLを入れてください。</p>
       <form
         className="mt-4 flex gap-2"
