@@ -107,7 +107,7 @@ export function VoiceButton({ voices, cast, voice, onNarration, onCast }: {
         <ChevronDown className="h-3 w-3 opacity-60" />
       </button>
       {open && (
-        <div data-testid="voice-panel" className="absolute right-0 top-full z-50 mt-1 w-[19rem] max-w-[calc(100vw-1.5rem)] rounded-lg border border-stone-200 bg-white p-3 text-stone-800 shadow-lg">
+        <div data-testid="voice-panel" className="fixed inset-x-3 top-12 z-50 rounded-lg border border-stone-200 bg-white p-3 text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-[19rem]">
           {cast.length > 0 && (
             <>
               <div className="mb-1.5 text-[12px] font-semibold text-stone-500">登場人物の声</div>
@@ -167,7 +167,7 @@ export function InsertButton({ names, disabled, imageBusy, onSpeaker, onImage }:
         <span className="hidden sm:inline">入れる</span>
       </button>
       {open && (
-        <div data-testid="insert-menu" className="absolute right-0 top-full z-50 mt-1 w-60 rounded-lg border border-stone-200 bg-white p-1.5 text-[13px] text-stone-800 shadow-lg">
+        <div data-testid="insert-menu" className="fixed inset-x-3 top-12 z-50 rounded-lg border border-stone-200 bg-white p-1.5 text-[13px] text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-60">
           <div className="px-2 pb-1 pt-1 text-[11.5px] font-semibold text-stone-500">登場人物の札（読み上げない）</div>
           {names.map(n => (
             <button

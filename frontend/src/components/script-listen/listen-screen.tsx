@@ -1989,7 +1989,7 @@ export function ListenScreen({ docId }: { docId: string }) {
     <DanLiveContext.Provider value={danLiveValue}>
     <div className="flex h-dvh flex-col bg-[#faf8f4] text-stone-900" onPointerDownCapture={letGoOfCard}>
       <style>{'::highlight(cm-draft){background-color:rgb(252 211 77 / 0.75)}::highlight(cm-active){background-color:rgb(253 224 71 / 0.6)}[data-speaker][data-voice-label]::after{content:attr(data-voice-label);margin-left:.5em;font-size:11px;font-weight:500;opacity:.55;pointer-events:none}[data-speaker]{cursor:pointer}'}</style>
-      <header className="shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
+      <header className="relative z-40 shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <div className="mx-auto flex max-w-6xl items-center gap-2">
           <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
           <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">{doc.title}</div>
