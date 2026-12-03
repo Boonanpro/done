@@ -95,12 +95,13 @@ function pageVisible() {
 }
 
 interface ParallelJobsBarProps {
+  showWhenEmpty?: boolean;
   projectId: string;
   /** 結果メッセージへ移動する。画面に読み込まれていなければ false を返す。 */
   onShowMessage?: (messageId: string) => boolean;
 }
 
-export function ParallelJobsBar({ projectId, onShowMessage }: ParallelJobsBarProps) {
+export function ParallelJobsBar({ projectId, onShowMessage, showWhenEmpty }: ParallelJobsBarProps) {
   const queryClient = useQueryClient();
   const queryKey = ['parallel-jobs', projectId];
   const [expanded, setExpanded] = useState(false);
@@ -150,7 +151,7 @@ export function ParallelJobsBar({ projectId, onShowMessage }: ParallelJobsBarPro
   );
 
   const jobs = data?.jobs ?? [];
-  if (jobs.length === 0) return null;
+  if (!data || (!jobs.length && !showWhenEmpty)) return null;
 
   const models = data?.models ?? [];
   const defaultModel = data?.default_model ?? models[0]?.id ?? '';
