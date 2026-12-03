@@ -90,6 +90,7 @@ import { editorWorkLink, openEditorWindow } from '@/lib/open-editor-window';
 import { ProductionWorkspace } from '@/components/production/production-workspace';
 
 interface ProjectChatPanelProps {
+  showParallelLauncher?: boolean;
   projectId: string;
   commandCenter?: boolean;
   /** エディターの中の「ダンと制作」の欄（app/services/editor_rooms.py の部屋）。上の帯を細くし、部屋の操作を出さない */
@@ -2674,7 +2675,7 @@ function mergeFreshMessages(
   return { messages: merged };
 }
 
-export function ProjectChatPanel({ projectId, commandCenter = false, editorChat = false, editorHeaderLead, emptyHint }: ProjectChatPanelProps) {
+export function ProjectChatPanel({ projectId, commandCenter = false, editorChat = false, editorHeaderLead, emptyHint, showParallelLauncher }: ProjectChatPanelProps) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const isMobile = useIsMobile();
@@ -3690,7 +3691,7 @@ export function ProjectChatPanel({ projectId, commandCenter = false, editorChat 
         </div>
       ) : (
       <div ref={scrollContainerRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto overflow-x-hidden">
-        {projectId && !isBooting ? <ParallelJobsBar projectId={projectId} onShowMessage={highlightAndScroll} /> : null}
+        {projectId && !isBooting ? <ParallelJobsBar showWhenEmpty={showParallelLauncher} projectId={projectId} onShowMessage={highlightAndScroll} /> : null}
         {/* 新着が無くても、上へスクロール中は常に「最新へ」ジャンプを出す */}
         {(hasNewMessages || isAwayFromBottom) && (
           <button
