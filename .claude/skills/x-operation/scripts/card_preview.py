@@ -8,13 +8,21 @@
   python card_preview.py --stack a.png b.png c.png --out cards.png   # 札を横に並べる
 """
 import argparse
+import os
 from PIL import Image, ImageDraw, ImageFont
 
 S = 2  # 倍率
 W = 340 * S
 PAD = 12 * S
-FONT_B = "C:/Windows/Fonts/meiryob.ttc"
-FONT_R = "C:/Windows/Fonts/meiryo.ttc"
+
+
+def _font(*paths):
+    """Windows（メイリオ）と Mac（ヒラギノ）の両方で動くよう、ある方の書体を使う（2026-12-03 Mac で開けず止まった）。"""
+    return next((p for p in paths if os.path.exists(p)), paths[-1])
+
+
+FONT_B = _font("C:/Windows/Fonts/meiryob.ttc", "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc")
+FONT_R = _font("C:/Windows/Fonts/meiryo.ttc", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc")
 NO_HEAD = "。、」』）！？"
 
 

@@ -9,7 +9,8 @@ same moment when --youtube is given.
 import argparse, json, os, subprocess, sys, tempfile
 from PIL import Image, ImageDraw, ImageFont
 
-FONT = 'C:/Windows/Fonts/YuGothB.ttc'
+FONT = next((p for p in ('C:/Windows/Fonts/YuGothB.ttc', '/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc') if os.path.exists(p)),
+            'C:/Windows/Fonts/YuGothB.ttc')  # Windows と Mac のある方（2026-12-03）
 
 
 def seconds(v):
