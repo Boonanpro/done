@@ -2076,6 +2076,41 @@ def _meta_has_audio(metadata: dict[str, Any], source_path: Any) -> bool:
         return False
 
 
+# 片側だけの音（モノラル）を左右に広げる時、ffmpeg の標準（-ac 2・aformat=stereo）は左右それぞれを
+# 1/√2（-3dB）に下げる。エディターの再生（Web Audio）は左右に同じ大きさで鳴らすので、書き出すと声だけ
+# 3dB 小さく、BGM・効果音（ステレオ）が相対的に大きくなっていた（2026-12-03 本人「エディターでちょうど
+# 良かった音量が書き出すとデカくなる」。中村さんの声の録音はモノラル）。モノラルは同じ大きさで左右へ写す。
+_AUDIO_CHANNELS: dict[tuple[str, int, int], int] = {}
+MONO_TO_STEREO = "pan=stereo|c0=c0|c1=c0"
+
+
+def _audio_channels(path: Any) -> int:
+    """最初の音の流れのチャンネル数（読めない時は 2）。ファイルの大きさ・更新時刻ごとに覚える。"""
+    p = Path(str(path))
+    try:
+        st = p.stat()
+    except OSError:
+        return 2
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    if key in _AUDIO_CHANNELS:
+        return _AUDIO_CHANNELS[key]
+    n = 2
+    try:
+        r = subprocess.run([_ffprobe(), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+                            "-of", "csv=p=0", str(p)], capture_output=True, text=True, timeout=60, check=False,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        n = int((r.stdout or "").strip().splitlines()[0])
+    except Exception:  # noqa: BLE001
+        n = 2
+    _AUDIO_CHANNELS[key] = n
+    return n
+
+
+def _to_stereo_filter(path: Any) -> str:
+    """音を左右2つにする filter。モノラルは左右とも元の大きさ（エディターの再生と同じ）。"""
+    return MONO_TO_STEREO if _audio_channels(path) == 1 else "aformat=channel_layouts=stereo"
+
+
 # Keep the number of simultaneous decoders bounded. Long logos and captions can
 # cross a boundary: trim_sequence carries their source and animation clocks on.
 _EXPORT_CHUNK_MIN_CLIPS = 150
@@ -2188,7 +2223,8 @@ def _decoded_audio_sources(clips: list[dict[str, Any]], assets: dict[str, dict[s
     def decode(item):
         src, dest, a, b = item
         seek = ["-ss", f"{a:.6f}", "-t", f"{b - a:.6f}"] if a is not None else []
-        r = subprocess.run([exe, "-y", "-v", "error", *seek, "-i", src, "-vn", "-ac", "2", "-ar", "48000",
+        updown = ["-af", MONO_TO_STEREO] if _audio_channels(src) == 1 else ["-ac", "2"]
+        r = subprocess.run([exe, "-y", "-v", "error", *seek, "-i", src, "-vn", *updown, "-ar", "48000",
                             "-c:a", "pcm_f32le", str(dest)], capture_output=True, text=True,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return item if r.returncode == 0 and dest.exists() else None
@@ -2267,7 +2303,7 @@ def _render_audio_window(room_id: str, sequence: dict[str, Any], w0: float, w1: 
             f"atrim=start={s0 / sr:.7f},asetpts=PTS-STARTPTS"
             + (f",atrim=end_sample={round(n * sp) + 64}{_atempo(sp)},aresample={sr},asetpts=PTS-STARTPTS" if sp != 1.0 else "")
             + f",atrim=end_sample={n},"
-            f"aformat=channel_layouts=stereo{vol_filt},"
+            f"{_to_stereo_filter(source_path)},aformat=channel_layouts=stereo{vol_filt},"
             f"adelay=delays={delay}S:all=1[{label}]"
         )
         labels.append(label)
@@ -2607,7 +2643,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 filters.append(
                     _movie_input(source_path, a_ss, audio=True) + ","
                     f"atrim=start={a_ss:.4f}:end={a_se:.4f},"
-                    f"asetpts=PTS-STARTPTS{_atempo(_clip_speed(clip))},aresample=48000,apad,atrim=duration={out_dur:.6f},aformat=channel_layouts=stereo{vol_filt}"
+                    f"asetpts=PTS-STARTPTS{_atempo(_clip_speed(clip))},aresample=48000,apad,atrim=duration={out_dur:.6f},{_to_stereo_filter(source_path)},aformat=channel_layouts=stereo{vol_filt}"
                     f"[a{rendered_count}]"
                 )
             else:
@@ -3086,7 +3122,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             filters.append(
                 _movie_input(source_path, source_start, audio=True) + ","
                 f"atrim=start={source_start:.3f}:end={source_end:.3f},"
-                f"asetpts=PTS-STARTPTS{_atempo(_clip_speed(clip))},aresample=48000,aformat=channel_layouts=stereo{avol_filt},adelay={ts_ms}|{ts_ms}"
+                f"asetpts=PTS-STARTPTS{_atempo(_clip_speed(clip))},aresample=48000,{_to_stereo_filter(source_path)},aformat=channel_layouts=stereo{avol_filt},adelay={ts_ms}|{ts_ms}"
                 f"[{label}]"
             )
             audio_labels.append(label)
