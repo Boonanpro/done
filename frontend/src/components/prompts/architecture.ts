@@ -32,6 +32,10 @@ export interface ArchNode {
   facts?: string[];       // この箱の動き方（無い物・条件も書く）。みきさんに見える。ファイル名・番号・英語の名前は書かない
   video?: boolean;        // 下の枝「動画を作る・直す時」へ降りる札を付ける
   cutout?: boolean;       // 形どおりに切り抜いた絵（枠も角丸も付けない）
+  // 押しても開かない箱。みきさん・入口の4つ・チャットと音声（頼み方を表すだけ）・届いた返事は中身が無い
+  // （2026-12-03 本人「チャットと音声はクリックしても開けなくて良い。中身があるものではなく、どう依頼を頼むかっていう手段」）
+  plain?: boolean;
+  logo?: 'chat' | 'voice'; // 絵の代わりに出す印（チャット・音声。本人「ロボットみたいな画像も要らなくて、単純にロゴで良い」）
 }
 
 export interface ArchEdge {
@@ -50,21 +54,21 @@ export const BOX_H = 78;
 export const NODE_ALIAS: Record<string, string> = { next: 'base', gateway: 'base', core: 'base', sandbox: 'base' };
 
 export const NODES: ArchNode[] = [
-  { id: 'owner', name: 'みきさん', model: 'PC・スマホ・エディター・ピンから', icon: 'miki-person', height: 206, x: 0, y: 206, w: 184, cutout: true,
+  { id: 'owner', plain: true, name: 'みきさん', model: 'PC・スマホ・エディター・ピンから', icon: 'miki-person', height: 206, x: 0, y: 206, w: 184, cutout: true,
     line: '話しかける・頼む・直す。PC・スマホ・エディター・胸元のピンから。' },
-  { id: 'pc', name: 'PC', model: 'ブラウザのダン', icon: 'chat-pc', height: 128, x: 202, y: 24, w: 150,
+  { id: 'pc', plain: true, name: 'PC', model: 'ブラウザのダン', icon: 'chat-pc', height: 128, x: 202, y: 24, w: 150,
     line: 'PC のブラウザでダンを開く。入力欄で文字を送るか、横の電話マークで通話する。'},
-  { id: 'phone', name: 'スマホ', model: 'ダンのアプリ', icon: 'chat-phone', height: 136, x: 214, y: 168, w: 126,
+  { id: 'phone', plain: true, name: 'スマホ', model: 'ダンのアプリ', icon: 'chat-phone', height: 136, x: 214, y: 168, w: 126,
     line: 'スマホのアプリでダンを開く。文字を送るか、電話マークで通話する。'},
-  { id: 'editor-ui', name: 'エディター', model: '作品とタイムライン', icon: 'editor-screen', height: 120, x: 202, y: 322, w: 150,
+  { id: 'editor-ui', plain: true, name: 'エディター', model: '作品とタイムライン', icon: 'editor-screen', height: 120, x: 202, y: 322, w: 150,
     line: '作品を開き、横の「ダンと制作」の会話で頼むか、「話す」で声で頼む。PC でもスマホでも同じ画面。' },
-  { id: 'pin', name: 'ダンピン', model: '胸元に付ける', icon: 'pin-cut', height: 120, x: 208, y: 462, w: 138, cutout: true,
+  { id: 'pin', plain: true, name: 'ダンピン', model: '胸元に付ける', icon: 'pin-cut', height: 120, x: 208, y: 462, w: 138, cutout: true,
     line: '胸元のピンを押して話すと、つないだスマホのアプリが通話を始める。ピンには文字の入口は無い。'},
-  { id: 'devices', name: 'チャット', model: '文字で頼む', icon: 'chat', x: 420, y: 196, w: 152,
+  { id: 'devices', plain: true, logo: 'chat', name: 'チャット', model: '文字で頼む', icon: 'chat', x: 420, y: 196, w: 152,
     line: 'PC・スマホ・エディターの会話から、文字で依頼を送り、同じ所で返事を読む。' },
-  { id: 'audio', name: '音声', model: '声で頼む', icon: 'voice', x: 420, y: 560, w: 152,
+  { id: 'audio', plain: true, logo: 'voice', name: '音声', model: '声で頼む', icon: 'voice', x: 420, y: 560, w: 152,
     line: 'PC・スマホの電話マーク、エディターの「話す」、ピンから。マイクの声を通話のダンに送り、声の返事を聞く。' },
-  { id: 'reply', name: '届いた返事', model: 'チャット・通話', icon: 'chat', x: 1870, y: 285, w: 230,
+  { id: 'reply', plain: true, name: '届いた返事', model: 'チャット・通話', icon: 'chat', x: 1870, y: 285, w: 230,
     line: '選んだ依頼に対してダンが実際に返した言葉。' },
   { id: 'skills', name: 'スキルの手順書', model: '全文・参考ページ', icon: 'v-skills', x: 1340, y: 1000, w: 235,
     line: 'ダンが仕事に使う手順書を検索し、読んで編集する。' },
@@ -75,15 +79,15 @@ export const NODES: ArchNode[] = [
       'チャットの係: チャットが1通届くたびに、チャットのダンを起こす。チャットの返事が来ない時は、ここが原因のことがある。',
       '通話の係: 通話を始める準備をし、通話を横で聞いて、振り分け・調べもの係・画面係を動かす。通話の頼みが届かない時は、ここが原因のことがある。'] },
   { id: 'chat', name: 'チャットのダン', model: '部屋で選んだモデル', icon: 'chat', x: 1340, y: 24, w: 210, video: true,
-    prompts: ['workspace/user', 'workspace/soul', 'workspace/rules', 'code/command-center'], skills: true,
+    prompts: ['workspace/user', 'workspace/soul', 'workspace/rules', 'code/command-center', 'chat/continue-work'], skills: true,
     line: 'チャットで話し、道具を使って作業する。モデルは部屋ごとに決まる。USER・SOUL・RULES は毎回読む。Done の部屋だけ部屋の役目の文も読む。' },
   { id: 'voice', name: '通話のダン', model: 'GPT-Live（OpenAI）', icon: 'voice', x: 1340, y: 560, w: 210,
-    prompts: ['call/persona', 'call/policies', 'call/editor-place', 'call/router-job-started'],
+    prompts: ['call/persona', 'call/policies', 'call/editor-place', 'call/router-job-started', 'call/sketch'],
     line: '声で受け答えする。自分で答えられない頼みは、裏に任せる。' },
   { id: 'editor', name: 'エディターのダンと制作', model: '部屋のモデル（チャットと同じ）', icon: 'editor', x: 1340, y: 240, w: 210, same: 'chat', skills: true, video: true, prompts: ['work/editor-handoff', 'work/editor-clip-comment'],
     line: '作品ごとの隠れた部屋の、ふつうのチャット。チャットのダンと同じ決まりで動き、その作品のタイムラインの道具が足される。' },
   { id: 'router', name: '振り分け', model: 'Jev', icon: 'router', x: 1620, y: 560, w: 181,
-    prompts: ['call/router-model', 'call/router-threshold', 'call/router-look-ask', 'call/router-look', 'call/router-routes', 'call/router-ask', 'call/router-work', 'call/router-reply', 'call/router-calendar', 'call/router-promise-words', 'call/editor-place'],
+    prompts: ['call/router-model', 'call/router-threshold', 'call/router-look-ask', 'call/router-look', 'call/router-routes', 'call/router-ask', 'call/router-work', 'call/router-reply', 'call/router-calendar', 'call/router-promise-words', 'call/editor-place', 'call/focus-room'],
     line: '通話のダンが任せた頼みを、どこへ回すか一瞬で選ぶ。' },
   { id: 'editorTalk', name: 'エディターの「話す」', model: 'GPT-Live ＋ GPT-6 Astra', icon: 'editorTalk', x: 1080, y: 900, w: 210,
     prompts: ['code/editor-live', 'code/editor-reasoning', 'code/editor-conversation'],
@@ -95,7 +99,7 @@ export const NODES: ArchNode[] = [
     prompts: ['call-code/stage-instructions', 'call-code/stage-flow-message', 'call-code/stage-flow-doc', 'call-code/stage-flow-assist', 'call-code/stage-flow-media'],
     line: '通話中に見せる画面（写真・地図・下書き）を描く。' },
   { id: 'backend', name: '判断役', model: 'GPT-6 Luna', icon: 'backend', x: 1870, y: 800, w: 188,
-    prompts: ['call/backend-instructions', 'call/backend-plain-rules', 'call/backend-background-rules', 'call/luna-rules', 'call-code/backend-tools', 'call-code/backend-background-lines', 'call/editor-place'],
+    prompts: ['call/backend-instructions', 'call/backend-plain-rules', 'call/backend-background-rules', 'call/luna-rules', 'call-code/backend-tools', 'call-code/backend-background-lines', 'call/editor-place', 'call/screen-backend', 'call/screen-unseen', 'call/focus-room'],
     line: '迷う頼み・連絡・文書を、道具を使って判断し、下書きを書く（OpenAI のモデル）。' },
   { id: 'parallel', name: '並行作業', model: '部屋の作業用モデル', icon: 'parallel', x: 2140, y: 210, w: 228, group: 'work', video: true,
     prompts: ['work/parallel-job-rules', 'work/confirmation-rule', 'call/call-job-note', 'call/editor-call-note', 'work/editor-handoff', 'call/voice-task', 'call/make-origin-note'], same: 'chat',

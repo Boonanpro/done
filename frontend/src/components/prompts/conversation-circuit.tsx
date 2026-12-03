@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { Activity, AudioLines, CircleStop, Play, History as HistoryIcon, Radio } from 'lucide-react';
+import { Activity, AudioLines, CircleStop, Play, History as HistoryIcon, Radio, X } from 'lucide-react';
 import { ApiError } from '@/lib/api-client';
 import { promptRequest, promptsChat } from '@/lib/prompts-api';
 import { RequestPlayback, type MapActions } from './request-playback';
@@ -153,7 +153,7 @@ export function ConversationCircuit({visible, controls, ...props}: MapActions & 
           {([['trial','依頼を試す',Activity],['history','前の会話を流し直す',HistoryIcon]] as const).map(([id,title,Icon])=>
             <button key={id} disabled={busy} onClick={()=>{mode(section===id?'idle':id);}} aria-pressed={section===id}
               className={chip+' inline-flex items-center gap-1 aria-pressed:border-emerald-700'}><Icon size={13}/>{title}</button>)}
-          {section!=='idle' && <button className={chip} disabled={busy} onClick={()=>mode('idle')}>表示を閉じる</button>}
+          {section!=='idle' && <button type="button" aria-label="閉じる" title="閉じる" className="rounded-full p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-40" disabled={busy} onClick={()=>mode('idle')}><X size={16}/></button>}
         </div>
       </div>
       {section==='trial' && <div className="flex flex-wrap gap-2">{([['chat','チャット'],['editor','エディターの会話'],['voice','音声（無音）']] as const).map(([id,title])=><button key={id} aria-pressed={channel===id} disabled={busy} onClick={()=>chooseChannel(id)} className={button+' '+(channel===id?'ring-2 ring-emerald-700':'')}>{title}</button>)}</div>}

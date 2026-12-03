@@ -8,7 +8,7 @@
 //   （点を2回押すと消える）。並べ方は /api/v1/prompts/board-layout に保存し、PC とスマホで同じ物を見る。
 // - 線は箱より手前に描く（箱の裏を通って見えなくならない）。決まった並べ方と線の通り道は architecture.ts。
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronRight, Clapperboard, Maximize, Minus, Plus, RotateCcw } from 'lucide-react';
+import { BookOpen, ChevronRight, Clapperboard, Maximize, MessageCircle, Mic, Minus, Plus, RotateCcw } from 'lucide-react';
 
 import { READER_EXAMPLES, readerGroups } from './reader-skills';
 import { promptRequest, type PromptSummary } from '@/lib/prompts-api';
@@ -417,6 +417,10 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
             const b = boxOf(n), on = n.id === active, count = counts[n.id] || 0;
             const pick = () => { const visit = trace?.visits.get(n.id); if (visit != null) trace?.inspect?.(n.id, visit); onPick(n.id); };
             const state = trace?.current === n.id ? 'current' : trace?.visits.has(n.id) ? 'visited' : undefined;
+            // 押しても開かない箱（みきさん・入口・チャットと音声・届いた返事）は、ボタンにせず説明は指を乗せた時だけ出す
+            const Box = n.plain ? 'div' : 'button';
+            const press = n.plain ? { title: n.line, 'data-plain': '' } : { type: 'button' as const, onClick: pick };
+            const Logo = n.logo === 'voice' ? Mic : n.logo === 'chat' ? MessageCircle : null;
             return (
               <div key={n.id} data-annotated={annotation?.node === n.id || undefined} data-node-wrap={n.id} className="group absolute data-[annotated=true]:rounded-lg data-[annotated=true]:ring-4 data-[annotated=true]:ring-indigo-500" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
                 {marks?.some(m => m.node === n.id) && <span className="pointer-events-none absolute -inset-2 z-10 rounded-2xl border-4 border-violet-500/80" data-plan-mark={n.id}>
@@ -424,8 +428,8 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                   {marks.filter(m => m.node === n.id).map(m => <span key={m.n} title={m.title}
                     className="flex h-11 min-w-11 items-center justify-center rounded-full border-[3px] border-white bg-violet-600 px-1 text-2xl font-extrabold text-white shadow-lg">{m.n}</span>)}
                 </span></span>}
-                {n.height ? <button type="button" data-arch-node={n.id} aria-label={n.name} data-trace-state={state} onClick={pick}
-                  className={cn('flex h-full w-full flex-col items-center justify-end gap-1 rounded-lg text-stone-900 hover:bg-stone-100/70 focus-visible:outline-2', (on || trace?.current === n.id) && 'ring-2 ring-emerald-600')}>
+                {n.height ? <Box {...press} data-arch-node={n.id} aria-label={n.name} data-trace-state={state}
+                  className={cn('flex h-full w-full flex-col items-center justify-end gap-1 rounded-lg text-stone-900 focus-visible:outline-2', !n.plain && 'hover:bg-stone-100/70', (on || trace?.current === n.id) && 'ring-2 ring-emerald-600')}>
                   {n.id === 'pc' ? <span className="flex min-h-0 w-full flex-1 flex-col items-center">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src="/prompts/arch/chat-pc.webp" alt="PCのチャット画面" draggable={false} className="min-h-0 w-[94%] flex-1 rounded-t-[3px] border-[3px] border-stone-800 bg-black object-contain" />
@@ -439,8 +443,8 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                     // eslint-disable-next-line @next/next/no-img-element
                     : <img src={`/prompts/arch/${n.icon}.webp`} alt="エディターの画面" draggable={false} className="min-h-0 w-full flex-1 rounded-md border-[3px] border-stone-700 bg-black object-contain" />}
                   <span className="shrink-0 text-sm font-bold leading-tight">{n.name}</span>
-                </button> : <button type="button" data-arch-node={n.id} data-trace-state={state} onClick={pick}
-                  className={cn('relative flex h-full w-full items-center gap-2 rounded-xl border-2 bg-white p-1.5 text-left shadow-sm transition hover:border-amber-400 hover:bg-amber-50',
+                </Box> : <Box {...press} data-arch-node={n.id} data-trace-state={state}
+                  className={cn('relative flex h-full w-full items-center gap-2 rounded-xl border-2 bg-white p-1.5 text-left shadow-sm transition', !n.plain && 'hover:border-amber-400 hover:bg-amber-50',
                     on ? 'border-amber-500 bg-amber-50 ring-4 ring-amber-200' : 'border-stone-300',
                     trace?.visits.has(n.id) && 'border-emerald-600',
                     trace?.current === n.id && (trace.failed ? 'border-rose-700 ring-4 ring-rose-300' : 'ring-4 ring-emerald-300'),
@@ -448,14 +452,16 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                   {trace?.visits.has(n.id) && <span className={cn('absolute -right-1.5 -top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold text-white', trace.current === n.id && trace.failed ? 'bg-rose-800' : 'bg-emerald-800')}>
                     {trace.current === n.id ? (trace.failed ? '失敗 ' : '現在 ') : ''}{trace.visits.get(n.id)! + 1}</span>}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/prompts/arch/${n.icon}.webp`} alt="" draggable={false} className="aspect-square h-full max-h-[60px] shrink-0 rounded-lg object-cover" />
+                  {Logo ? <span data-logo={n.logo} className={cn('flex aspect-square h-full max-h-[56px] shrink-0 items-center justify-center rounded-full text-white', n.logo === 'voice' ? 'bg-sky-600' : 'bg-emerald-600')}>
+                    <Logo size={28} strokeWidth={2.2} /></span>
+                    : <img src={`/prompts/arch/${n.icon}.webp`} alt="" draggable={false} className="aspect-square h-full max-h-[60px] shrink-0 rounded-lg object-cover" />}
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 block text-[14px] font-bold leading-tight text-stone-900">{n.name}</span>
                     <span className="mt-0.5 block truncate text-[11px] leading-tight text-stone-500">{n.model}</span>
                     {count ? <span className="mt-1 inline-block rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900">指示文 {count}</span>
                       : n.same ? <span className="mt-1 inline-block text-[11px] text-stone-400">{BY_ID.get(n.same)?.name}と同じ文</span> : null}
                   </span>
-                </button>}
+                </Box>}
                 {hasStrip(n.id) && <div style={{ top: b.h, height: STRIP }}
                   className="absolute inset-x-[3px] flex flex-col justify-center rounded-b-xl border border-t-0 border-teal-300 bg-teal-50 px-2 text-teal-950">
                   {n.id === 'voice' ? <button type="button" className="text-left hover:underline" onClick={() => onSkills('parallel')}>
@@ -473,9 +479,9 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                     </button>}
                   </>}
                 </div>}
-                {n.id === 'reply' && <div data-reply className="absolute inset-x-0 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-[15px] leading-relaxed" style={{ top: b.h + 8 }}
+                {n.id === 'reply' && trace?.reply && <div data-reply className="absolute inset-x-0 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-[15px] leading-relaxed" style={{ top: b.h + 8 }}
                 >
-                  {trace?.reply || '返事の記録がある依頼を選ぶと、ここに本文が出ます。'}
+                  {trace.reply}
                 </div>}
                 {trace?.current === n.id && trace.activity && <span data-flow-bubble title={trace.activity}
                   className="pointer-events-none absolute z-10 max-w-[260px] truncate rounded-lg bg-emerald-950 px-3 py-1.5 text-xs font-semibold text-white shadow"

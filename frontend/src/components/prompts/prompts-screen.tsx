@@ -614,11 +614,6 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
     for (const n of [...NODES, ...VIDEO_NODES]) out[n.id] = (n.prompts || []).filter(pid => byId.has(pid)).length;
     return out;
   }, [byId]);
-  // どの箱にも入っていない文（台帳に足されたのに図に無い物）も、失くさず下に出す
-  const loose = useMemo(() => {
-    const placed = new Set([...NODES, ...VIDEO_NODES].flatMap(n => n.prompts || []));
-    return prompts.filter(p => !p.id.startsWith('skill/') && !placed.has(p.id));
-  }, [prompts]);
 
   const here = (node?.prompts || []).map(pid => byId.get(pid)).filter((p): p is PromptSummary => !!p);
   const parameters = here.filter(p => p.kind === 'probability' || p.kind === 'jev_model');
@@ -743,11 +738,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
 
       {(place || id) && <section aria-label="選んだ場所の中身" className="absolute inset-x-1.5 bottom-1.5 z-30 max-h-[50%] overflow-auto overscroll-contain rounded-xl border border-stone-300 bg-white p-3 shadow-lg">
       <div className="sticky top-0 z-10 mb-2 flex justify-end gap-2 bg-white">
-        {(node || id) && <button disabled={!!draftDiff} className="rounded border px-3 py-1 text-xs disabled:opacity-50" onClick={() => {
-          const channel = node?.id === 'editor' || node?.id === 'editor-ui' ? 'editor' : id.startsWith('call/') || ['voice','router','audio','stage','lookup','backend','pin'].includes(node?.id || '') ? 'voice' : 'chat';
-          if (navigate({place:''})) { trial.current?.open(channel); circuit.current?.scrollIntoView({block:'start'}); }
-        }}>保存した指示文で依頼を試す</button>}
-        <button className="rounded border px-3 py-1 text-xs" onClick={() => navigate({place:''})}>中身を閉じる</button></div>
+        <button type="button" aria-label="閉じる" title="閉じる" className="rounded-full p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900" onClick={() => navigate({place:''})}><X className="h-5 w-5" /></button></div>
       {reader && <div ref={mapTop}>{id
         ? <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" onClick={() => navigate({ place })} className="inline-flex items-center gap-1 text-sm text-teal-800 hover:underline"><ArrowLeft size={16} />{reader.name}のスキルに戻る</button>
@@ -795,15 +786,6 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
             </p>
           ) : null}
           {node && node.id in READER_EXAMPLES && <button className="text-sm font-semibold text-teal-800 underline" type="button" onClick={() => navigate({ place: 'reader-' + node.id })}>{node.name}が読むスキルを開く</button>}
-          {node && !here.length && !node.same && loaded && !error ? (
-            <p className="text-sm text-stone-500">ここには、ダンの動きを変える言葉（指示文）はありません。困った事があれば、ダンに言えば直します。</p>
-          ) : null}
-          {loose.length ? (
-            <details>
-              <summary className="cursor-pointer text-xs text-stone-500">図のどの箱にもまだ入れていない文（{loose.length}）</summary>
-              <ul className="mt-2 space-y-2">{loose.map(row)}</ul>
-            </details>
-          ) : null}
           </>}
         </aside>}
         <main ref={detail} className={cn('min-w-0 scroll-mt-2 rounded-xl border border-stone-200 bg-white p-3 sm:p-4', !id && 'hidden')}>
