@@ -744,6 +744,9 @@ def _render_caption_overlays(
             end = max(start + 1 / fps, float(cap.get("timeline_end") or start + 1))
             seq_dir = job_dir / f"caption_{i:03d}_seq"
             items.append({"seq_dir": str(seq_dir), "scene": cap["scene"], "clip_id": str(cap.get("id") or i),
+                          "placement": ({k: cap[k] for k in ("motion_keys", "transform", "crop", "opacity") if k in cap}
+                                        if cap["scene"].get("ae_title") else {}),
+                          "placement_offset": float(cap.get("_placement_offset") or 0),
                           "scene_t0": float(cap.get("scene_offset") or 0), "frames": max(1, round((end - start) * fps)),
                           "fps": fps})
             specs.append({"kind": "anim", "seq_dir": seq_dir, "fps": fps, "start": start, "end": end, "frame_start": True})
@@ -751,7 +754,7 @@ def _render_caption_overlays(
         if not text:
             continue
         start = max(0.0, float(cap.get("timeline_start") or 0))
-        end = max(start + 0.2, float(cap.get("timeline_end") or start + 2))
+        end = max(start + 1 / fps, float(cap.get("timeline_end") or start + 2))
         style = cap.get("style") or {}
         words = cap.get("words") if isinstance(cap.get("words"), list) else []
         animated = str(style.get("animation") or "") in _ANIMATED_CAPTIONS
@@ -5777,6 +5780,8 @@ def _probe_video(path: Path) -> dict[str, Any]:
         "fps": video_stream.get("r_frame_rate"),
         "video_codec": video_stream.get("codec_name"),
         "audio_codec": audio_stream.get("codec_name"),
+        "audio_channels": audio_stream.get("channels"),
+        "timecode": video_stream.get("tags", {}).get("timecode") or raw.get("format", {}).get("tags", {}).get("timecode"),
     }
 
 
@@ -7340,6 +7345,20 @@ async def list_contents(
     from app.services import timeline_revs
     timeline_revs.stamp_contents(room_id, contents)
     return contents
+
+
+@router.post("/contents/{content_id}/timeline-xml")
+def export_timeline_xml(content_id: str, sequence: dict = Body(...), room_id: str = Query(...),
+                        current_user: TokenData = Depends(get_current_user)):
+    from app.services.timeline_xml import make_xml
+    content = next((c for c in _read_contents(room_id) if c['id'] == content_id), None)
+    if content is None:
+        raise HTTPException(404, "作品が見つかりません")
+    assets = {a['id']: a for a in _read_assets(room_id)}
+    try:
+        return make_xml(sequence, assets, content.get('title') or 'タイムライン')
+    except (KeyError, ValueError, TypeError, OverflowError, AttributeError) as exc:
+        raise HTTPException(422, "タイムラインのクリップと時刻を確認してください") from exc
 
 
 @router.get("/contents/{content_id}/edit-feed")

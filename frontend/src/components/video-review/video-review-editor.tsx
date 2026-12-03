@@ -48,6 +48,7 @@ import { startEditorFeel } from './editor-feel';
 import { TimelineRuler } from './timeline-ruler';
 import { FullscreenBar } from './fullscreen-bar';
 import { PhoneSeekBar, PhoneSwipeSurface, PhoneTime, PhoneTimeline, createPhoneScrub, type PhoneLane } from './phone-timeline';
+import { TimelineXmlDownload } from './timeline-xml-download';
 import { EnvatoShelf } from './envato-shelf';
 import { SfxPanel, SFX_DND_TYPE, type SfxItem } from './sfx-panel';
 
@@ -1268,11 +1269,8 @@ export function VideoReviewEditor({
   const playingNowRef = useRef(false);
   playingNowRef.current = playing;
   useEffect(() => { if (!playing && !compact) setPlayRate(1); }, [playing, compact]);
-  // Frame-step rate for ←/→ = the TIMELINE/output frame rate, NOT the source clip's declared fps.
-  // Proxies are CFR 30 and the export renders at 30fps, so the timeline is effectively 30fps; one
-  // arrow press should advance exactly one displayed/output frame. (Stepping at the source rate —
-  // e.g. 59.94 — meant ~2-3 presses per visible frame and let keyframes land between frames.)
-  const fps = 30; // 30 = timeline/output rate (see above)
+  // Editing and frame stepping use the project's output clock, including older 30 fps projects.
+  const fps = Number(editSequence?.frame_rate) > 1 ? Number(editSequence?.frame_rate) : 30;
 
   // 親は読み直すたび（ジョブの確かめで2秒ごとなど）に新しい配列を渡してくる。中身が同じなら前の対応表を使い続け、
   // タイムラインの全部のクリップを描き直さない。
@@ -4184,6 +4182,9 @@ export function VideoReviewEditor({
   // ── 効果音を自分で入れる（2026-11-14 本人「使いたい効果音を全部消しちゃった状態では自分で追加する術がない」）──
   // 一覧の音をこの作品の素材にしてから（同じ名前があればそれを使う）、音の段に置く。段は、置く所が空いている
   // 効果音の段（無ければ声の段より上の空いた段、それも無ければ新しい段）。音量は同じ音の既存の置き方に合わせる。
+  const xmlDownload = roomId && contentId && editSequence && (
+    <TimelineXmlDownload room={roomId} content={contentId} title={title} sequence={editSequence} />
+  );
   const [envatoOpen, setEnvatoOpen] = useState(false);
   useEffect(() => { if (new URLSearchParams(window.location.search).get('envato') === '1') setEnvatoOpen(true); }, []);
   const [sfxOpen, setSfxOpen] = useState(false);
@@ -6394,6 +6395,7 @@ export function VideoReviewEditor({
                 </Button>
               </div>
               {headerTools ? <div className="mb-2">{headerTools}</div> : null}
+              {xmlDownload}
               <Button variant="ghost" className="w-full" onClick={() => setPhoneMenuOpen(false)}>閉じる</Button>
             </div>
           </div>
@@ -6527,6 +6529,7 @@ export function VideoReviewEditor({
             <Save className="mr-1 h-4 w-4" />
             Save
           </Button>
+          {xmlDownload}
           {onExecute && !compact ? (
             <Button
               size="sm"
@@ -6839,6 +6842,27 @@ export function VideoReviewEditor({
                     <TypographyPanel key={String(selectedSequenceClip.id) + selectedSequenceClip.asset_id}
                       room={roomId} content={contentId} clip={String(selectedSequenceClip.id)} asset={selectedSequenceClip.asset_id}
                       spec={selectedSequenceClip.ae_text} time={currentTime - selectedSequenceClip.timeline_start + Number(selectedSequenceClip.source_start || 0)}
+                      onLayers={selectedSequenceClip.ae_text.values.length !== 1 || isLockedClip(selectedSequenceClip.id) ? undefined : (scene) => {
+                        const before = selectedSequenceClip;
+                        const track = editSequenceRef.current?.tracks?.find(t => t.clips?.some(c => c.id === before.id));
+                        const current = track?.clips?.find(c => c.id === before.id);
+                        if (!current || JSON.stringify({...current, track:current.track || track?.type}) !== JSON.stringify(before)
+                            || isLockedClipRef.current(before.id)) throw Error('クリップが変わりました。選び直してください');
+                        const sequence = editSequenceRef.current;
+                        const [w, h] = (sequence?.format || '9:16').split(':').map(Number);
+                        const extra = current as SequenceClip & { grade?: unknown; blend?: string; video_enabled?: boolean };
+                        if ((Math.abs(Number(scene.width)/Number(scene.height) - w/h) > .001 && (current.fit !== 'contain' || current.crop)) ||
+                            current.composition === 'pip' || (current.shape && current.shape !== 'rect') ||
+                            extra.grade || extra.video_enabled === false ||
+                            (current.position && (current.position.x || current.position.y || current.position.width !== 1 || current.position.height !== 1)) ||
+                            current.transform_keys?.length ||
+                            current.effects?.length || (current.speed ?? 1) !== 1 ||
+                            (extra.blend && extra.blend !== 'normal') || current.link_id)
+                          throw Error('配置・速度・合成を変更したクリップは、元のデザインで文字を編集できます');
+                        updateSequenceClip(current.id, { asset_id: null, ae_text: undefined,
+                          label: String((scene.ae_title as {text:string}).text), scene,
+                          scene_offset: Number(current.source_start || 0) } as Partial<SequenceClip>);
+                      }}
                       onSaved={() => onExternalEditRef.current?.()} />
                   )}
                   {clipAuthor && clipAuthor.id === selectedSequenceClip.id ? (

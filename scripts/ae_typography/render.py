@@ -16,7 +16,7 @@ from app.services.editor_media import import_media
 REGISTRY = Path.home() / '.dan/workspace/ae-typography'
 
 
-def render(template, values, dest):
+def render(template, values, dest, *, layers=False):
     with shelf._slot(), tempfile.TemporaryDirectory(prefix='render-', dir=shelf.SHELF) as scratch:
         root = Path(scratch)
         event = root / 'event'
@@ -36,7 +36,7 @@ def render(template, values, dest):
             if not ready.exists():raise RuntimeError('After Effects を起動できません')
             job={**template,'values':values,'output':str(dest),'workingProject':str(root/'result.aep'),'report':str(root/'status')}
             script=root/'edit.jsx'
-            script.write_text('var DAN_TEXT_JOB='+json.dumps(job)+';\n'+Path(__file__).with_name('change.jsx').read_text())
+            script.write_text('var DAN_TEXT_JOB='+json.dumps(job)+';\n'+Path(__file__).with_name('layers.jsx' if layers else 'change.jsx').read_text())
             send('$.evalFile(new File('+json.dumps(str(script))+'))',300)
             status=root/'status'
             if not status.exists() or status.read_text()!='ok':
@@ -51,6 +51,8 @@ def render(template, values, dest):
                     try: worker.wait(timeout=10)
                     except subprocess.TimeoutExpired:
                         worker.kill();worker.wait()
+        if layers:
+            return json.loads(dest.read_text(encoding='utf-8-sig'))
         if not template['still']:shelf._aerender(root/'result.aep',timeout=1800)
         if not dest.is_file() or dest.stat().st_size<256:raise RuntimeError('文字を描画できませんでした')
 
@@ -68,6 +70,11 @@ def update(request):
     values=request['values']
     if len(values)!=len(cfg['fields']) or not all(isinstance(v,str) and v.strip() and len(v)<=300 for v in values):
         raise ValueError('各欄に300文字以内で入力してください')
+    if request.get('operation') == 'layers':
+        from text_scene import scene_from_layer
+        with tempfile.TemporaryDirectory() as tmp:
+            layer = render(cfg, values, Path(tmp) / 'layer.json', layers=True)
+        return {'scene': scene_from_layer(layer, values[0])}
     if values==spec['values']:return {'asset':clip['asset_id']}
     with tempfile.TemporaryDirectory() as tmp:
         dest=Path(tmp)/('text.png' if cfg['still'] else 'text.mov')

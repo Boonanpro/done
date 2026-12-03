@@ -23,6 +23,7 @@ _BUNDLED = [
     ('ReggaeOne', 'ReggaeOne-Regular.ttf', '400', 'Reggae One'),
     ('MPLUSRounded', 'MPLUSRounded1c-ExtraBold.ttf', '800', 'M PLUS Rounded'),
     ('RocknRollOne', 'RocknRollOne-Regular.ttf', '400', 'RocknRoll One'),
+    ('SourceHanSerifJP-Heavy', 'SourceHanSerifJP-Heavy.otf', '900', '源ノ明朝 Heavy'),
     ('ShipporiMincho', 'ShipporiMincho-ExtraBold.ttf', '800', 'しっぽり明朝'),
 ]
 

@@ -101,7 +101,8 @@ def render_scene(page, web_base: str, out_w: int, out_h: int, item: dict) -> Non
     seq.mkdir(parents=True, exist_ok=True)
     payload = {"outW": out_w, "outH": out_h, "time": t0,
                "captions": [{"id": str(item.get("clip_id") or "scene"), "text": "", "start": 0.0, "end": 1e9,
-                             "design": {}, "scene": item["scene"]}]}
+                             "design": {}, "scene": item["scene"], "placement": item.get("placement"),
+                             "placementOrigin": t0 - float(item.get("placement_offset") or 0)}]}
     raw = base64.urlsafe_b64encode(json.dumps({**payload, "captions": []}, ensure_ascii=False).encode("utf-8")).decode("ascii")
     page.goto(f"{web_base.rstrip('/')}/caption-frame?p={raw}", wait_until="domcontentloaded", timeout=30000)
     page.wait_for_function("() => typeof window.__setCaptionPayload === 'function'", timeout=15000)
@@ -109,10 +110,17 @@ def render_scene(page, web_base: str, out_w: int, out_h: int, item: dict) -> Non
     page.wait_for_selector("[data-scene-ready]", state="attached", timeout=30000)
     if page.get_attribute("[data-scene-ready]", "data-scene-ready") != "true":
         raise RuntimeError("scene frame failed to draw")
+    previous_time = None
+    duration = float(item["scene"]["duration"])
     for f in range(n):
         t = t0 + f / fps
+        source_time = min(duration, max(0.0, t))
+        if source_time == previous_time and not (item.get("placement") or {}).get("motion_keys"):
+            shutil.copyfile(seq / f"{f-1:05d}.png", seq / f"{f:05d}.png")
+            continue
+        previous_time = source_time
         page.evaluate("(t) => window.__renderCaptionAt(t)", t)
-        page.wait_for_function("(t) => Math.abs((window.__nativeSceneTime ?? -1) - t) < 1e-4", arg=t, timeout=10000)
+        page.wait_for_function("(t) => Math.abs((window.__nativeSceneTime ?? -1) - t) < 1e-4", arg=source_time, timeout=10000)
         page.screenshot(path=str(seq / f"{f:05d}.png"), omit_background=True,
                         clip={"x": 0, "y": 0, "width": out_w, "height": out_h})
     print(f"OK {seq} (scene {n} frames @ {fps}fps)")
