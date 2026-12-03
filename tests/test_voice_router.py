@@ -479,3 +479,86 @@ async def test_board_reports_the_inputs_and_decision_before_and_after_edit(monke
     assert second[0] == 'other' and after['route'] == '担当に相談' and after['look'] is False
     assert after['words'] == 'この図を小さくして' and after['model'] == 'jev-1.13.0' and '90%' in after['reason']
     assert not any('routing' in turn for turn in r.dialogue.history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route, words", [
+    ("contact", "中村さんから連絡は来てる？"),
+    ("message", "返事の下書きを作って"),
+    ("document", "台本の書き出しを直して"),
+    ("rooms", "制作の部屋はどうなってる？"),
+    ("other", "この企画、どう思う？"),
+])
+async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, route, words):
+    release = asyncio.Event()
+    received = []
+    async def backend(**kwargs):
+        received.append(kwargs["input"][0]["content"])
+        await release.wait()
+        return SimpleNamespace(id="resp", output=[], output_text="最初の質問への答えです。")
+
+    async def read_contacts(*args, **kwargs):
+        await release.wait()
+        return "連絡の一覧", 1
+
+    monkeypatch.setattr("app.services.contact_read.everything", read_contacts)
+    monkeypatch.setattr(voice_lookup, "_client", lambda model: SimpleNamespace(
+        responses=SimpleNamespace(create=backend)))
+    judge = Judge({"route": answer(route, .99)}, {"route": answer("clock", .99)})
+    r, sent, _ = router(monkeypatch, judge, backend={"model": "stub"}, said=[words])
+    first = asyncio.create_task(r.answer("first", time.monotonic()))
+    try:
+        async def acknowledgement():
+            while not sent:
+                await asyncio.sleep(.005)
+        await asyncio.wait_for(acknowledgement(), 1)
+        assert [(e["delegation_id"], e["type"]) for e in sent] == [("first", "session.thinking.append")]
+        r.dialogue.add("assistant", "うん")
+        r.dialogue.add("user", "ところで今何時？")
+        await r.answer("second", time.monotonic())
+        assert sent[-1]["delegation_id"] == "second" and "今は" in sent[-1]["content"]
+        release.set()
+        await first
+        assert len(received) == 1 and words in received[0] and "ところで今何時" not in received[0]
+        assert [(e["delegation_id"], e["content"]) for e in sent[2:]] == [(None, "最初の質問への答えです。")]
+    finally:
+        release.set()
+        await first
+        await r.close()
+
+
+@pytest.mark.asyncio
+async def test_followup_revision_reads_the_new_draft_after_both_requests_release(monkeypatch):
+    finish_draft = asyncio.Event()
+    requests = []
+    stage = SimpleNamespace(scenes=[])
+    async def backend(**kwargs):
+        request = kwargs["input"][0]["content"]
+        requests.append(request)
+        if len(requests) == 1:
+            await finish_draft.wait()
+            stage.scenes.append({"card": {"proposal_id": "draft-id", "body": "元の下書き本文"}})
+        return SimpleNamespace(id="resp", output=[], output_text="できました。")
+    monkeypatch.setattr(voice_lookup, "_client", lambda _: SimpleNamespace(responses=SimpleNamespace(create=backend)))
+    r, sent, _ = router(monkeypatch, Judge(), backend={"model": "stub"}, said=["返事を書いて"])
+    r.stage = stage
+    async def start(turn):
+        task = asyncio.create_task(r.run("message", "", "", turn, time.monotonic() - 2))
+        async def accepted():
+            while not any(e["delegation_id"] == turn for e in sent):
+                await asyncio.sleep(.005)
+        await asyncio.wait_for(accepted(), 1)
+        return task
+    try:
+        first = await start("first")
+        r.dialogue.add("assistant", "うん")
+        r.dialogue.add("user", "最後を短くして")
+        second = await start("second")
+        assert len(requests) == 1
+        finish_draft.set()
+        await asyncio.gather(first, second)
+        assert len(requests) == 2
+        assert "最後を短くして" in requests[1] and "元の下書き本文" in requests[1]
+    finally:
+        finish_draft.set()
+        await r.close()
