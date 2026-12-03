@@ -25,8 +25,7 @@ def rate(parent, fps):
     child(node, 'ntsc', 'TRUE' if abs(fps - round(fps)) > .001 else 'FALSE')
 
 
-def source_rate(asset, default):
-    meta = asset.get('metadata') or {}
+def source_rate(meta, default):
     video = next((s for s in meta.get('streams') or [] if s.get('codec_type') == 'video'), {})
     value = meta.get('fps') or video.get('avg_frame_rate') or video.get('r_frame_rate')
     try:
@@ -178,7 +177,7 @@ def make_xml(sequence, assets, title):
         item = ET.Element('generatoritem' if caption else 'clipitem', id=ident)
         rows[category][(lane, channel)].append((start, item))
         meta = source_metadata(asset)
-        src_fps = fps if caption or asset['kind'] != 'video' else source_rate({'metadata':meta}, fps)
+        src_fps = fps if caption or asset['kind'] != 'video' else source_rate(meta, fps)
         length = (end - start) / fps
         src = max(0, float(clip.get('source_start') or 0))
         speed = render._clip_speed(clip)

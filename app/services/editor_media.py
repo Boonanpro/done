@@ -31,7 +31,7 @@ def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=Fal
             meta={'duration':float(info.get('format',{}).get('duration') or 0),'streams':streams,
                   'has_audio':any(s.get('codec_type')=='audio' for s in streams),'has_video':bool(video),
                   **{k:video[k] for k in ('width','height') if k in video}}
-            if video := next((s for s in streams if s.get('codec_type') == 'video'), None):
+            if video:
                 meta['fps'] = video.get('avg_frame_rate') or video.get('r_frame_rate')
                 meta['timecode'] = video.get('tags', {}).get('timecode') or info.get('format', {}).get('tags', {}).get('timecode')
             if meta['duration']<=0:raise ValueError('Media has no playable duration')
