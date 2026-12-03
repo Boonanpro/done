@@ -25,12 +25,15 @@ def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=Fal
             if trimmed:meta['placed_on']=trimmed['placed_on']
         else:
             probe=shutil.which('ffprobe') or next((str(p) for p in [Path('C:/Users/Owner/ffmpeg/bin/ffprobe.exe'),Path('C:/ffmpeg/bin/ffprobe.exe')] if p.is_file()),'ffprobe')
-            result=subprocess.run([probe,'-v','error','-show_entries','format=duration:stream=index,codec_type,codec_name,width,height,sample_rate,channels,duration','-of','json',str(dest)],capture_output=True,text=True,timeout=30,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            result=subprocess.run([probe,'-v','error','-show_entries','format=duration:format_tags=timecode:stream=index,codec_type,codec_name,width,height,sample_rate,channels,duration,avg_frame_rate,r_frame_rate:stream_tags=timecode','-of','json',str(dest)],capture_output=True,text=True,timeout=30,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             result.check_returncode();info=json.loads(result.stdout)
             streams=info.get('streams',[]);video=next((s for s in streams if s.get('codec_type')=='video'),{})
             meta={'duration':float(info.get('format',{}).get('duration') or 0),'streams':streams,
                   'has_audio':any(s.get('codec_type')=='audio' for s in streams),'has_video':bool(video),
                   **{k:video[k] for k in ('width','height') if k in video}}
+            if video:
+                meta['fps'] = video.get('avg_frame_rate') or video.get('r_frame_rate')
+                meta['timecode'] = video.get('tags', {}).get('timecode') or info.get('format', {}).get('tags', {}).get('timecode')
             if meta['duration']<=0:raise ValueError('Media has no playable duration')
         now=datetime.now(timezone.utc).isoformat()
         row={'id':aid,'room_id':room_id,'kind':kind,'source_type':'agent_workspace','original_uri':str(src.resolve()),

@@ -423,7 +423,9 @@ def add_overlay(seq: dict[str, Any], assets: dict, *, asset_id: str, timeline_st
 
 
 _CAPTION_STYLE_KEYS = {"font", "fontSize", "maxWidth", "textAlign", "color", "outlineColor", "outlineWidth", "outlineOpacity", "x", "y",
-                       "bg", "shadow", "skew", "letterSpacing", "colorSpans", "emphasis"}
+                       "bg", "shadow", "skew", "letterSpacing", "colorSpans", "emphasis",
+                       "animation", "animationSpeed", "gradient", "highlightColor", "highlightScale"}
+CAPTION_ANIMATIONS = ("none", "pop", "fade", "slide", "typewriter", "karaoke")
 # Sub-keys of the nested caption style objects, with the numeric ones clamped to a sane range
 # (relative units: bg radius/padding are fractions of the font size, shadow in output px).
 _CAPTION_BG_KEYS = {"color": None, "opacity": (0.0, 1.0), "radius": (0.0, 2.0), "padX": (0.0, 3.0), "padY": (0.0, 3.0)}
@@ -579,6 +581,18 @@ def _sanitize_caption_style(style: dict[str, Any] | None) -> dict[str, Any] | No
             if fv > 8.0:  # px指定と思われる値は相対単位へ換算（64px ≈ 1.0）
                 fv = fv / 64.0
             out[k] = max(0.0, min(3.0, fv))
+        elif k == "animation":
+            if v in CAPTION_ANIMATIONS:
+                out[k] = v
+        elif k in ("animationSpeed", "highlightScale"):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0.1 <= v <= 8:
+                out[k] = v
+        elif k == "gradient":
+            if v is None or (isinstance(v, list) and len(v) == 2 and all(isinstance(c, str) and c.strip() for c in v)):
+                out[k] = v
+        elif k == "highlightColor":
+            if isinstance(v, str) and v.strip():
+                out[k] = v
         elif k == "outlineOpacity":
             try:
                 opacity = float(v)
@@ -685,6 +699,15 @@ def set_clip(seq: dict[str, Any], *, clip_id: str, text: str | None = None,
     _, _, clip = _find_clip(seq, clip_id)
     if clip is None:
         return {"ok": False, "error": f"clip not found: {clip_id}"}
+    scene = clip.get("scene") or {}
+    title = scene.get("ae_title")
+    if isinstance(title, dict) and title.get("key"):
+        if style or not isinstance(text, str) or not text.strip():
+            return {"ok": False, "error": "AE文字レイヤーの本文を指定してください。書式は場面の文字の欄で変更できます。"}
+        edit = scene.setdefault("params", {}).setdefault("edits", {}).setdefault(title["key"], {})
+        edit["text"] = text
+        clip["label"] = text
+        return {"ok": True, "clip_id": clip_id}
     if style is not None:
         if not isinstance(style, dict) or set(style) - _CAPTION_STYLE_KEYS:
             return {"ok": False, "error": "Invalid caption style key(s) "

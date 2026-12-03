@@ -65,6 +65,7 @@ def trim_sequence(sequence: dict[str, Any], assets: dict[str, dict[str, Any]],
                 if na > fa and isinstance(clip.get("scene"), dict):
                     # an editable scene cut by the window carries on from where it was
                     cut["scene_offset"] = _f(clip.get("scene_offset")) + rel
+                    cut["_placement_offset"] = _f(clip.get("_placement_offset")) + rel
                 if na > fa:
                     _shift_source(cut, clip, assets.get(str(clip.get("asset_id") or "")), rel, fps)
                     for field in ("transform_keys", "region_keys"):

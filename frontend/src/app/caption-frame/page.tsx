@@ -10,6 +10,7 @@
 
 import { Suspense, useEffect, useState, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { scenePlacement, type ScenePlacement } from '@/components/video-review/scene-placement';
 import { CaptionLayer, type RenderCaption } from '@/components/video-review/caption-layer';
 import { prepareHeadingText } from '@/components/video-review/adobe-fonts';
 import { captionFontFilesFor, loadCaptionFontFiles } from '@/components/video-review/caption-design';
@@ -20,7 +21,7 @@ type Payload = {
   time: number;
   fps?: number;
   hiddenCaptionIds?: string[];
-  captions: (RenderCaption & {scene?: Record<string, unknown>})[];
+  captions: (RenderCaption & {scene?: Record<string, unknown>; placement?:ScenePlacement; placementOrigin?:number})[];
 };
 
 type SceneHost = HTMLDivElement & {ready?: Promise<{ok:boolean}>;seek?: (t:number)=>void;dispose?:()=>void;onsceneseeked?:(t:number)=>void};
@@ -31,7 +32,7 @@ function loadSceneScript(){
     s.onload=()=>resolve();s.onerror=()=>{sceneScript=undefined;reject(Error('Scene renderer unavailable'));};document.head.append(s);
   });
 }
-function EditableScene({clip,time}:{clip:RenderCaption & {scene?:Record<string,unknown>};time:number}){
+function EditableScene({clip,time}:{clip:RenderCaption & {scene?:Record<string,unknown>; placement?:ScenePlacement; placementOrigin?:number};time:number}){
   const ref=useRef<HTMLDivElement>(null),host=useRef<SceneHost|null>(null),latest=useRef(time);
   latest.current=time;
   useEffect(()=>{
@@ -53,7 +54,7 @@ function EditableScene({clip,time}:{clip:RenderCaption & {scene?:Record<string,u
   useEffect(()=>{
     host.current?.seek?.(time-clip.start);
   },[time,clip.start]);
-  return <div ref={ref} style={{position:'absolute',inset:0,zIndex:-1}}/>;
+  return <div ref={ref} style={{position:'absolute',inset:0,zIndex:-1,...(clip.placement ? scenePlacement(clip.placement,time-(clip.placementOrigin ?? 0)) : {})}}/>;
 }
 
 declare global {

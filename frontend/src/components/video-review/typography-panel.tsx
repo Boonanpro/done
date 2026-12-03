@@ -2,18 +2,18 @@
 import { useState } from 'react';
 
 export type EditableTypography = { template: string; values: string[]; starts?: number[]; ends?: number[] };
-type Props = { room:string; content:string; clip:string; asset:string; spec:EditableTypography; time:number; onSaved:()=>void | Promise<void> };
-export function TypographyPanel({room,content,clip,asset,spec,time,onSaved}: Props) {
+type Props = { room:string; content:string; clip:string; asset:string; spec:EditableTypography; time:number; onSaved:()=>void | Promise<void>; onLayers?:(scene:Record<string,unknown>)=>void };
+export function TypographyPanel({room,content,clip,asset,spec,time,onSaved,onLayers}: Props) {
   const at = spec.starts?.findLastIndex((s,i) => s <= time && time < (spec.ends?.[i] ?? Infinity)) ?? 0;
   const [index,setIndex] = useState(Math.max(0,at));
   const [values,setValues] = useState([...spec.values]);
   const [busy,setBusy] = useState(false);
   const [status,setStatus] = useState('');
-  async function save() {
-    setBusy(true);setStatus('元の書体と効果で描画しています…');
+  async function save(operation: 'render' | 'layers' = 'render') {
+    setBusy(true);setStatus(operation === 'layers' ? '元の文字と動きを読み込んでいます…' : '元の書体と効果で描画しています…');
     try {
       const r = await fetch('/api/editor-typography',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({room,content,clip,asset,values})});
+        body:JSON.stringify({room,content,clip,asset,values,operation})});
       if (!r.ok) throw Error(r.status===401 || r.status===403 ? 'ログインを確認してください' : '変更を受け付けられませんでした');
       const {id}=await r.json();
       for (;;) {
@@ -23,7 +23,11 @@ export function TypographyPanel({room,content,clip,asset,spec,time,onSaved}: Pro
         const result=await response.json();
         if(result.pending) continue;
         if(!result.ok) throw Error(result.error);
-        await onSaved();setStatus('反映しました');break;
+        if (operation === 'layers') {
+          if (typeof result.scene?.html !== 'string') throw Error('文字レイヤーを読み込めませんでした');
+          onLayers?.(result.scene);
+        } else await onSaved();
+        setStatus('反映しました');break;
       }
     } catch(err) {setStatus(err instanceof Error ? err.message : '変更を反映できませんでした');}
     finally {setBusy(false);}
@@ -38,6 +42,9 @@ export function TypographyPanel({room,content,clip,asset,spec,time,onSaved}: Pro
     </label>
     <button type="button" className="rounded border border-border px-2 py-1 text-xs" onClick={()=>void save()}
       disabled={busy || values.some(v=>!v.trim()) || values.every((v,i)=>v===spec.values[i])}>文字を反映</button>
+    {onLayers && <button type="button" className="rounded border border-border px-2 py-1 text-xs"
+      disabled={busy || values.some(v=>!v.trim())} onClick={() => void save('layers')}
+      title="元の文字と動きを一度だけ読み込み、次からこの画面だけで文字を直せます">文字レイヤーにする</button>}
     {status && <p role="status" className="text-xs">{status}</p>}
   </div>;
 }

@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import type { SequenceClip } from './video-review-editor';
+import { scenePlacement } from './scene-placement';
 import { setSceneInfo, type SceneItem } from './scene-store';
 
 type SceneHost = HTMLDivElement & {
@@ -100,7 +101,7 @@ function SceneFrame({ clip, time, playing, clockRef }: {
   useEffect(() => {
     if (playing) return;
     hostRef.current?.setTime?.(localTime(clip, time));
-    if (boxRef.current) boxRef.current.style.opacity = inClip(clip, time) ? '1' : '0';
+    if (boxRef.current) boxRef.current.style.opacity = inClip(clip, time) ? String(clip.scene.ae_title ? clip.opacity ?? 1 : 1) : '0';
   }, [time, playing, clip]);
 
   // Playing: follow the preview's own clock every frame (the editor only re-renders 8x/s).
@@ -115,7 +116,9 @@ function SceneFrame({ clip, time, playing, clockRef }: {
         if (Math.abs(lt - last) > 0.004) { hostRef.current.setTime?.(lt); last = lt; }
       }
       if (c && boxRef.current) {
-        const v = inClip(clipRef.current, c.t) ? '1' : '0';
+        const current = clipRef.current;
+        if (current.scene.ae_title) boxRef.current.style.transform = String(scenePlacement(current, c.t-current.timeline_start).transform);
+        const v = inClip(current, c.t) ? String(current.scene.ae_title ? current.opacity ?? 1 : 1) : '0';
         if (boxRef.current.style.opacity !== v) boxRef.current.style.opacity = v;
       }
       raf = requestAnimationFrame(loop);
@@ -124,7 +127,7 @@ function SceneFrame({ clip, time, playing, clockRef }: {
     return () => cancelAnimationFrame(raf);
   }, [playing, clockRef]);
 
-  return <div ref={boxRef} data-scene-clip={String(clip.id)} style={{ position: 'absolute', inset: 0, opacity: inClip(clip, time) ? 1 : 0 }} />;
+  return <div ref={boxRef} data-scene-clip={String(clip.id)} style={{ position: 'absolute', inset: 0, ...(clip.scene.ae_title ? scenePlacement(clip,time-clip.timeline_start) : {}), opacity: inClip(clip, time) ? (clip.scene.ae_title ? clip.opacity ?? 1 : 1) : 0 }} />;
 }
 
 export function SceneLayer({ clips, time, playing, clockRef, liveTime }: {
