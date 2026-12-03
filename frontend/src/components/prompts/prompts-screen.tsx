@@ -620,7 +620,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
   const editable = here.filter(p => !p.readonly && !parameters.includes(p));
   const readonly = here.filter(p => p.readonly);
   // 読む文が無く、動き方だけの箱（動画の枝の道具など）は、右の全文の枠を出さずに横いっぱいに出す
-  const progOnly = !!node && !here.length && !!node.facts?.length;
+  const progOnly = !!node && !here.length && !!(node.facts?.length || node.book?.length);
 
   useEffect(() => {   // 狭い画面では、選んだ物の所まで送る
     if (reader && !id) { mapTop.current?.scrollIntoView({ block: 'start' }); return; }
@@ -768,6 +768,13 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
           {plansHere.length > 0 && <PlanHere plans={plansHere} pressed={pressedPlan} titleOf={pid => byId.get(pid)?.title}
             onOpen={pid => navigate({ place, id: pid })} />}
           {node?.id === 'router' && (board.session || board.turns.length > 0) && <TurnDecision baseline={baseline} setBaseline={setBaseline} turns={board.turns} live={!!board.session} />}
+          {node?.book?.length ? <ol className="space-y-5" data-testid="node-book">{node.book.map((pg, i) => (
+            <li key={pg.img}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/prompts/arch/book/${pg.img}.webp`} alt={pg.title} loading="lazy" className="w-full max-w-3xl rounded-xl border border-stone-200" />
+              <p className="mt-2 text-base font-bold text-stone-900">{i + 1}. {pg.title}</p>
+              <p className="mt-0.5 text-sm leading-relaxed text-stone-700">{pg.text}</p>
+            </li>))}</ol> : null}
           {node?.facts?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-stone-700" data-testid="node-facts">{node.facts.map(f => <li key={f}>{f}</li>)}</ul> : null}
           {parameters.length > 0 && <section><h3 className="mb-1 text-sm font-semibold">動作の設定</h3><ul className="space-y-1">{parameters.map(row)}</ul></section>}
           {editable.length ? <section>
