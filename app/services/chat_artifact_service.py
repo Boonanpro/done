@@ -13,6 +13,31 @@ from app.services.supabase_client import get_supabase_client
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _app_dirs() -> list[Path]:
+    """成果物のページを探すフォルダ（動いているダンの木を先に、このコードの木を後に）。
+
+    2026-12-03: 新しく作った確認ページ nakamura-1203-check が成果物タブの切り替えに出なかった。
+    画面が呼ぶ一覧は世代の写し（dan-workspace/releases/<世代>/）で動いていて、その写しには
+    写した後に作った成果物のページが無いため「ページが無い」と外していた。成果物は
+    動いているダンの木（LIVE_ROOT）に書かれ、画面（/preview/<slug>）もそこから出る。
+    """
+    from app.paths import LIVE_ROOT
+
+    dirs = [LIVE_ROOT / "frontend" / "src" / "app"]
+    own = PROJECT_ROOT / "frontend" / "src" / "app"
+    if own not in dirs:
+        dirs.append(own)
+    return dirs
+
+
+def _find_app_file(*parts: str) -> Optional[Path]:
+    for base in _app_dirs():
+        candidate = base / Path(*parts)
+        if candidate.exists():
+            return candidate
+    return None
+
+
 class ChatArtifactService:
     def __init__(self):
         self.supabase = get_supabase_client().client
@@ -158,7 +183,7 @@ class ChatArtifactService:
             return False
         if parts[0] == "preview":
             parts[0] = "artifacts"
-        return (PROJECT_ROOT / "frontend" / "src" / "app" / Path(*parts) / "page.tsx").exists()
+        return _find_app_file(*parts, "page.tsx") is not None
 
     @staticmethod
     def _read_source_for_inference(path: str | None) -> str:
@@ -168,12 +193,12 @@ class ChatArtifactService:
         candidate: Optional[Path] = None
         if "frontend/src/app/" in normalized:
             rel = normalized.split("frontend/src/app/", 1)[1]
-            candidate = PROJECT_ROOT / "frontend" / "src" / "app" / Path(*rel.split("/"))
+            candidate = _find_app_file(*rel.split("/"))
         elif normalized.startswith("/artifacts/") or normalized.startswith("/preview/"):
             route_parts = normalized.strip("/").split("/")
             if route_parts and route_parts[0] == "preview":
                 route_parts[0] = "artifacts"
-            candidate = PROJECT_ROOT / "frontend" / "src" / "app" / Path(*route_parts) / "page.tsx"
+            candidate = _find_app_file(*route_parts, "page.tsx")
         if not candidate or not candidate.exists() or candidate.suffix not in {".tsx", ".ts", ".jsx", ".js"}:
             return ""
         try:
