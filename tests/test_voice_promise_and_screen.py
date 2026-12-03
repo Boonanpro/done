@@ -49,7 +49,7 @@ async def test_a_promise_that_no_request_carried_is_routed_by_the_server():
         assert r.unrouted_promise() == 3
         routed = []
         async def route(): return 'message', '', '', .95, 150
-        async def luna(delegation_id, created): routed.append((delegation_id, r.last_words))
+        async def luna(delegation_id, created, *, route): routed.append((delegation_id, r.last_words))
         r.route, r.luna = route, luna
         r.start_promised('promise')
         await asyncio.sleep(.6)

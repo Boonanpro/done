@@ -16,12 +16,14 @@ So the call uses client delegation (live-delegation: the application answers) an
   the call's transcript, so chat Dan reads the conditions itself and nobody rewrites them.
 - Messages, documents and pictures on the stage (writing and approving), and anything Jev is unsure of, go to the earlier
   backend: gpt-6-luna with the call's tools, run here (Router.luna).
-The answer to a delegation goes back as commentary with its id before the automatic acknowledgement (ACK_DELAY_MS), so
-the speech model says one thing, not an acknowledgement and then the answer.
+Quick answers go straight to the delegation. A slow backend request releases it after Live's own acknowledgement,
+and its result returns as independent commentary so the owner can keep talking.
 
 Switch: DAN_VOICE_ROUTER=0 returns to the Responses delegation. Logged as metadata only (route, probability, times).
 """
 import asyncio
+from contextlib import nullcontext
+from copy import copy
 import json
 import os
 import re
@@ -210,6 +212,7 @@ class Router:
         self.look = False           # Jev said the request being routed needs the owner's screen (look_question)
         self.seen = []              # the pictures of his shared screen fetched for it (voice_owner_screen.Screen.look)
         self.tasks = set()
+        self.stage_requests = asyncio.Lock()   # a revision uses the draft made by the preceding request
         self.closed = False
         self.answering = {}         # delegation id -> (label, started): requests the earlier backend (luna) is working on now
         self.last_words = ''        # the request of the last delegation (an answer to Dan's question goes on from it)
@@ -318,7 +321,8 @@ class Router:
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
             await self.reply(delegation_id, created, '今の頼みはうまく受け取れなかった。もう一度言ってほしい。')
         finally:
-            self.dialogue.routing_until = 0
+            if self.dialogue.routing_until <= created + ACK_DELAY_MS / 1000 + SETTLE_MAX_S:
+                self.dialogue.routing_until = 0
 
     async def _settle(self, created):
         while time.monotonic() - created < SETTLE_MAX_S and time.monotonic() - self.dialogue.heard_at < SETTLE_S:
@@ -485,6 +489,8 @@ class Router:
         if route == 'reply':
             return await self.replied(words, delegation_id, created)
         self.last_words = words
+        if route in ('contact', 'document', 'message', 'rooms', 'other'):
+            return await self.luna(delegation_id, created, route=route)
         route = await self.look_at_screen(route, target, span, words)
         if route == 'calendar' and span in ('today', 'tomorrow', 'week'):
             return await self.reply(delegation_id, created, await self.calendar_text(span), spoken=True)
@@ -492,8 +498,6 @@ class Router:
             return await self.show(target, delegation_id, created)
         if route in ('lookup', 'calendar', 'show'):   # a page not known yet is found by the lookup, which shows it
             return await self.lookup(words, delegation_id, created)
-        if route == 'contact':
-            return await self.luna(delegation_id, created, extra=await self.contact_context())
         if route in TO_CHAT_DAN:
             return await self.to_chat_dan(words, route, delegation_id, created)
         if route == 'end':
@@ -512,20 +516,26 @@ class Router:
         that reads images (luna) and as files for the work. A route whose model reads no pictures goes to luna then."""
         look = False if route.startswith(NO_LOOK) else self.look   # None: Jev did not answer
         self.dialogue.looking = look
-        self.dialogue.screen_seen, self.seen = '', []
-        from app.services import voice_owner_screen
         screen = getattr(self.dialogue, 'owner_screen', None)
-        sharing = screen is not None and screen.sharing()
-        if look is False or (look is None and not sharing):
+        if look is False or (look is None and not (screen and screen.sharing())):
+            self.dialogue.screen_seen, self.seen = '', []
             return route
-        if sharing:
-            started = time.monotonic()
-            self.seen = await screen.look(words)
-            self.dialogue.screen_seen = await asyncio.to_thread(voice_owner_screen.handoff, self.seen, screen.folder)
-            self.record('screen_looked', pictures=len(self.seen), ms=round((time.monotonic() - started) * 1000))
+        self.seen = await self.read_screen(self.dialogue, words)
         if route == 'lookup' or (route == 'show' and not target) or (route == 'calendar' and span not in ('today', 'tomorrow', 'week')):
             return 'other'   # the lookup reads no pictures
         return route
+
+    async def read_screen(self, dialogue, words):
+        from app.services import voice_owner_screen
+        screen = getattr(dialogue, 'owner_screen', None)
+        dialogue.screen_seen = ''
+        if dialogue.looking is False or screen is None or not screen.sharing():
+            return []
+        started = time.monotonic()
+        frames = await screen.look(words)
+        dialogue.screen_seen = await asyncio.to_thread(voice_owner_screen.handoff, frames, screen.folder)
+        self.record('screen_looked', pictures=len(frames), ms=round((time.monotonic() - started) * 1000))
+        return frames
 
     async def reply(self, delegation_id, created, text, spoken=True):
         """The answer to this delegation, through the call's one entry (voice_say). An answer (spoken) is the one thing
@@ -694,12 +704,12 @@ class Router:
             return await self.change(f'change:job:{running[-1]["id"]}', words, delegation_id, created)
         return await self.luna(delegation_id, created)
 
-    async def contact_context(self):
+    async def contact_context(self, words=None):
         """Chatwork, mail and LINE as they are now, read side by side before the backend's first round, so
         「〇〇さんから連絡来た？」 is answered in one round wherever the person wrote (11/12 22:44: the same question took
         about 6 minutes, chat Dan opening Chatwork in the browser; mail and LINE went the same way until 11/13)."""
         from app.services import contact_read
-        who = named_person(self.last_words or self.request_words())
+        who = named_person(words if words is not None else self.last_words or self.request_words())
         try:
             text, ms = await contact_read.everything(self.user_id, who=who)
         except Exception as exc:
@@ -709,25 +719,74 @@ class Router:
         return (chr(10) * 2 + text + chr(10) + ('（これは今読んだ Chatwork・メール・LINE。' + (f'「{who}」の名前で絞ってある。' if who else '')
                 + '別の人・もっと前の分は read_chatwork・read_mail・read_line の who で読み直す。）'))
 
-    async def luna(self, delegation_id, created, extra=''):
-        """The earlier backend for what has no fixed route: gpt-6-luna with the call's tools, the way the Responses
-        delegation ran it, here. Its answer goes back to this delegation."""
+    async def luna(self, delegation_id, created, *, route=None):
+        """Keep quick answers inline. Release a slow delegation after Live's own acknowledgement,
+        then deliver its answer as new commentary on the same call."""
+        from app.services.voice_say import say
         if not self.backend:
             return await self.reply(delegation_id, created, '今の頼みはうまく受け取れなかった。もう一度言ってほしい。')
         started = time.monotonic()
-        others = [label for label, _ in self.answering.values()]
-        self.answering[delegation_id] = (label_of(self.last_words or self.request_words()), started)
+        words = self.last_words or self.request_words()
+        label = label_of(words)
+        others = [name for name, _ in self.answering.values()]
+        self.answering[delegation_id] = (label, started)
+        # Later transcript deltas can extend even the last existing turn. Keep this request's
+        # words and focus, while the stage and its approval checks still observe the live call.
+        dialogue = copy(self.dialogue)
+        dialogue.history = [dict(t) for t in dialogue.history]
+        dialogue.turns = [dict(t) for t in dialogue.turns]
+        if getattr(dialogue, 'sketch', None):
+            dialogue.sketch = copy(dialogue.sketch)
+            dialogue.sketch.frames = dialogue.sketch.frames.copy()
+        if route:
+            dialogue.looking = self.look
+        frames = self.seen
+
+        async def resolve():
+            # The screen is sampled now. Edits of the same stage take turns so each sees the preceding draft.
+            screen_read = asyncio.create_task(self.read_screen(dialogue, words)) if route else None
+            try:
+                stage_turn = self.stage_requests if route in ('document', 'message') else nullcontext()
+                async with stage_turn:
+                    seen = await screen_read if screen_read else frames
+                    extra = await self.contact_context(words) if route == 'contact' else ''
+                    return await self._luna_loop(delegation_id, others, extra, dialogue=dialogue, seen=seen)
+            finally:
+                if screen_read and not screen_read.done():
+                    screen_read.cancel()
+                    await asyncio.gather(screen_read, return_exceptions=True)
+
+        work = asyncio.create_task(asyncio.wait_for(resolve(), LUNA_SECONDS))
+        released = False
         try:
-            text, ended = await asyncio.wait_for(self._luna_loop(delegation_id, others, extra), LUNA_SECONDS)
-        except asyncio.TimeoutError:
-            text, ended = '', False
+            if not delegation_id.startswith('auto-'):
+                remaining = max(0, created + ACK_DELAY_MS / 1000 + .05 - time.monotonic())
+                done, _ = await asyncio.wait({work}, timeout=remaining)
+                if not done:
+                    await self.reply(delegation_id, created, f'「{label}」の返事を準備している。', spoken=False)
+                    released = True
+            try:
+                text, ended = await work
+            except Exception as exc:
+                self.record('route_luna_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__)
+                text, ended = '', False
+            self.record('route_luna', delegation_id=delegation_id[:40], seconds=round(time.monotonic() - started, 1),
+                        chars=len(text or ''), ended=ended, released=released)
+            if not ended and not self.closed:
+                text = text or f'「{label}」には答えを出せなかった。'
+                if released:
+                    await say(self.send, 'answer', text, self.record)
+                else:
+                    await self.reply(delegation_id, created, text)
         finally:
             self.answering.pop(delegation_id, None)
-        self.record('route_luna', delegation_id=delegation_id[:40], seconds=round(time.monotonic() - started, 1), chars=len(text or ''), ended=ended)
-        if not ended:
-            await self.reply(delegation_id, created, text or '今の頼みには答えを出せなかった。')
+            if not work.done():
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
 
-    async def _luna_loop(self, delegation_id, others=(), extra=''):
+    async def _luna_loop(self, delegation_id, others=(), extra='', *, dialogue=None, seen=None):
+        dialogue = dialogue if dialogue is not None else self.dialogue
+        seen = self.seen if seen is None else seen
         from app.services.voice_lookup import _client, _item, without_markup
         from app.services.voice_sideband import execute_call
         spec = {k: self.backend[k] for k in ('model', 'instructions', 'tools', 'tool_choice', 'parallel_tool_calls', 'reasoning') if k in self.backend}
@@ -745,27 +804,27 @@ class Router:
         # The whole call, what it already found and drafted, and what runs now: in the 11/5 15:12 call the mail's revision
         # asked the owner which product 「まろっぴゃくさんじゅう」 was and then for the product page's address, though both
         # had been found in the call, and a second run drafted an Instagram message nobody had asked for.
-        editor = getattr(self.dialogue, 'editor', None)
-        if editor is not None and self.dialogue.looking is not False:   # where he is and what he pointed at while speaking (voice_editor)
+        editor = getattr(dialogue, 'editor', None)
+        if editor is not None and dialogue.looking is not False:   # where he is and what he pointed at while speaking (voice_editor)
             from app.services import voice_editor
             said = (await asyncio.to_thread(editor.place) + chr(10)
-                    + await asyncio.to_thread(voice_editor.turns_text, self.dialogue.history, editor.asset_room_id, editor.content_id, 16000))
+                    + await asyncio.to_thread(voice_editor.turns_text, dialogue.history, editor.asset_room_id, editor.content_id, 16000))
         elif editor is not None:   # Jev said the request needs nothing on the screen: which work, not where in it
-            said = await asyncio.to_thread(editor.place) + chr(10) + turns_text(self.dialogue.history, 16000)
+            said = await asyncio.to_thread(editor.place) + chr(10) + turns_text(dialogue.history, 16000)
         else:
-            place = await asyncio.to_thread(screen_place, self.dialogue)
-            said = (place + chr(10) if place else '') + turns_text(self.dialogue.history, 16000)
+            place = await asyncio.to_thread(screen_place, dialogue)
+            said = (place + chr(10) if place else '') + turns_text(dialogue.history, 16000)
         given = [{'role': 'user', 'content': '通話のここまで（新しいものが下。最後の本人の言葉が今の頼み）:' + chr(10) + said
                   + self.call_context(others) + extra + chr(10) * 2 + _PROMPTS['LUNA_RULES']()}]
-        sketch = getattr(self.dialogue, 'sketch', None)
+        sketch = getattr(dialogue, 'sketch', None)
         if sketch and sketch.frames:
             given[0]['content'] = [{'type': 'input_text', 'text': given[0]['content']}, *sketch.parts()]
-        if self.dialogue.looking or self.seen:   # the request needs his screen (look_at_screen)
+        if dialogue.looking or seen:   # the request needs his screen (look_at_screen)
             from app.services import voice_owner_screen
             if isinstance(given[0]['content'], str):
                 given[0]['content'] = [{'type': 'input_text', 'text': given[0]['content']}]
-            shown = voice_owner_screen.parts(self.seen)
-            if not shown and editor is None and self.dialogue.looking:
+            shown = voice_owner_screen.parts(seen)
+            if not shown and editor is None and dialogue.looking:
                 shown = [{'type': 'input_text', 'text': prompt_store.text('call/screen-unseen')}]
             given[0]['content'] = [*given[0]['content'], *shown]
         previous = None
@@ -792,7 +851,7 @@ class Router:
             if not calls:
                 return without_markup(response.output_text), False
             outputs = await asyncio.gather(*(execute_call({'type': 'function_call', 'call_id': c.call_id, 'name': c.name, 'arguments': c.arguments or '{}'},
-                                                          self.user_id, self.room_id, self.dialogue, self.record, delegation_id, speak) for c in calls))
+                                                          self.user_id, self.room_id, dialogue, self.record, delegation_id, speak) for c in calls))
             if any(c.name == 'end_call' for c in calls) and self.end_call is not None:
                 await self.end_call()
                 return '', True
