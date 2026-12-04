@@ -144,15 +144,18 @@ def update(request):
     with tempfile.TemporaryDirectory() as scratch:
         folder = Path(scratch)
         if recipe:
-            item = next((i for i in shelf.catalog() if i['id'] == recipe['component']), None)
+            item = next((i for i in shelf.catalog(include_removed=True) if i['id'] == recipe['component']), None)
             if not item:
                 raise ValueError('元のテンプレートを読み込めません')
-            labels = [f['label'] for f in item['fields'] if f['type'] == 'text']
+            labels = shelf.title_fields(item)
             if labels != spec['labels']:
                 raise ValueError('元のテンプレートの文字欄が変わりました')
             supplied = {**recipe['values'], **dict(zip(labels, values))}
             assets = td._room_dir(room) / 'assets.json'
             inputs = shelf.resolve_values(item, supplied, {a['id']: a for a in json.loads(assets.read_bytes())})
+            for field, value in zip(item['fields'], inputs):
+                if field['type'] == 'number':
+                    supplied[field['label']] = value
             size, color, outline = shelf.resolve_style(recipe.get('text_size'), recipe.get('text_color'), recipe.get('text_outline'))
             dest = shelf.render(item, inputs, td._room_dir(room) / 'envato-renders', font=recipe['font'],
                                 text_scale=size, text_color=color, text_outline=outline)

@@ -65,7 +65,7 @@ def test_template_edit_keeps_other_fields_design_and_trim(tmp_path, monkeypatch)
     contents = folder / 'contents.json'
     contents.write_text(json.dumps([{'id': content, 'timeline': {'sequence': sequence}}]))
     item = {'id':'original','fields':[{'label':k, 'type': 'photo' if k == '写真' else 'text'} for k in recipe['values']]}
-    monkeypatch.setattr(worker.shelf, 'catalog', lambda: [item])
+    monkeypatch.setattr(worker.shelf, 'catalog', lambda **kwargs: [item])
     def draw(actual, inputs, folder, **style):
         assert actual == item and inputs == ['改稿', str(path), '本文']
         assert style['font'] == 'Original-Font' and style['text_color'] == [1, 0, 0]

@@ -76,7 +76,7 @@ def _run_tool_thread(name,args):
                                    text_scale=scale, text_color=color, text_outline=outline)
         # Only placement holds the content lock. A concurrent human edit is handled below.
         args = {**args, '_render': str(path), '_title': item['name'], 'font': args.get('font') or item.get('font', 'SourceHanSansJP-Bold'), '_duration': item['duration'], '_source': item['url'],
-                '_text_labels': [f['label'] for f in item['fields'] if f['type'] == 'text']}
+                '_text_labels': envato_shelf.title_fields(item)}
     if name in _BACKGROUND_TOOLS:
         return asyncio.run(_dispatch(name,args))
     with _draft_lock, td.content_edit_lock(ROOM_ID, CONTENT_ID or _load().get('content_id', '')):
@@ -544,7 +544,7 @@ async def _dispatch(name: str, a: dict) -> list:
     if name == 'place_envato_component':
         at = float(a['at'])
         labels = a['_text_labels']
-        text_spec = {'template':'envato', 'labels':labels, 'values':[a['values'][k] for k in labels]}
+        text_spec = {'template':'envato', 'labels':labels, 'values':[str(a['values'][k]) for k in labels]}
         request = {k: a[k] for k in ('component','values','at','license_project')}
         request.update({k: a[k] for k in ('text_size','text_color','text_outline') if a.get(k) not in (None, '')})
         request['font'] = a.get('font') or 'SourceHanSansJP-Bold'
