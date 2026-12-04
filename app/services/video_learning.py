@@ -421,8 +421,9 @@ def complete(job_id: str, report: dict) -> dict:
     if report['outcome'] == 'case_only':   # 案件の決まり・好みだけを書き足した（判断の決まりは変えていない）
         if not report.get('commit') or not report.get('skill_paths'):
             raise ValueError('case_only には commit・skill_paths が要る')
-        if any(not (rel.startswith(SKILL + 'references/') or rel == LOG) for rel in report['skill_paths']):
-            raise ValueError('case_only で直せるのは references/ と変更記録だけ。SKILL.md を直したら比べて promoted にする')
+        if any(not (rel.startswith(SKILL + 'references/') or rel.startswith(SKILL + 'examples/') or rel == LOG)
+               for rel in report['skill_paths']):
+            raise ValueError('case_only で直せるのは references/・examples/ と変更記録だけ。SKILL.md を直したら比べて promoted にする')
     if report['outcome'] == 'promoted':
         if not report.get('lessons') or not report.get('commit') or not report.get('skill_paths'):
             raise ValueError('promoted には lessons・commit・skill_paths が要る')
@@ -457,7 +458,7 @@ def complete(job_id: str, report: dict) -> dict:
                 raise ValueError('本番の手順書に届いていない（work.py ship の後に follow_github）: ' + rel)
             if rel == LOG and job_id not in committed.decode('utf-8', 'replace'):
                 raise ValueError('変更記録の項目に、この仕事の id を書く')
-            if rel != LOG:
+            if rel != LOG and not rel.startswith(SKILL + 'examples/'):   # 実例集は場面の組そのもの（版の名前を含んでよい）
                 scene = scene_lines(repo, report['commit'], rel, job.get('created'), committed)
                 if scene:
                     raise ValueError('手順書に足した行に版の名前が入っている。言われた場面の直しは手順書に書かず '
@@ -502,7 +503,7 @@ def prompt(job_id: str) -> str:
 2. 証拠を取る: {py} {tool} evidence --job {job_id} --output <作業用JSON>
    指摘の全文、その部屋の担当が全編に当てはめた所（applied）、前の学習の結果、部屋がどの案件か（rooms。エディターの部屋なら本体の部屋 case_room と名前）が入っている。
    records の feedback の各項目の kind が direction の物は、作る前の指示・参考（参考動画・サムネの見本など）。案件の次の動画にも効く所は案件の決まり（references/<案件>.md。無ければ作る）に、作る人がそのまま使える具体で書く。その1本だけの計画（場面ごとの絵・話に出る物の表）は書かない。参考動画・画像が貼られていれば（[添付動画: …(/api/v1/files/…)] や URL）、実物を見て（video の ask、フレームの書き出し）、サムネ・字幕・テンポ・寄り・効果音・BGM・色のどこを参考にするかを、言われた範囲で書き出す。言われていない所まで真似させない。
-3. 指摘ごとに、まずその版の直しと次からの決まりを分ける（learning.md の「最初に、その版の直しと、次からの決まりを分ける」）。言われた場面への直し（この絵を何秒・この行に印を引かない・この映像は1回だけ）は部屋の担当が組み立てに入れてあるので、手順書のどの層にも書かず、scene_fixes に入れる。決まりにするのは、場面の中身（話題・固有名・台詞・版・時刻）を消しても通り、まだ作っていない別の場面で判断が変わる物だけ。その上で、見る人に何が起きていたかを言い、置く層を決める（learning.md の「指摘をどの層に置くか」）。まず案件の決まり（references/<案件>.md）に置く。本文（SKILL.md）へ上げるのは、同じ判断の誤りが2つ以上の別案件で起きた物か、見る人の理解に関わる理由がテイストに依らない物だけ。字幕の色・書体・効果音の種類・寄りの頻度・BGM の曲調のようなテイストは、2案件で同じでも案件側に残す。既にある決まりで足りるなら足さず、なぜ効かなかったかを考える。
+3. 指摘ごとに、まずその版の直しと次からの決まりを分ける（learning.md の「最初に、その版の直しと、次からの決まりを分ける」）。言われた場面への直し（この絵を何秒・この行に印を引かない・この映像は1回だけ）は部屋の担当が組み立てに入れてあるので、決まりの文にはせず scene_fixes に入れる。場面そのものは場面の実例集（examples/、直す前・直した後のコマの組）に入る。指摘を受けた場面の組が無く、直す前と直した後のコマが手に入る時だけ examples/tools/add_pairs.py で足す（learning.md）。決まりにするのは、場面の中身（話題・固有名・台詞・版・時刻）を消しても通り、まだ作っていない別の場面で判断が変わる物だけ。その上で、見る人に何が起きていたかを言い、置く層を決める（learning.md の「指摘をどの層に置くか」）。まず案件の決まり（references/<案件>.md）に置く。本文（SKILL.md）へ上げるのは、同じ判断の誤りが2つ以上の別案件で起きた物か、見る人の理解に関わる理由がテイストに依らない物だけ。字幕の色・書体・効果音の種類・寄りの頻度・BGM の曲調のようなテイストは、2案件で同じでも案件側に残す。既にある決まりで足りるなら足さず、なぜ効かなかったかを考える。
 4. 独立した作業場所（{py} /Users/mikihonda/done/scripts/work.py new <名前>）で手順書を直し、sources/generalization-log.md に、この仕事の id を書いた項目を足す。
 5. 法則を取り出していない動画（同じ案件のまだ指摘されていない区間と、本文を直したなら別の案件の動画）で、旧版と候補版の手順書にそれぞれ編集方針を立てさせ、どちらの版か伏せて比べる。別の案件の動画に、指摘を受けた案件のテイストが持ち込まれていたら、その版の負け。依頼・2つの出力・判定をファイルに残す。候補版が勝たなければ直してやり直すか、deferred にする。案件の決まりだけを足した時は比べなくてよい（case_only）。
 6. 勝ったら work.py save → work.py test → work.py ship（GitHub への送り出しはこの1回だけ。認証・権限で断られたら繰り返さず deferred にして理由を書く）。
