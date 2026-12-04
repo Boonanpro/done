@@ -92,7 +92,7 @@ export function SceneClipPanel({ clip, onChange }: { clip: SequenceClip; onChang
   const info = useSceneInfoFor(id);
   const [openKey, setOpenKey] = useState<string | null>(() => {
     const d = typeof window !== 'undefined' ? (window as unknown as { __danSceneItem?: { clipId: string; key: string } }).__danSceneItem : undefined;
-    return d && d.clipId === id ? d.key : null;
+    return d && d.clipId === id ? d.key : isSceneClip(clip) && clip.scene.ae_title ? 'title' : null;
   });
   const fonts = (typeof window !== 'undefined' && window.DAN_SCENE_FONTS) || [];
   useEffect(() => {
@@ -102,6 +102,11 @@ export function SceneClipPanel({ clip, onChange }: { clip: SequenceClip; onChang
   }, [id]);
   if (!isSceneClip(clip)) return null;
   const scene = clip.scene as Scene;
+  // A distant clip has no preview frame mounted. Its saved AE layer already contains the words.
+  const title = scene.ae_title as { key: string; text: string; font: string; size: number } | undefined;
+  const items = info?.items ?? (title ? [{
+    ...title, label: 'テロップ', start: 0, end: Number(scene.duration), color: 'rgb(255,255,255)',
+  }] : undefined);
   const edits = (scene.params?.edits || {}) as Record<string, Edit>;
   const setEdit = (key: string, e: Edit | null) => {
     const next = { ...edits };
@@ -111,8 +116,8 @@ export function SceneClipPanel({ clip, onChange }: { clip: SequenceClip; onChang
   return (
     <div data-scene-panel className="space-y-1.5">
       <div className="text-[11px] text-neutral-400">場面の中の文字（押すと直せます。動きはそのまま付いてきます）</div>
-      {!info ? <div className="text-[11px] text-neutral-500">場面を読み込み中…</div> : null}
-      {info?.items.map((it) => (
+      {!items ? <div className="text-[11px] text-neutral-500">場面を読み込み中…</div> : null}
+      {items?.map((it) => (
         <ItemEditor
           key={it.key}
           item={it}

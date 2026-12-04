@@ -5,10 +5,16 @@ from pathlib import Path
 from app.services import timeline_draft as td
 
 
-def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=False):
+def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=False, title_metadata=None, composition=None, still=False):
     src=Path(path).expanduser()
     if not src.is_file():return {'ok':False,'error':f'Media file not found: {path}'}
     suffix=src.suffix.lower()
+    if suffix == '.aep':
+        from scripts.ae_typography.render import import_project
+        try:
+            return import_project(room_id, src, name, composition, still, origin)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            return {'ok':False, 'error':str(exc)}
     kind='audio' if suffix in {'.wav','.mp3','.m4a','.aac','.flac','.ogg','.opus'} else 'video' if suffix in {'.mp4','.mov','.mkv','.webm','.m4v'} else 'image' if suffix in {'.png','.jpg','.jpeg','.webp'} else ''
     if not kind:return {'ok':False,'error':'Unsupported media format: '+suffix}
     folder=td._room_dir(room_id);folder.mkdir(parents=True,exist_ok=True)
@@ -35,6 +41,8 @@ def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=Fal
                 meta['fps'] = video.get('avg_frame_rate') or video.get('r_frame_rate')
                 meta['timecode'] = video.get('tags', {}).get('timecode') or info.get('format', {}).get('tags', {}).get('timecode')
             if meta['duration']<=0:raise ValueError('Media has no playable duration')
+        if title_metadata:
+            meta.update(title_metadata)
         now=datetime.now(timezone.utc).isoformat()
         row={'id':aid,'room_id':room_id,'kind':kind,'source_type':'agent_workspace','original_uri':str(src.resolve()),
              'local_path':str(dest.resolve()),'filename':name or src.name,'metadata':meta,'status':'ready',

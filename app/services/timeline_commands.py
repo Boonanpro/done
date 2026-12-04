@@ -19,6 +19,7 @@ Lane semantics (same rule as the native editor):
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -195,6 +196,39 @@ def _sorted(track: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- commands
 
+def attach_title_source(seq, clip, asset):
+    """Carry editable source on every placement; keep rendered media for unsupported compositions."""
+    metadata = asset.get("metadata") or {}
+    spec = metadata.get("ae_text")
+    if not spec:
+        return
+    clip["ae_text"] = copy.deepcopy(spec)
+    if metadata.get("envato"):
+        clip["envato"] = {**copy.deepcopy(metadata["envato"]), "at":clip["timeline_start"]}
+    scene = metadata.get("ae_scene")
+    if scene and can_place_title_scene(seq, clip, scene):
+        set_title_scene(clip, scene)
+
+
+def can_place_title_scene(seq, clip, scene):
+    from app.services.clip_placement import canvas_px
+    width, height = canvas_px(seq.get("format"))
+    same_ratio = abs(scene["width"] / scene["height"] - width / height) < .001
+    return ((same_ratio or (clip.get("fit") == "contain" and not clip.get("crop")))
+            and clip.get("composition") != "pip" and clip.get("shape") in (None, "rect")
+            and not clip.get("grade") and clip.get("video_enabled") is not False
+            and clip.get("position") in (None, {"x":0,"y":0,"width":1,"height":1})
+            and not any(clip.get(k) for k in ("transform_keys","speed_keys","effects","link_id","freeze"))
+            and clip.get("speed", 1) == 1 and clip.get("blend") in (None, "", "normal")
+            and not (clip.get("volume", 0) and clip.get("kind") != "image"))
+
+
+def set_title_scene(clip, scene):
+    clip.update(asset_id=None, scene=copy.deepcopy(scene), scene_offset=clip.get("source_start", 0),
+                label=scene["ae_title"]["text"])
+    clip.pop("ae_text", None)
+
+
 def append_clip(seq: dict[str, Any], assets: dict, *, asset_id: str, source_start: float,
                 duration: float, at: float | None = None) -> dict[str, Any]:
     """Append a video (or image) clip on the base lane at `at` (default: timeline end).
@@ -244,6 +278,7 @@ def append_clip(seq: dict[str, Any], assets: dict, *, asset_id: str, source_star
             "source_start": round(source_start, 3), "source_end": round(source_start + duration, 3),
         })
         _sorted(atrack)
+    attach_title_source(seq, clip, a)
     base.setdefault("clips", []).append(clip)
     _sorted(base)
     _recompute_duration(seq)
@@ -416,6 +451,7 @@ def add_overlay(seq: dict[str, Any], assets: dict, *, asset_id: str, timeline_st
     if is_image:
         clip["kind"] = "image"
     _to_one_form(seq, assets, clip)
+    attach_title_source(seq, clip, a)
     lane.setdefault("clips", []).append(clip)
     _sorted(lane)
     _recompute_duration(seq)
@@ -980,6 +1016,9 @@ def set_clip_props(seq: dict[str, Any], assets: dict, *, clip_id: str, props: di
                 return {"ok": False, "error": "audio lane clips need an audio or video asset"}
         elif _asset_is_audio(a) != _asset_is_audio(_asset(assets, str(clip.get("asset_id")))):
             return {"ok": False, "error": "cannot swap between audio and visual assets"}
+        if clip["asset_id"] != str(props["asset_id"]):
+            clip.pop("ae_text", None)
+            clip.pop("envato", None)
         clip["asset_id"] = str(props["asset_id"])
         if _asset_is_image(a):
             clip["kind"] = "image"
@@ -1137,6 +1176,8 @@ def set_clip_props(seq: dict[str, Any], assets: dict, *, clip_id: str, props: di
         for k in ("position", "transform_keys"):
             changed.pop(k, None)
         changed.update({k: clip.get(k) for k in ("transform", "motion_keys", "crop", "fit")})
+    if "asset_id" in props and not on_audio_lane and not clip.get("ae_text"):
+        attach_title_source(seq, clip, assets[clip["asset_id"]])
     return {"ok": True, "changed": changed}
 
 
@@ -1289,6 +1330,7 @@ def add_clip(seq: dict[str, Any], assets: dict, *, asset_id: str, timeline_start
                             "width": round(max(0.01, _f(position.get("width"), 1.0)), 4),
                             "height": round(max(0.01, _f(position.get("height"), 1.0)), 4)}
         _to_one_form(seq, assets, clip)
+    attach_title_source(seq, clip, a)
     lane_obj.setdefault("clips", []).append(clip)
     _sorted(lane_obj)
     _recompute_duration(seq)

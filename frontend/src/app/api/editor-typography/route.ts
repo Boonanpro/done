@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkOwner } from '@/lib/check-editor-owner';
 
 export const dynamic = 'force-dynamic';
-const jobs = path.join(homedir(), '.dan/workspace/ae-typography/jobs');
+const jobs = path.join(process.env.DAN_AE_TYPOGRAPHY || path.join(homedir(), '.dan/workspace/ae-typography'), 'jobs');
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export async function POST(req: NextRequest) {
   const denied = await checkOwner(req);
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   const data = await req.json();
   if (!uuid.test(data.room) || !uuid.test(data.content) || typeof data.clip !== 'string'
     || typeof data.asset !== 'string' || !Array.isArray(data.values) || data.values.length < 1
-    || data.values.length > 100 || data.values.some((v: unknown) => typeof v !== 'string' || !v.trim() || v.length > 300)) {
+    || data.values.length > 1000 || data.values.some((v: unknown) => typeof v !== 'string' || !v.trim() || v.length > 16000)) {
     return NextResponse.json({error:'入力した文字を確認してください'}, {status:400});
   }
   const id = randomUUID(), dir = path.join(jobs,id);

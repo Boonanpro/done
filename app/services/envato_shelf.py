@@ -173,11 +173,17 @@ def _aerender(project, timeout=1800):
             _kill(pid)
 
 
-def catalog():
+def catalog(*, include_removed=False):
     items = json.loads((SHELF / 'catalog.json').read_text())
+    if include_removed:
+        return items
     removed = SHELF / 'removed'
     hidden = {p.name for p in removed.iterdir()} if removed.is_dir() else set()
     return [item for item in items if item['id'] not in hidden]
+
+
+def title_fields(item):
+    return [f['label'] for f in item['fields'] if f['type'] in ('text', 'number')]
 
 
 def describe(item):

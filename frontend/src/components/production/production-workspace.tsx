@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { aiDurationFor, aiModelFor } from '@/lib/ai-video-models';
 import { openEditorInNewWindow } from '@/lib/open-editor-window';
 import { type EditSequence, type ReviewAnnotation, type SessionPayload, VideoReviewEditor } from '@/components/video-review/video-review-editor';
+import type { EditableTypography } from '@/components/video-review/typography-panel';
 import { ThumbnailEditor } from '@/components/thumbnail/thumbnail-editor';
 
 type AssetStatus = 'registered' | 'processing' | 'proxy_ready' | 'failed' | 'missing';
@@ -841,6 +842,12 @@ export function ProductionWorkspace({
         initialFps={primaryVideo?.metadata?.fps as string | number | undefined}
         initialAnnotations={(selectedContent.timeline?.annotations as ReviewAnnotation[] | undefined) || undefined}
         initialSequence={(selectedContent.timeline?.sequence as EditSequence | undefined) || undefined}
+        titleSourceForAsset={id => {
+          const meta = assets.find(asset => asset.id === id)?.metadata;
+          if (!meta?.ae_text) return undefined;
+          return { ae_text: meta.ae_text as EditableTypography, ae_scene: meta.ae_scene as Record<string, unknown> | undefined,
+            envato: meta.envato as Record<string, unknown> | undefined };
+        }}
         sequenceAssets={sequencePictureAssets(selectedContent, assets).map(sequenceAssetForEditor)}
         phoneChat={phoneChat}
         headerTools={
