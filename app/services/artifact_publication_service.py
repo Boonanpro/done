@@ -47,13 +47,32 @@ def public_backend_urls() -> dict[str, str]:
         ("BACKEND_URL", ".tunnel_sandbox_url"),
         ("CORE_BACKEND_URL", ".tunnel_core_url"),
     ):
-        try:
-            value = (PROJECT_ROOT / filename).read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if value.startswith("https://"):
+        value = _read_address(filename)
+        if value.startswith("https://") and not _is_temporary_address(value):
             urls[key] = value
     return urls
+
+
+def _read_address(filename: str) -> str:
+    """The address file lives in the running tree; a generation copy has none."""
+    from app.paths import LIVE_ROOT
+
+    for root in (LIVE_ROOT, PROJECT_ROOT):
+        try:
+            return (Path(root) / filename).read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return ""
+
+
+def _is_temporary_address(value: str) -> bool:
+    """A quick tunnel's hostname dies at the next restart of the machine that
+    opened it.  Baked into a published site it cuts every visitor off from DAN
+    until someone rebuilds the site (StyleUp, 2026-11-24: a backup PC rebuilt
+    every site against its own quick tunnel, then rebooted).  Published sites
+    only ever get the permanent address."""
+    host = value.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
+    return host.endswith(".trycloudflare.com")
 
 
 def current_source_revision() -> str:

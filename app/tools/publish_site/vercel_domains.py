@@ -239,10 +239,17 @@ def _detect_team_id() -> Optional[str]:
     if env_team:
         return env_team
     # .vercel/project.json の orgId が実際のデプロイ先スコープ。
+    # A generation copy of the code has no .vercel folder (it is not in git);
+    # without the running tree as a fallback every deploy started from a
+    # generation fails with "you forgot to specify VERCEL_ORG_ID".
+    from app.paths import LIVE_ROOT
+
     root = Path(__file__).resolve().parents[3]
     for candidate in (
         root / "frontend" / ".vercel" / "project.json",
         root / ".vercel" / "project.json",
+        Path(LIVE_ROOT) / "frontend" / ".vercel" / "project.json",
+        Path(LIVE_ROOT) / ".vercel" / "project.json",
     ):
         try:
             data = json.loads(candidate.read_text(encoding="utf-8"))
