@@ -2,21 +2,6 @@
 (function () {
     var j = DAN_TEXT_JOB, report = new File(j.report);
     function write(file, text) { file.encoding = "UTF-8"; file.open("w"); file.write(text); file.close(); }
-    // ExtendScript does not provide JSON in a fresh, headless AE instance.
-    function encode(v) {
-        if (v === null || v === undefined) return "null";
-        if (typeof v === "string") return '"' + v.replace(/["\\\x00-\x1f]/g, function(c) {
-            return "\\u" + ("0000" + c.charCodeAt(0).toString(16)).slice(-4);
-        }) + '"';
-        if (typeof v === "number" || typeof v === "boolean") return String(v);
-        var parts = [], i;
-        if (v instanceof Array) {
-            for (i=0;i<v.length;i++) parts.push(encode(v[i]));
-            return "[" + parts.join(",") + "]";
-        }
-        for (i in v) if (v.hasOwnProperty(i)) parts.push(encode(i) + ":" + encode(v[i]));
-        return "{" + parts.join(",") + "}";
-    }
     function reject() { throw Error("この合成には映像や未対応の効果があります。元のデザインで文字を編集できます。"); }
     try {
         app.beginSuppressDialogs();
@@ -60,7 +45,7 @@
         var tr = layer.transform, fps = comp.frameRate;
         if (comp.duration * fps > 1800) reject();
         var frames = [];
-        for (var n = 0; n < Math.ceil(comp.duration * fps - .00001); n++) {
+        for (var n = 0; n < (j.still ? 1 : Math.ceil(comp.duration * fps - .00001)); n++) {
             var t = n / fps, pos = tr.position.valueAtTime(t,false), a = tr.anchorPoint.valueAtTime(t,false);
             var scale = tr.scale.valueAtTime(t,false), rot = tr.rotation.valueAtTime(t,false);
             frames.push([pos[0],pos[1],a[0],a[1],scale[0]/100,scale[1]/100,rot,

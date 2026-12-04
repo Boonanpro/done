@@ -54,7 +54,16 @@ _draft_lock = threading.RLock()
 _BACKGROUND_TOOLS = {'generate_speech','generate_image','generate_look_frame','watch_video','watch_render','measure_speech','render_frame','probe_audio','resolve_reference','analyze_reference','search_web_references','render_motion_project','present_references','read_presentations','revise_presentation'}
 
 def _run_tool_thread(name,args):
+    if name == 'import_media' and Path(args['path']).suffix.lower() == '.aep':
+        # Reading an AE project may render for minutes. Only attaching it needs the draft lock.
+        from app.services.editor_media import import_media
+        result = import_media(ROOM_ID, args['path'], args.get('name', ''), origin=f'agent:{JOB_ID}',
+                              composition=args.get('composition'), still=args.get('still', False))
+        if result.get('ok'):
+            _track_asset(_load(), result['asset_id'])
+        return _ok(result)
     if name == 'place_envato_component':
+
         from app.services import envato_shelf
         item = next((row for row in envato_shelf.catalog() if row['id'] == args['component']), None)
         if not item:
@@ -66,7 +75,8 @@ def _run_tool_thread(name,args):
         path = envato_shelf.render(item, values, _room_dir() / 'envato-renders', font=args.get('font') or item.get('font', 'SourceHanSansJP-Bold'),
                                    text_scale=scale, text_color=color, text_outline=outline)
         # Only placement holds the content lock. A concurrent human edit is handled below.
-        args = {**args, '_render': str(path), '_title': item['name'], 'font': args.get('font') or item.get('font', 'SourceHanSansJP-Bold'), '_duration': item['duration'], '_source': item['url']}
+        args = {**args, '_render': str(path), '_title': item['name'], 'font': args.get('font') or item.get('font', 'SourceHanSansJP-Bold'), '_duration': item['duration'], '_source': item['url'],
+                '_text_labels': [f['label'] for f in item['fields'] if f['type'] == 'text']}
     if name in _BACKGROUND_TOOLS:
         return asyncio.run(_dispatch(name,args))
     with _draft_lock, td.content_edit_lock(ROOM_ID, CONTENT_ID or _load().get('content_id', '')):
@@ -267,8 +277,8 @@ def tool_definitions() -> list[types.Tool]:
         _tool("import_image", "実在の画像を部屋の素材として取り込み asset_id を返す。url にはWeb上の画像URL"
               "（WebSearch/WebFetchで見つけた本物のロゴ等）またはローカルファイルパスを指定。生成ではなく本物が必要な時はこちらを使う。",
               {"url": _STR, "name": _STR}, ["url"]),
-        _tool("import_media", "Danが検索・生成・Bash処理などで得たローカル動画または音声を、この部屋の素材として取り込む。返るasset_idをappend_clipまたはadd_audioへ渡す。",
-              {"path": _STR, "name": _STR}, ["path"]),
+        _tool("import_media", "ローカル素材を登録する。After Effectsで作ったテロップは元の.aepを指定し、compositionにコンポ名、静止画ならstill=trueを指定する。元の文字・効果を持った素材ができ、add_clipで置くと本人がそのまま文言を直せる。",
+              {"path": _STR, "name": _STR, "composition": _STR, "still": {"type":"boolean"}}, ["path"]),
         _tool("add_audio", "登録済みの任意音声を音声レーンへ置く。BGM、効果音、ナレーションは同じ操作で扱う。",
               {"asset_id": _STR, "source_start": _NUM, "duration": _NUM, "at": _NUM,
                "volume": _NUM, "role": _STR}, ["asset_id", "duration"]),
@@ -533,17 +543,23 @@ async def _dispatch(name: str, a: dict) -> list:
                               if query in ' '.join([i['id'],i['group'],i['name'],i['sourceName']]).casefold()]})
     if name == 'place_envato_component':
         at = float(a['at'])
+        labels = a['_text_labels']
+        text_spec = {'template':'envato', 'labels':labels, 'values':[a['values'][k] for k in labels]}
         request = {k: a[k] for k in ('component','values','at','license_project')}
         request.update({k: a[k] for k in ('text_size','text_color','text_outline') if a.get(k) not in (None, '')})
         request['font'] = a.get('font') or 'SourceHanSansJP-Bold'
         for track in seq.get('tracks', []):
             for clip in track.get('clips', []):
                 if clip.get('envato') == request and clip.get('timeline_start') == round(at,3):
+                    if labels and not clip.get('ae_text'):
+                        clip['ae_text'] = text_spec
+                        td.save_draft(draft)
                     return _ok({'ok': True, 'clip_id': clip['id'], 'already_placed': True})
         imported = next(({'ok': True, 'asset_id': aid} for aid, asset in assets.items()
                          if asset.get('original_uri') == a['_render']), None)
         if not imported:
-            imported = _import_media(draft, a['_render'], a['_title']+'.mov')
+            imported = _import_media(draft, a['_render'], a['_title']+'.mov',
+                                     title_metadata={'ae_text': text_spec, 'envato': request} if labels else None)
             if not imported.get('ok'):
                 return _ok(imported)
             assets = _assets()
@@ -553,6 +569,8 @@ async def _dispatch(name: str, a: dict) -> list:
         if result.get('ok'):
             clip = next(c for tr in seq['tracks'] for c in tr['clips'] if c['id'] == result['clip_id'])
             clip['envato'] = request
+            if labels:
+                clip['ae_text'] = text_spec
             draft.setdefault('log', []).append({'t': time.time(), 'tool': name, 'args': request, 'source': a['_source']})
             td.save_draft(draft)
         return _ok(result)
@@ -1168,9 +1186,9 @@ def _import_image(draft: dict, url: str, name: str) -> dict:
             "note": "add_overlay / append_clip でタイムラインに配置できます"}
 
 
-def _import_media(draft: dict, path: str, name: str) -> dict:
+def _import_media(draft: dict, path: str, name: str, *, title_metadata=None) -> dict:
     from app.services.editor_media import import_media
-    result=import_media(ROOM_ID,path,name,origin=f'agent:{JOB_ID}')
+    result=import_media(ROOM_ID,path,name,origin=f'agent:{JOB_ID}',title_metadata=title_metadata)
     if result.get('ok'):_track_asset(draft,result['asset_id'])
     return result
 

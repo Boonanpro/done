@@ -92,7 +92,7 @@ export function SceneClipPanel({ clip, onChange }: { clip: SequenceClip; onChang
   const info = useSceneInfoFor(id);
   const [openKey, setOpenKey] = useState<string | null>(() => {
     const d = typeof window !== 'undefined' ? (window as unknown as { __danSceneItem?: { clipId: string; key: string } }).__danSceneItem : undefined;
-    return d && d.clipId === id ? d.key : null;
+    return d && d.clipId === id ? d.key : isSceneClip(clip) && clip.scene.ae_title ? 'title' : null;
   });
   const fonts = (typeof window !== 'undefined' && window.DAN_SCENE_FONTS) || [];
   useEffect(() => {

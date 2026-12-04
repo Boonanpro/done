@@ -905,6 +905,7 @@ export function VideoReviewEditor({
   initialAnnotations,
   initialSequence,
   sequenceAssets,
+  titleSourceForAsset,
   compact = false,
   embedded = false,
   onBack,
@@ -936,6 +937,11 @@ export function VideoReviewEditor({
   initialAnnotations?: ReviewAnnotation[];
   initialSequence?: EditSequence | null;
   sequenceAssets?: SequenceAsset[];
+  titleSourceForAsset?: (id: string) => {
+    ae_text?: EditableTypography;
+    ae_scene?: Record<string, unknown>;
+    envato?: Record<string, unknown>;
+  } | undefined;
   /** スマホの形: 映像を横幅いっぱい（横持ちでは画面いっぱい）に出し、指で左右に送る細いタイムラインと会話の欄だけにする */
   compact?: boolean;
   embedded?: boolean;
@@ -4114,6 +4120,16 @@ export function VideoReviewEditor({
         clips.push({ clip: { id: `clip_${makeId()}`, asset_id: payload.id, label, source_start: 0, source_end: se, timeline_start: ts, timeline_end: te, track: 'video', layer, composition: layer > 0 ? 'overlay' : 'fullscreen', link_id: linkId }, trackId: '', trackType: 'video', zone: 'visual', layer, main: toMain });
         clips.push({ clip: { id: `clip_${makeId()}`, asset_id: payload.id, label, source_start: 0, source_end: se, timeline_start: ts, timeline_end: te, track: 'audio', layer: 0, role: 'dialogue', link_id: linkId }, trackId: '', trackType: 'audio', zone: 'audio', layer: 0 });
       }
+      const title = titleSourceForAsset?.(payload.id);
+      if (kind !== 'audio' && title?.ae_text) {
+        const picture = clips[0].clip;
+        if (kind === 'image' && title.ae_scene) {
+          Object.assign(picture, { asset_id: null, scene: title.ae_scene, fit: 'contain', scene_offset: 0 });
+        } else {
+          picture.ae_text = title.ae_text;
+          if (title.envato) Object.assign(picture, { envato: { ...title.envato, at: ts } });
+        }
+      }
       // 置き方は貼り付けと同じ: 詰める ON でメインの段へ落としたら、一番近いつなぎ目（遠ければ落とした所で切って）に
       // 割り込む。それ以外は重なる相手を消さずに空いている段へ（前は重ねて置くだけで、下の物が見えなくなっていた）。
       let at = ts;
@@ -4129,7 +4145,7 @@ export function VideoReviewEditor({
       placeClipCopiesRef.current?.(src, at - ts, rippleOn && toMain ? 'insert' : 'free');
       return Number(len);
     },
-    [editSequence, rippleOn, timelineDuration]
+    [editSequence, rippleOn, timelineDuration, titleSourceForAsset]
   );
 
   // パソコンのファイル・チャットの添付を、この部屋の素材にしてから置く（素材の一覧を読み直してから置く。波形と再生に要る）。
@@ -6839,30 +6855,12 @@ export function VideoReviewEditor({
                     </div>
                   </div>
                   {selectedSequenceClip.ae_text && roomId && contentId && selectedSequenceClip.asset_id && (
-                    <TypographyPanel key={String(selectedSequenceClip.id) + selectedSequenceClip.asset_id}
+                    <TypographyPanel key={JSON.stringify([selectedSequenceClip.id, selectedSequenceClip.asset_id, selectedSequenceClip.ae_text])}
                       room={roomId} content={contentId} clip={String(selectedSequenceClip.id)} asset={selectedSequenceClip.asset_id}
-                      spec={selectedSequenceClip.ae_text} time={currentTime - selectedSequenceClip.timeline_start + Number(selectedSequenceClip.source_start || 0)}
-                      onLayers={selectedSequenceClip.ae_text.values.length !== 1 || isLockedClip(selectedSequenceClip.id) ? undefined : (scene) => {
-                        const before = selectedSequenceClip;
-                        const track = editSequenceRef.current?.tracks?.find(t => t.clips?.some(c => c.id === before.id));
-                        const current = track?.clips?.find(c => c.id === before.id);
-                        if (!current || JSON.stringify({...current, track:current.track || track?.type}) !== JSON.stringify(before)
-                            || isLockedClipRef.current(before.id)) throw Error('クリップが変わりました。選び直してください');
-                        const sequence = editSequenceRef.current;
-                        const [w, h] = (sequence?.format || '9:16').split(':').map(Number);
-                        const extra = current as SequenceClip & { grade?: unknown; blend?: string; video_enabled?: boolean };
-                        if ((Math.abs(Number(scene.width)/Number(scene.height) - w/h) > .001 && (current.fit !== 'contain' || current.crop)) ||
-                            current.composition === 'pip' || (current.shape && current.shape !== 'rect') ||
-                            extra.grade || extra.video_enabled === false ||
-                            (current.position && (current.position.x || current.position.y || current.position.width !== 1 || current.position.height !== 1)) ||
-                            current.transform_keys?.length ||
-                            current.effects?.length || (current.speed ?? 1) !== 1 ||
-                            (extra.blend && extra.blend !== 'normal') || current.link_id)
-                          throw Error('配置・速度・合成を変更したクリップは、元のデザインで文字を編集できます');
-                        updateSequenceClip(current.id, { asset_id: null, ae_text: undefined,
-                          label: String((scene.ae_title as {text:string}).text), scene,
-                          scene_offset: Number(current.source_start || 0) } as Partial<SequenceClip>);
-                      }}
+                      spec={selectedSequenceClip.ae_text} locked={isLockedClip(selectedSequenceClip.id)}
+                      sourceStart={Number(selectedSequenceClip.source_start ?? 0)}
+                      sourceEnd={Number(selectedSequenceClip.source_end ?? ((selectedSequenceClip.source_start ?? 0)
+                        + (selectedSequenceClip.timeline_end - selectedSequenceClip.timeline_start) * (selectedSequenceClip.speed ?? 1)))}
                       onSaved={() => onExternalEditRef.current?.()} />
                   )}
                   {clipAuthor && clipAuthor.id === selectedSequenceClip.id ? (
@@ -6951,7 +6949,7 @@ export function VideoReviewEditor({
                       onChange={(e) => updateSelectedSequenceClip({ timeline_end: Number(e.target.value) })}
                     />
                   </div>
-                  <SceneClipPanel clip={selectedSequenceClip} onChange={(scene) => updateSelectedSequenceClip({ scene } as Partial<SequenceClip>)} />
+                  <SceneClipPanel key={selectedSequenceClip.id} clip={selectedSequenceClip} onChange={(scene) => updateSelectedSequenceClip({ scene } as Partial<SequenceClip>)} />
                   {clipLanes.get(String(selectedSequenceClip.id))?.zone !== 'audio' ? (
                     <BlendSelect clip={selectedSequenceClip} onChange={(blend) => updateSelectedSequenceClip({ blend } as Partial<SequenceClip>)} />
                   ) : null}
