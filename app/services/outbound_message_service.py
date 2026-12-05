@@ -461,18 +461,38 @@ class OutboundMessageService:
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
+        ad = dict(row.get("action_data") or {})
+        if sent_by == "user" and ad.get("channel") not in SERVER_SENDABLE:
+            from app.services.chat_service import member_of_room_sync
+            from app.services.owner import resolve_owner_user_id
+            if user_id != resolve_owner_user_id() or not member_of_room_sync(self.sb, row["source_room_id"], user_id):
+                raise ValueError("この部屋の送信を依頼する権限がありません。")
+            if row["status"] == "sending" and ad.get("card_request"):
+                self._queue_card_delivery(row)
+                return row
         if expected_revision is not None and row.get("updated_at") != expected_revision:
             raise ValueError("照合後に下書きが変更されました。")
         if row["status"] == "sending":
             raise ValueError("この送信案は送信中（ロック済み）です。完了なら mark_sent、失敗なら release。")
         if row["status"] != "pending":
             raise ValueError(f"この送信案は既に {row['status']} です（二重送信防止）")
-        ad = dict(row.get("action_data") or {})
         channel = ad.get("channel") or "other"
         if channel not in SERVER_SENDABLE:
-            if sent_by != "dan":
-                raise ValueError(f"{channel_label(channel)} はサーバーから直接送信できません。")
-            return self._claim_for_send(row, ad)
+            if sent_by == "dan":
+                return self._claim_for_send(row, ad)
+            if sent_by != "user" or not row.get("source_room_id") or not ad.get("to") or not row["content"].strip():
+                raise ValueError("送信する部屋・宛先・本文を確認してください。")
+            ad["card_request"] = str(uuid.uuid4())
+            locked = self._claim_for_send(row, ad)
+            try:
+                self._queue_card_delivery(locked)
+            except Exception:
+                # enqueue is transactional. A concurrent retry may already have queued this claim.
+                from app.services.work_continuity import get
+                if not get(ad["card_request"]):
+                    self.release(proposal_id, user_id)
+                raise
+            return locked
         body = row["content"]
         to = ad.get("to")
         if not to:
@@ -633,6 +653,19 @@ class OutboundMessageService:
             ad["send_result"] = {**res, "post_url": post_url}
         ad["from_account"] = account
 
+    @staticmethod
+    def _queue_card_delivery(row: dict) -> None:
+        from app.services import prompt_store, work_continuity
+        request_id = row["action_data"]["card_request"]
+        prompt = prompt_store.text("chat/send-approved-card")
+        work_continuity.enqueue(
+            key=request_id, room_id=row["source_room_id"], user_id=row["user_id"],
+            source="outbound_card", goal=f"送信案 {row['id']} を送る",
+            authority=f"本人がこのカードの送信を押した（受付番号 {request_id}）。",
+            criteria="宛先で送信を確認し、カードに送信済みと記録する。",
+            prompt=prompt + f"\nproposal_id={row['id']}\ncard_request={request_id}",
+        )
+
     def _claim_for_send(self, row: dict, ad: dict) -> dict:
         """手動チャネルの送信前ロック。pending → sending（編集・ボタン無効）。
         以後ダンが mark_sent を忘れても「押せるカード」には戻らない（fail-safe）。"""
@@ -655,9 +688,12 @@ class OutboundMessageService:
         if ad.get("x_delivery"):
             raise ValueError("X APIの送信結果が未確定です。運用室で公開投稿を照合してください。再送のための解除はできません。")
         ad.pop("claimed_at", None)
+        ad.pop("card_request", None)
         r = self.sb.table("dan_proposals").update({
             "status": "pending", "action_data": ad,
-        }).eq("id", proposal_id).execute()
+        }).eq("id", proposal_id).eq("status", "sending").eq("updated_at", row["updated_at"]).execute()
+        if not r.data:
+            raise ValueError("送信案の状態が変わりました。")
         return r.data[0]
 
     def mark_sent(self, proposal_id: str, user_id: str, *, sent_by: str = "dan", note: Optional[str] = None) -> dict:
@@ -683,7 +719,9 @@ class OutboundMessageService:
         ad["discarded_by"] = by
         r = self.sb.table("dan_proposals").update({
             "status": "rejected", "responded_at": _now(), "action_data": ad,
-        }).eq("id", proposal_id).execute()
+        }).eq("id", proposal_id).eq("status", "pending").execute()
+        if not r.data:
+            raise ValueError("送信案の状態が変わりました。")
         who = "ユーザー" if by == "user" else "ダン"
         if (ad.get("channel") or "") != "collab":
             self._post_room_message(
@@ -697,9 +735,16 @@ class OutboundMessageService:
         ad["sent_by"] = sent_by
         ad["sent_at"] = now
         ad["final_body"] = row["content"]
-        r = self.sb.table("dan_proposals").update({
+        query = self.sb.table("dan_proposals").update({
             "status": "sent", "responded_at": now, "action_data": ad,
-        }).eq("id", row["id"]).execute()
+        }).eq("id", row["id"])
+        if ad.get("sent_manually"):
+            query = query.eq("status", row["status"]).eq("updated_at", row["updated_at"])
+        else:
+            query = query.eq("status", "sending")
+        r = query.execute()
+        if not r.data:
+            raise ValueError("送信案は既に確定しています。")
         # collab は送信結果が窓口の会話自体に残るので、本体チャットに📤行を出さない。
         if (ad.get("channel") or "") != "collab":
             self._post_room_message(row["source_room_id"], self._sent_event_text(row, ad))
@@ -730,6 +775,11 @@ class OutboundMessageService:
             status = row.get("status")
             body = row.get("content") or ""
             # sending（送信中ロック）は確定されるまで毎ターン督促する（ack で黙らせない）
+            if status == "sending" and ad.get("card_request"):
+                # Repair a crash between the card claim and the local durable queue.
+                # Existing work (including cancelled or blocked) stays in its current state.
+                self._queue_card_delivery(row)
+                continue
             if status != "sending" and ad.get("ack_status") == status and ad.get("ack_body") == body:
                 continue
             label = f"{channel_label(ad.get('channel'))} → {ad.get('to_name') or ad.get('to')}"
@@ -755,7 +805,8 @@ class OutboundMessageService:
             ad["ack_status"] = status
             ad["ack_body"] = body
             try:
-                self.sb.table("dan_proposals").update({"action_data": ad}).eq("id", row["id"]).execute()
+                (self.sb.table("dan_proposals").update({"action_data": ad}).eq("id", row["id"])
+                 .eq("status", status).eq("updated_at", row["updated_at"]).execute())
             except Exception:
                 logger.warning("ack update failed %s", row["id"], exc_info=True)
         if not lines:

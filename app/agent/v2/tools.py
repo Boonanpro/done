@@ -4947,6 +4947,7 @@ async def _execute_compose_message(
             "proposal_id": row.get("id"), "status": row.get("status"),
             "channel": ad.get("channel"), "to": ad.get("to"), "to_name": ad.get("to_name"),
             "subject": ad.get("subject"), "reply_to": ad.get("reply_to"), "target": ad.get("target"),
+            "card_request": ad.get("card_request"), "from_account": ad.get("from_account"),
             "user_edited": bool(ad.get("user_edited")),
             "sent_by": ad.get("sent_by"), "body": row.get("content"),
             "attachments": ad.get("attachments") or [],
@@ -5039,7 +5040,7 @@ async def _execute_compose_message(
                 "preview_path": "/message-preview?proposal=" + row["id"],
                 "message": gate_note + (
                     "送信案カードをこの部屋に出しました。本文はチャットに繰り返さないこと。"
-                    "ユーザーはカード上で本文を直して送信ボタンを押せます（あなたを起こさずに送られます）。"
+                    "ユーザーはカード上で本文を直して送信ボタンを押せます。"
                     + tail
                 ),
             }
@@ -5093,7 +5094,12 @@ async def _execute_compose_message(
             return {"success": True, "message": "送信案を取り下げました。", "proposal_id": pid}
 
         if action == "list":
-            rows = await _aio.to_thread(svc.list_for_room, room_id)
+            pid = (params.get("proposal_id") or "").strip()
+            if pid:
+                row = await _aio.to_thread(svc.get, pid, user_id)
+                rows = [row] if row and row["source_room_id"] == room_id else []
+            else:
+                rows = await _aio.to_thread(svc.list_for_room, room_id)
             items = [_brief(r) for r in rows]
             return {"success": True, "count": len(items), "drafts": items}
 

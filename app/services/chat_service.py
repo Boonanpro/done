@@ -1912,6 +1912,7 @@ class ChatService:
             "expires_at": proposal.get("expires_at"),
             "created_at": proposal["created_at"],
             "responded_at": proposal.get("responded_at"),
+            "updated_at": proposal.get("updated_at"),
         }
     
     async def respond_to_proposal(

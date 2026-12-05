@@ -4326,13 +4326,15 @@ async def update_outbound_draft(
 @router.post("/proposals/{proposal_id}/send", response_model=ProposalResponse)
 async def send_outbound_draft(
     proposal_id: str,
+    expected_revision: Optional[str] = None,
     current_user: TokenData = Depends(get_current_user),
     service: ChatService = Depends(get_chat_service),
 ):
-    """送信ボタン: DB の現在本文で実送信し、部屋に送信済みイベントを残す。ダンは起動しない。"""
+    """送信ボタン。直接送信するか、承認したカードをロックして元の部屋へ渡す。"""
     from app.services.outbound_message_service import OutboundMessageService
     try:
-        await OutboundMessageService().send(proposal_id, current_user.user_id, sent_by="user")
+        await OutboundMessageService().send(proposal_id, current_user.user_id, sent_by="user",
+                                            expected_revision=expected_revision)
         proposal = await service.get_proposal(proposal_id, current_user.user_id)
         return ProposalResponse(**proposal)
     except ValueError as e:

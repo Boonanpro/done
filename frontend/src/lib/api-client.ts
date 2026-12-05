@@ -16,7 +16,7 @@ const SSE_BASE_URL = '';
 
 // ==================== Types ====================
 
-export const OWNER_USER_ID = '2582a188-ff24-4a4f-b989-6063034d90b2';
+export const OWNER_USER_ID = '1f53bb2a-51da-4a2a-be9e-4c5a0f74d5f1';
 
 export interface AchievementEvidence {
   kind: 'commit' | 'room' | 'cli' | 'watch' | 'url' | 'mail';
@@ -1158,8 +1158,8 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify(patch),
       }),
-    sendDraft: (proposalId: string) =>
-      request<ProposalResponse>(`/chat/proposals/${proposalId}/send`, { method: 'POST' }),
+    sendDraft: (proposalId: string, revision?: string) =>
+      request<ProposalResponse>(`/chat/proposals/${proposalId}/send${revision ? '?expected_revision=' + encodeURIComponent(revision) : ''}`, { method: 'POST' }),
     // コラボ窓口宛の送信案カード一覧（コミュニケーションタブのオーナー画面用）
     listForCollab: (collabRoomId: string) =>
       request<{ proposals: { id: string; status: string; created_at: string }[] }>(
