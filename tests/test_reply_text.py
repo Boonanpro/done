@@ -86,6 +86,12 @@ def test_silent_reply_is_recognized():
     # 印について話す普通の返事は捨てない（10-25 確かめたダンの指摘）
     assert not is_silent_reply("「WATCH_NO_CHANGE」は表示されなくなりました。")
     assert not is_silent_reply("WATCH_NO_CHANGE です")
+    # 前置きの後に印で終わる返事も出さない（12/5 見張りの「変化なし」の前置きが本人に届いた）
+    assert is_silent_reply("The 11月フォルダは空のままで、新しい写真・動画はありませんでした。\n\nWATCH_NO_CHANGE")
+    assert is_silent_reply("Backup folder has no files — nothing new. WATCH_NO_CHANGE")
+    assert is_silent_reply("変化はありません。\n**WATCH_NO_CHANGE**\n")
+    assert not is_silent_reply("届いた写真を移しました。WATCH_NO_CHANGEと書く場面ではありません")
+    assert not is_silent_reply("印はXWATCH_NO_CHANGE")
 
 
 def test_silent_text_is_not_kept_as_a_work_line(monkeypatch):
