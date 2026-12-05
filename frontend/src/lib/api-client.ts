@@ -1158,8 +1158,8 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify(patch),
       }),
-    sendDraft: (proposalId: string) =>
-      request<ProposalResponse>(`/chat/proposals/${proposalId}/send`, { method: 'POST' }),
+    sendDraft: (proposalId: string, revision?: string) =>
+      request<ProposalResponse>(`/chat/proposals/${proposalId}/send${revision ? '?expected_revision=' + encodeURIComponent(revision) : ''}`, { method: 'POST' }),
     // コラボ窓口宛の送信案カード一覧（コミュニケーションタブのオーナー画面用）
     listForCollab: (collabRoomId: string) =>
       request<{ proposals: { id: string; status: string; created_at: string }[] }>(

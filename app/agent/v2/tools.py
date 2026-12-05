@@ -693,11 +693,11 @@ COMPOSE_MESSAGE_TOOL = {
 - **添付**: 修正した画像・動画・ファイルを相手に届けるなら attachments に渡す（ローカルパス / 本体チャットのアップロードURL / 窓口の配信URL）。本体チャットに [添付動画:] で貼るだけでは相手には届かない。
 - **名義**: 既定はダンとして届く。相手にとって本人の言葉であるべき内容（お詫び・約束・感謝の本旨）は sender="owner"（ユーザー本人名義）を提案してよい。ユーザーはカード上で切り替えられる。
 
-【何が起きるか】action="propose" でこの部屋に「送信案カード」が出る。カードには宛先・件名・本文があり、ユーザーはその場で本文を直せて、送信ボタンを押せばそのまま送られる（あなたを起こさずに送信される）。送信・編集・破棄の結果は次のターンの冒頭で自動的にあなたに知らされる。
+【何が起きるか】action="propose" でこの部屋に「送信案カード」が出る。カードには宛先・件名・本文があり、ユーザーはその場で本文を直せて、送信ボタンを押せばその文面の送信が始まる。送信・編集・破棄の結果は次のターンの冒頭で自動的にあなたに知らされる。
 
 【使い方】
 - propose: 文面を出す。ユーザーに「これで良ければ送ります」と言う代わりにこれを呼ぶ。本人から聞かれた質問への回答は owner_reply に入れる。外部に送る本文は body に入れる。件名が要るのは「メールの新規送信」だけ。
-- send: 既に出した送信案を送る（本人がこの送信を名指して許した時。許可の後に別の話の発言が続いても、止める・取り消す言葉が無く中身も変わっていなければ、そのまま通る。別の部屋の発言の許可だけ lookup で元の発言IDを取り、owner_message_id を付けて照合する）。proposal_id と approval（その本人の言葉をそのまま）を渡す。本文は渡さない。ユーザーがカード上で本文を直していれば、その直した版が送られる。サーバー送信できないチャネル（LINE 等）では送信の代わりにカードが「送信中」にロックされ、送るべき本文が返る → あなたが browser でその本文を送り、mark_sent で確定する。
+- send: 既に出した送信案を送る（本人がこの送信を名指して許した時。許可の後に別の話の発言が続いても、止める・取り消す言葉が無く中身も変わっていなければ、そのまま通る。別の部屋の発言の許可だけ lookup で元の発言IDを取り、owner_message_id を付けて照合する）。proposal_id と approval（その本人の言葉をそのまま）を渡す。本文は渡さない。ユーザーがカード上で本文を直していれば、その直した版が送られる。サーバー送信できないチャネル（LINE 等）では送信の代わりにカードが「送信中」にロックされ、送るべき本文が返る → あなたがそのチャネルの道具で本文を送り、mark_sent で確定する。
 - mark_sent: あなたが browser 等で自力送信した後、送信済みとして確定する（本文は DB の現在の版）。
 - release: 手動送信に失敗した時、「送信中」ロックを解除して下書きに戻す。
 - discard: 送信案を取り下げる。
@@ -734,6 +734,7 @@ COMPOSE_MESSAGE_TOOL = {
             "review_token": {"type": "string", "description": "send用。照合結果の会話と最新の相手とのやり取り・前提を確かめて変更も撤回もない場合だけ、返された値を渡す。"},
             "approved": {"type": "boolean", "description": "propose用: 本人の最新の発言が、この送信を名指して許している時だけ true（approval も渡す）。カードを出さず、続けて send する"},
             "approval": {"type": "string", "description": "send と approved=true の時に必須: この送信を許した本人の最新の発言から、その言葉をそのまま写す（例:「それで送って」）。「進めて」「いいよ」など送ることを名指していない言葉、承認の後に中身が変わった下書きでは送れない。予約・定期の送信（「明日9時に送っておいて」）は、見張りを立てる時に本人の言葉を note にそのまま写しておき、その言葉を渡す"},
+            "card_request": {"type": "string", "description": "送信ボタンで依頼された案の mark_sent / release 用。依頼の受付番号。"},
             "note": {"type": "string", "description": "mark_sent用: どう送ったか（任意）"},
         },
         "required": ["action"],
@@ -4947,6 +4948,7 @@ async def _execute_compose_message(
             "proposal_id": row.get("id"), "status": row.get("status"),
             "channel": ad.get("channel"), "to": ad.get("to"), "to_name": ad.get("to_name"),
             "subject": ad.get("subject"), "reply_to": ad.get("reply_to"), "target": ad.get("target"),
+            "card_request": ad.get("card_request"), "from_account": ad.get("from_account"),
             "user_edited": bool(ad.get("user_edited")),
             "sent_by": ad.get("sent_by"), "body": row.get("content"),
             "attachments": ad.get("attachments") or [],
@@ -5020,7 +5022,7 @@ async def _execute_compose_message(
             if params.get("approved"):
                 how = (
                     'compose_message(action="send", proposal_id) で送ること。' if sendable else
-                    'compose_message(action="send", proposal_id) で送る本文を受け取り、browser で送って action="mark_sent" で確定すること。'
+                    'compose_message(action="send", proposal_id) で送る本文を受け取り、そのチャネルの道具で送って action="mark_sent" で確定すること。'
                 )
                 return {
                     "success": True, "proposal_id": row["id"],
@@ -5030,8 +5032,8 @@ async def _execute_compose_message(
             tail = (
                 'ユーザーから「送って」と言われたら compose_message(action="send", proposal_id) で送れます。'
                 if sendable else
-                f'{channel_label(channel)} はサーバー送信不可。ユーザーが承認したらまず compose_message(action="send", proposal_id) を呼ぶこと'
-                '（カードがロックされ、送るべき本文が返る）→ その本文を browser で送る → action="mark_sent" で確定。'
+                f'{channel_label(channel)} はサーバー送信不可。ユーザーがチャットで送信を許可したらまず compose_message(action="send", proposal_id) を呼ぶこと'
+                '（カードがロックされ、送るべき本文が返る）→ その本文をチャネルの道具で送る → action="mark_sent" で確定。'
                 '記憶の本文を直接 browser で送ってはいけない。'
             )
             return {
@@ -5039,7 +5041,7 @@ async def _execute_compose_message(
                 "preview_path": "/message-preview?proposal=" + row["id"],
                 "message": gate_note + (
                     "送信案カードをこの部屋に出しました。本文はチャットに繰り返さないこと。"
-                    "ユーザーはカード上で本文を直して送信ボタンを押せます（あなたを起こさずに送られます）。"
+                    "ユーザーはカード上で本文を直して送信ボタンを押せます。"
                     + tail
                 ),
             }
@@ -5064,7 +5066,7 @@ async def _execute_compose_message(
                     "success": True, "locked": True, "draft": _brief(row),
                     "message": (
                         "このチャネルはサーバーから送れないため、カードを「送信中」にロックしました"
-                        "（ユーザーはもう押せません）。上の draft の本文と attachments の添付を合わせて browser で送り、"
+                        "（ユーザーはもう押せません）。上の draft の本文と attachments の添付を合わせてそのチャネルの道具で送り、"
                         '送れたら compose_message(action="mark_sent", proposal_id) で確定、'
                         '送れなかったら action="release" で下書きに戻すこと。'
                     ),
@@ -5075,14 +5077,16 @@ async def _execute_compose_message(
             pid = (params.get("proposal_id") or "").strip()
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
-            row = await _aio.to_thread(svc.release, pid, user_id)
+            row = await _aio.to_thread(svc.release, pid, user_id, room_id=room_id,
+                                       card_request=params.get("card_request"))
             return {"success": True, "message": "ロックを解除し、下書き（編集・送信可能）に戻しました。", "draft": _brief(row)}
 
         if action == "mark_sent":
             pid = (params.get("proposal_id") or "").strip()
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
-            row = await _aio.to_thread(svc.mark_sent, pid, user_id, sent_by="dan", note=params.get("note"))
+            row = await _aio.to_thread(svc.mark_sent, pid, user_id, sent_by="dan", note=params.get("note"),
+                                       room_id=room_id, card_request=params.get("card_request"))
             return {"success": True, "message": "送信済みとして記録しました。", "sent": _brief(row)}
 
         if action == "discard":
@@ -5093,7 +5097,12 @@ async def _execute_compose_message(
             return {"success": True, "message": "送信案を取り下げました。", "proposal_id": pid}
 
         if action == "list":
-            rows = await _aio.to_thread(svc.list_for_room, room_id)
+            pid = (params.get("proposal_id") or "").strip()
+            if pid:
+                row = await _aio.to_thread(svc.get, pid, user_id)
+                rows = [row] if row and row["source_room_id"] == room_id else []
+            else:
+                rows = await _aio.to_thread(svc.list_for_room, room_id)
             items = [_brief(r) for r in rows]
             return {"success": True, "count": len(items), "drafts": items}
 

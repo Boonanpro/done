@@ -6,7 +6,7 @@
  * チャット履歴の `[送信案: <proposal_id>]` メッセージがこのカードとして描画される。
  * - 本文/件名/宛先はその場で編集でき、オートセーブで DB に保存される（DB が唯一の正）。
  *   だから「編集だけしてダンに送らせる」場合も、ダンが送るのは編集後の版になる。
- * - 送信ボタンはサーバーがそのまま送る（ダンは起動しない）。結果は部屋の履歴に
+ * - 送信ボタンは直接送信するか、承認した文面を部屋のダンに渡す。結果は部屋の履歴に
  *   「📤 送信済み」として残り、次のターンでダンの記憶に合流する。
  * - 送らずに放置・破棄・コピーして別で送る、全部OK。
  */
@@ -31,9 +31,6 @@ const CHANNEL_LABEL: Record<string, string> = {
   other: 'メッセージ',
 };
 const channelLabel = (c: string) => CHANNEL_LABEL[c] || c;
-
-// サーバーから直接送れるチャネル。それ以外はダンが browser で送る（カードは承認用）。
-const SERVER_SENDABLE = new Set(['email', 'instagram_dm', 'instagram_comment', 'collab']);
 
 type ActionData = {
   channel?: string;
@@ -74,12 +71,12 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
     queryKey,
     queryFn: () => api.proposals.get(proposalId),
     staleTime: 15_000,
+    refetchInterval: (q) => q.state.data?.status === 'sending' ? 3_000 : false,
   });
 
   const ad = (proposal?.action_data || {}) as ActionData;
   const channel = ad.channel || 'other';
   const pending = proposal?.status === 'pending';
-  const sendable = SERVER_SENDABLE.has(channel);
   const isReply = !!(ad.reply_to && Object.values(ad.reply_to).some(Boolean));
   // 件名欄はメールの新規送信だけ。返信は Re: 自動、DM/フォームは件名そのものが無い。
   const showSubject = channel === 'email' && !isReply;
@@ -89,6 +86,8 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   const [subject, setSubject] = useState('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const editNumber = useRef(0);
+  const submitting = useRef(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   // collab カードを本体チャット側では薄い1行に折り畳む（対応の主戦場はコラボ窓口画面）
   const [expanded, setExpanded] = useState(false);
@@ -150,7 +149,9 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   // オートセーブ（入力停止 700ms 後）
   useEffect(() => {
     if (!dirty || !pending) return;
+    const edit = editNumber.current;
     const t = setTimeout(async () => {
+      if (submitting.current) return;
       try {
         setSaving(true);
         const updated = await api.proposals.updateDraft(proposalId, {
@@ -159,7 +160,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
         });
         queryClient.setQueryData(queryKey, updated);
         lastServer.current = { body, subject };
-        setDirty(false);
+        if (edit === editNumber.current) setDirty(false);
         setSavedAt(Date.now());
       } catch (e) {
         toast.error(`保存に失敗: ${e instanceof Error ? e.message : String(e)}`);
@@ -172,7 +173,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   }, [body, subject, dirty, pending]);
 
   const flush = useCallback(async () => {
-    if (!dirty) return;
+    if (!dirty) return proposal;
     const updated = await api.proposals.updateDraft(proposalId, {
       body,
       ...(showSubject ? { subject } : {}),
@@ -180,16 +181,19 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
     queryClient.setQueryData(queryKey, updated);
     lastServer.current = { body, subject };
     setDirty(false);
+    return updated;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, body, subject, proposalId, showSubject]);
+  }, [dirty, body, subject, proposal, proposalId, showSubject]);
 
   const sendMutation = useMutation({
     mutationFn: async () => {
-      await flush();
-      return api.proposals.sendDraft(proposalId);
+      submitting.current = true;
+      const saved = await flush();
+      return api.proposals.sendDraft(proposalId, saved?.updated_at);
     },
     onSuccess: (updated: ProposalResponse) => {
       queryClient.setQueryData(queryKey, updated);
+      if (updated.status === 'sending') return;
       toast.success('送信しました');
       // 退場アニメーション → 消えたタイミングで一覧を更新（ラグの正体だった10秒待ちを排除）
       setExiting(true);
@@ -198,7 +202,11 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
         queryClient.invalidateQueries({ queryKey: ['collab-outbound'] });
       }, 380);
     },
-    onError: (e: Error) => toast.error(`送信に失敗: ${e.message}`),
+    onSettled: () => { submitting.current = false; },
+    onError: (e: Error) => {
+      toast.error(`送信に失敗: ${e.message}`);
+      queryClient.invalidateQueries({ queryKey });
+    },
   });
 
   const discardMutation = useMutation({
@@ -257,7 +265,6 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   }
 
   const Icon = channel === 'email' ? Mail : MessageCircle;
-  const label = channelLabel(channel);
   const senderOwner = ad.sender === 'owner';
   const { media: attMedia, others: attOthers } = collabMediaItems({ files: ad.attachments || [] });
   const pendingUpdate = ad.pending_update && ad.pending_update.at !== updateDismissed ? ad.pending_update : null;
@@ -415,7 +422,8 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
           pending ? (
             <input
               value={subject}
-              onChange={(e) => { setSubject(e.target.value); setDirty(true); }}
+              disabled={busy}
+              onChange={(e) => { editNumber.current++; setSubject(e.target.value); setDirty(true); }}
               className="w-full rounded-md border border-border bg-input px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
               placeholder="件名"
             />
@@ -426,7 +434,8 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
         {pending ? (
           <textarea
             value={body}
-            onChange={(e) => { setBody(e.target.value); setDirty(true); }}
+            disabled={busy}
+            onChange={(e) => { editNumber.current++; setBody(e.target.value); setDirty(true); }}
             rows={Math.min(18, Math.max(5, body.split('\n').length + 1))}
             className="w-full resize-y rounded-md border border-border bg-input px-2 py-1.5 text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-ring"
           />
@@ -438,21 +447,15 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
       {/* 操作 */}
       {pending && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
-          {sendable ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => sendMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {sendMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              送信
-            </button>
-          ) : (
-            <span className="text-xs text-muted-foreground">
-              {label} はここから直接送れません。チャットで「送って」と言えばダンが送ります。
-            </span>
-          )}
+          <button
+            type="button"
+            disabled={busy || saving || !body.trim()}
+            onClick={() => sendMutation.mutate()}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          >
+            {sendMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            送信
+          </button>
           <button
             type="button"
             onClick={copyBody}

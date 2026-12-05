@@ -897,6 +897,16 @@
    "why": "まだプログラムの中にあるので、ここでは読むだけ。直したい時はダンに言うと、この画面で直せる形に移す。"
   },
   {
+   "id": "chat/send-approved-card",
+   "title": "送信ボタンで頼まれた連絡を届ける",
+   "place": "chat",
+   "reader": "送信案を出した部屋のダン",
+   "when": "本人が端末やブラウザで送るチャネルの送信ボタンを押した時",
+   "source": "app/services/outbound_message_service.py",
+   "why": "本人が編集した文面を、送信ボタンから指定の相手に届ける。",
+   "kind": "text"
+  },
+  {
    "id": "chat/continue-work",
    "title": "作業の開始や続報を伝えて終わりそうな時",
    "place": "chat",

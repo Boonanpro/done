@@ -407,6 +407,7 @@ class ProposalResponse(BaseModel):
     expires_at: Optional[datetime] = None
     created_at: datetime
     responded_at: Optional[datetime] = None
+    updated_at: Optional[str] = None
 
 
 class ProposalsListResponse(BaseModel):
