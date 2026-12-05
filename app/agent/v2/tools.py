@@ -693,11 +693,11 @@ COMPOSE_MESSAGE_TOOL = {
 - **添付**: 修正した画像・動画・ファイルを相手に届けるなら attachments に渡す（ローカルパス / 本体チャットのアップロードURL / 窓口の配信URL）。本体チャットに [添付動画:] で貼るだけでは相手には届かない。
 - **名義**: 既定はダンとして届く。相手にとって本人の言葉であるべき内容（お詫び・約束・感謝の本旨）は sender="owner"（ユーザー本人名義）を提案してよい。ユーザーはカード上で切り替えられる。
 
-【何が起きるか】action="propose" でこの部屋に「送信案カード」が出る。カードには宛先・件名・本文があり、ユーザーはその場で本文を直せて、送信ボタンを押せばそのまま送られる（あなたを起こさずに送信される）。送信・編集・破棄の結果は次のターンの冒頭で自動的にあなたに知らされる。
+【何が起きるか】action="propose" でこの部屋に「送信案カード」が出る。カードには宛先・件名・本文があり、ユーザーはその場で本文を直せて、送信ボタンを押せばその文面の送信が始まる。送信・編集・破棄の結果は次のターンの冒頭で自動的にあなたに知らされる。
 
 【使い方】
 - propose: 文面を出す。ユーザーに「これで良ければ送ります」と言う代わりにこれを呼ぶ。本人から聞かれた質問への回答は owner_reply に入れる。外部に送る本文は body に入れる。件名が要るのは「メールの新規送信」だけ。
-- send: 既に出した送信案を送る（本人がこの送信を名指して許した時。許可の後に別の話の発言が続いても、止める・取り消す言葉が無く中身も変わっていなければ、そのまま通る。別の部屋の発言の許可だけ lookup で元の発言IDを取り、owner_message_id を付けて照合する）。proposal_id と approval（その本人の言葉をそのまま）を渡す。本文は渡さない。ユーザーがカード上で本文を直していれば、その直した版が送られる。サーバー送信できないチャネル（LINE 等）では送信の代わりにカードが「送信中」にロックされ、送るべき本文が返る → あなたが browser でその本文を送り、mark_sent で確定する。
+- send: 既に出した送信案を送る（本人がこの送信を名指して許した時。許可の後に別の話の発言が続いても、止める・取り消す言葉が無く中身も変わっていなければ、そのまま通る。別の部屋の発言の許可だけ lookup で元の発言IDを取り、owner_message_id を付けて照合する）。proposal_id と approval（その本人の言葉をそのまま）を渡す。本文は渡さない。ユーザーがカード上で本文を直していれば、その直した版が送られる。サーバー送信できないチャネル（LINE 等）では送信の代わりにカードが「送信中」にロックされ、送るべき本文が返る → あなたがそのチャネルの道具で本文を送り、mark_sent で確定する。
 - mark_sent: あなたが browser 等で自力送信した後、送信済みとして確定する（本文は DB の現在の版）。
 - release: 手動送信に失敗した時、「送信中」ロックを解除して下書きに戻す。
 - discard: 送信案を取り下げる。
@@ -5022,7 +5022,7 @@ async def _execute_compose_message(
             if params.get("approved"):
                 how = (
                     'compose_message(action="send", proposal_id) で送ること。' if sendable else
-                    'compose_message(action="send", proposal_id) で送る本文を受け取り、browser で送って action="mark_sent" で確定すること。'
+                    'compose_message(action="send", proposal_id) で送る本文を受け取り、そのチャネルの道具で送って action="mark_sent" で確定すること。'
                 )
                 return {
                     "success": True, "proposal_id": row["id"],
@@ -5032,8 +5032,8 @@ async def _execute_compose_message(
             tail = (
                 'ユーザーから「送って」と言われたら compose_message(action="send", proposal_id) で送れます。'
                 if sendable else
-                f'{channel_label(channel)} はサーバー送信不可。ユーザーが承認したらまず compose_message(action="send", proposal_id) を呼ぶこと'
-                '（カードがロックされ、送るべき本文が返る）→ その本文を browser で送る → action="mark_sent" で確定。'
+                f'{channel_label(channel)} はサーバー送信不可。ユーザーがチャットで送信を許可したらまず compose_message(action="send", proposal_id) を呼ぶこと'
+                '（カードがロックされ、送るべき本文が返る）→ その本文をチャネルの道具で送る → action="mark_sent" で確定。'
                 '記憶の本文を直接 browser で送ってはいけない。'
             )
             return {
@@ -5066,7 +5066,7 @@ async def _execute_compose_message(
                     "success": True, "locked": True, "draft": _brief(row),
                     "message": (
                         "このチャネルはサーバーから送れないため、カードを「送信中」にロックしました"
-                        "（ユーザーはもう押せません）。上の draft の本文と attachments の添付を合わせて browser で送り、"
+                        "（ユーザーはもう押せません）。上の draft の本文と attachments の添付を合わせてそのチャネルの道具で送り、"
                         '送れたら compose_message(action="mark_sent", proposal_id) で確定、'
                         '送れなかったら action="release" で下書きに戻すこと。'
                     ),

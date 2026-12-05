@@ -16,7 +16,7 @@ const SSE_BASE_URL = '';
 
 // ==================== Types ====================
 
-export const OWNER_USER_ID = '1f53bb2a-51da-4a2a-be9e-4c5a0f74d5f1';
+export const OWNER_USER_ID = '2582a188-ff24-4a4f-b989-6063034d90b2';
 
 export interface AchievementEvidence {
   kind: 'commit' | 'room' | 'cli' | 'watch' | 'url' | 'mail';
