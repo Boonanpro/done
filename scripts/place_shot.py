@@ -334,7 +334,11 @@ def main(argv=None) -> int:
     if a.phone:
         record["device"] = "phone 360x780"
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        # 同梱の Chromium は H.264 の動画を再生できず「読み込めませんでした」を出すので、入っていれば本物の Chrome で撮る
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except Exception:
+            browser = p.chromium.launch()
         try:
             ctx = browser.new_context(**(PHONE if a.phone else {"viewport": {"width": a.width, "height": a.height}, "device_scale_factor": 1}),
                                       locale="ja-JP")
