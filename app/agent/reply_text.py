@@ -115,7 +115,13 @@ def is_silent_reply(text: Optional[str]) -> bool:
         return False
     m = _WRAP.match(t)
     inner = (m.group(1) if m else t).strip()
-    return inner in SILENT_MARKS
+    if inner in SILENT_MARKS:
+        return True
+    # 印の前に「新しい物はありませんでした」などの前置きを書き、最後に印を置いた返事。前置きごと本人の部屋に出て、
+    # 見張りの「変化なし」が何度も届いた（2026-12-05 本人「そんな報告いらないんだけどなんなん？」）。印で終わる返事は、
+    # 伝えることが無いと決めた返事なので、前置きも含めて出さない。印の後ろに文が続く返事は今までどおり普通の返事。
+    tail = re.sub(r"[\s*`~_。．.!！]+$", "", inner)
+    return any(re.search(r"(?:^|[\s。．.!！:：、—*`~-])" + re.escape(mk) + r"$", tail) for mk in SILENT_MARKS)
 
 
 # 👍だけの返事は、本人の直前の発言に押す受領のスタンプとして描く（frontend の project-chat-panel.tsx）。本人の発言に答えて
