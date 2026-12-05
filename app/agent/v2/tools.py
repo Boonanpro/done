@@ -734,6 +734,7 @@ COMPOSE_MESSAGE_TOOL = {
             "review_token": {"type": "string", "description": "send用。照合結果の会話と最新の相手とのやり取り・前提を確かめて変更も撤回もない場合だけ、返された値を渡す。"},
             "approved": {"type": "boolean", "description": "propose用: 本人の最新の発言が、この送信を名指して許している時だけ true（approval も渡す）。カードを出さず、続けて send する"},
             "approval": {"type": "string", "description": "send と approved=true の時に必須: この送信を許した本人の最新の発言から、その言葉をそのまま写す（例:「それで送って」）。「進めて」「いいよ」など送ることを名指していない言葉、承認の後に中身が変わった下書きでは送れない。予約・定期の送信（「明日9時に送っておいて」）は、見張りを立てる時に本人の言葉を note にそのまま写しておき、その言葉を渡す"},
+            "card_request": {"type": "string", "description": "送信ボタンで依頼された案の mark_sent / release 用。依頼の受付番号。"},
             "note": {"type": "string", "description": "mark_sent用: どう送ったか（任意）"},
         },
         "required": ["action"],
@@ -5076,14 +5077,16 @@ async def _execute_compose_message(
             pid = (params.get("proposal_id") or "").strip()
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
-            row = await _aio.to_thread(svc.release, pid, user_id)
+            row = await _aio.to_thread(svc.release, pid, user_id, room_id=room_id,
+                                       card_request=params.get("card_request"))
             return {"success": True, "message": "ロックを解除し、下書き（編集・送信可能）に戻しました。", "draft": _brief(row)}
 
         if action == "mark_sent":
             pid = (params.get("proposal_id") or "").strip()
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
-            row = await _aio.to_thread(svc.mark_sent, pid, user_id, sent_by="dan", note=params.get("note"))
+            row = await _aio.to_thread(svc.mark_sent, pid, user_id, sent_by="dan", note=params.get("note"),
+                                       room_id=room_id, card_request=params.get("card_request"))
             return {"success": True, "message": "送信済みとして記録しました。", "sent": _brief(row)}
 
         if action == "discard":

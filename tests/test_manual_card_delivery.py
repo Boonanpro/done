@@ -67,7 +67,10 @@ async def test_edited_card_runs_in_origin_room_and_is_recorded_after_delivery(ca
         draft, = (await _execute_compose_message(args, room_id, user_id))["drafts"]
         assert draft["status"] == "sending" and draft["card_request"] == job["id"]
         delivered.append((draft["channel"], draft["to"], draft["body"]))
-        result = await _execute_compose_message({"action": "mark_sent", "proposal_id": c.pid}, room_id, user_id)
+        action = {"action": "mark_sent", "proposal_id": c.pid, "card_request": job["id"]}
+        assert not (await _execute_compose_message(action, "別の部屋", user_id))["success"]
+        assert not (await _execute_compose_message(dict(action, card_request="old"), room_id, user_id))["success"]
+        result = await _execute_compose_message(action, room_id, user_id)
         assert result["sent"]["status"] == "sent"
         work.checkpoint(job["id"], room_id, token=work.get(job["id"])["token"],
                         status="done", evidence="送信内容を確認")

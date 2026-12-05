@@ -490,7 +490,7 @@ class OutboundMessageService:
                 # enqueue is transactional. A concurrent retry may already have queued this claim.
                 from app.services.work_continuity import get
                 if not get(ad["card_request"]):
-                    self.release(proposal_id, user_id)
+                    self.release(proposal_id, user_id, card_request=ad["card_request"], room_id=row["source_room_id"])
                 raise
             return locked
         body = row["content"]
@@ -677,11 +677,18 @@ class OutboundMessageService:
             raise ValueError("ロックに失敗しました（他所で状態が変わった可能性）")
         return r.data[0]
 
-    def release(self, proposal_id: str, user_id: str) -> dict:
+    @staticmethod
+    def _check_card_request(row, request_id, room_id):
+        claimed = (row.get("action_data") or {}).get("card_request")
+        if claimed != request_id or (claimed and row.get("source_room_id") != room_id):
+            raise ValueError("送信依頼が変わりました。部屋と受付番号を確認してください。")
+
+    def release(self, proposal_id: str, user_id: str, *, card_request=None, room_id=None) -> dict:
         """手動送信に失敗した時のロック解除。sending → pending に戻す。"""
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
+        self._check_card_request(row, card_request, room_id)
         if row["status"] != "sending":
             raise ValueError(f"この送信案は sending ではなく {row['status']} です")
         ad = dict(row.get("action_data") or {})
@@ -696,11 +703,13 @@ class OutboundMessageService:
             raise ValueError("送信案の状態が変わりました。")
         return r.data[0]
 
-    def mark_sent(self, proposal_id: str, user_id: str, *, sent_by: str = "dan", note: Optional[str] = None) -> dict:
+    def mark_sent(self, proposal_id: str, user_id: str, *, sent_by: str = "dan", note: Optional[str] = None,
+                  card_request=None, room_id=None) -> dict:
         """ダンが browser 等で自力送信した後の記録（本文は DB の現在本文）。"""
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
+        self._check_card_request(row, card_request, room_id)
         if row["status"] not in ("pending", "sending"):
             raise ValueError(f"この送信案は既に {row['status']} です")
         ad = dict(row.get("action_data") or {})
