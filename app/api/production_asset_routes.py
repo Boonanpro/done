@@ -7446,6 +7446,7 @@ def _update_content_locked(content_id: str, data: SaveContentRequest, request: R
         if content.get("id") == content_id:
             if data.title is not None and data.title.strip():
                 content["title"] = data.title.strip()
+            authored = None
             if data.timeline is not None:
                 # 画面からの保存はみきさんの手（2026-11-15 本人「誰が動かしたか分かるようにしないと」）。
                 # エディターは X-Timeline-Actor: owner を付けて送る。付いていない保存（台本・道具）は「画面の外」。
@@ -7469,7 +7470,10 @@ def _update_content_locked(content_id: str, data: SaveContentRequest, request: R
                 if isinstance(after_seq, dict):
                     actor = (timeline_authors.OWNER if (request.headers.get("x-timeline-actor") or "").lower() == "owner"
                              else {"kind": "other", "label": "画面の外からの保存"})
-                    timeline_authors.record(room_id, content_id, before_seq, after_seq, actor)
+                    # Preserve the values that actually came from the editor even when legacy
+                    # placement is normalized below; only record them after the content is saved.
+                    from copy import deepcopy
+                    authored = (before_seq, deepcopy(after_seq), actor)
                     # picture clips are stored in one form (サイズ・左右・上下・キーフレーム): an old
                     # tab writing boxes is converted here, this work only (other works' drafts keep their hash)
                     from app.services.clip_placement import normalize_contents
@@ -7481,6 +7485,8 @@ def _update_content_locked(content_id: str, data: SaveContentRequest, request: R
                 content["status"] = data.status
             content["updated_at"] = now
             _write_contents(room_id, contents)
+            if authored is not None:
+                timeline_authors.record(room_id, content_id, *authored)
             seq = (content.get("timeline") or {}).get("sequence") if isinstance(content.get("timeline"), dict) else None
             if isinstance(seq, dict):
                 from app.services import timeline_revs
