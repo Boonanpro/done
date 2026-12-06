@@ -206,6 +206,22 @@ def record(room_id: str, content_id: str, before: dict[str, Any] | None, after: 
             tmp = p.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, p)
+        if who['kind'] == 'owner':
+            from app.services import edit_feedback_sources as sources
+            try:
+                # The editor history rotates and abbreviates a bulk edit. Preserve the changed
+                # values, including text, images and style, for the later comparison of this work.
+                old, new = _index(before), _index(after)
+                evidence = []
+                for change in changes:
+                    cid = change['clip_id']
+                    a, b = old.get(cid, {}), new.get(cid, {})
+                    keys = sorted(k for k in (a.keys() | b.keys()) - {'_lane'} if not _close(a.get(k), b.get(k)))
+                    evidence.append({**change, 'before': {k: a[k] for k in keys if k in a},
+                                     'after': {k: b[k] for k in keys if k in b}})
+                sources.manual(room_id, content_id, dict(kind='owner', t=now, changes=evidence, count=len(evidence)))
+            except Exception:
+                sources.log.exception('Could not archive manual edit for %s', content_id)
         return len(changes)
     except Exception:  # noqa: BLE001 — never fail the save
         return 0

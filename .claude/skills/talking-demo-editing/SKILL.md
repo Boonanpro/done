@@ -14,7 +14,7 @@ description: "Edit videos where a speaker (the owner, a client, or voiced charac
 - 案件の決まり（その案件の色・書体・効果音・寄り方・BGM などの好み）: 中村さんは [references/nakamura-line-gift.md](references/nakamura-line-gift.md)、スヤさんの YouTube は [references/suya-youtube.md](references/suya-youtube.md)、ポルノアンチは [references/pornanti-line-gift.md](references/pornanti-line-gift.md)、新アタックの紹介映像は [references/new-attack-video.md](references/new-attack-video.md)。今作っている案件の物だけ読む。新しい案件なら references/<案件>.md を作る。開発室の「指示文」で直された版は `python scripts/prompts.py show skill/talking-demo-editing/references/<案件名>` で読む。
 - 場面の実例集 [examples/INDEX.md](examples/INDEX.md)。働きの見出しと各組の1行を読み、使う組の絵（examples/img/<id>.jpg）は場面を作る時に開いて見る。
 - YouTube に出す動画なら [../talk-script/youtube-growth.md](../talk-script/youtube-growth.md) の3〜4（冒頭と視聴維持）。
-- みきさんの指摘を受けた後なら、下の「指摘を受けた時」と [learning.md](learning.md)。
+- 初稿の前に、同じ案件の前作でみきさんが直した場面と採用した版を [指示と手直しの読み方](learning.md#作品ごとの指示と手直し) で照合する。今回の指摘を受けた時も、同じ場所で対象の作品を読む。
 
 ## どこで組み立てるか
 
@@ -83,9 +83,9 @@ description: "Edit videos where a speaker (the owner, a client, or voiced charac
 
 1. 指摘ごとに、言われた時刻（その版の時刻）・見る人に何が起きていたか・直し方を結ぶ。
 2. 言われた場面を直す。
-3. **直した場面を実例集に足す。** 直す前のコマ（Loom のコマか前の版の完成画面）と直した後の完成画面（render_frame）を、みきさんの言葉そのままと一緒に `examples/tools/add_pairs.py` で組にする（形はその頭に書いてある）。働きは INDEX.md の見出しの言葉を使い、良い理由（lesson）は、この動画の中身を消しても通る言い方で書く。直した版がまだ無い指摘は、めざす水準（参考の動画のコマ）を右に置いて組にし、直したら右を差し替える。
+3. **みきさんが採用した場面を実例集に足す。** 修正を出した時点では候補。本人の言葉で採用した範囲か、本人が選んだ最終版で残した手直しを確かめる。 直す前のコマ（Loom のコマか前の版の完成画面）と直した後の完成画面（render_frame）を、みきさんの言葉そのままと一緒に `examples/tools/add_pairs.py` で組にする（形はその頭に書いてある）。働きは INDEX.md の見出しの言葉を使い、良い理由（lesson）は、この動画の中身を消しても通る言い方で書く。参考のコマや途中の案は作品の作業場所に置き、追加の指摘があれば同じ場面で続きを追う。
 4. 同じ働きの場面を全編から探し、同じ不都合のある所を、直した場面と同じ水準で直す。みきさんが決めた条件（書体・縁・音・配置）をほかの場面で黙って変えない。頼まれていない加工を足さない。
-5. 色・書体・音・配置のような、その案件の次の動画にも効く好みは案件の決まりに足す（ほかの案件に持ち込まない）。
+5. 本人が指定した好みか採用した見た目で、色・書体・音・配置のように次の動画にも効くものは案件の決まりに足す（ほかの案件に持ち込まない）。
 6. 返す時は、頼まれた直しと、同じ水準で直したほかの場面を分けて、納品版の分・秒で書く。動画はリンクにせず、チャットに直接貼る。ダンが作った点数は付けない（物差しはみきさんの直し）。
 7. 返す前に、指摘を記録する（learning.md の `video_learning.py record`）。
 
