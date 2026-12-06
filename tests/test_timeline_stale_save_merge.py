@@ -29,6 +29,7 @@ def setup(tmp_path, monkeypatch, live):
     monkeypatch.setattr(api, "ASSET_ROOT", tmp_path)
     monkeypatch.setattr(td, "UPLOAD_ROOT", tmp_path)
     monkeypatch.setattr(ta, "UPLOAD_ROOT", tmp_path)
+    monkeypatch.setattr("app.services.video_learning.ROOT", tmp_path / "learning")
     monkeypatch.setattr("app.services.clip_placement.normalize_contents", lambda *a, **k: None)
     (tmp_path / ROOM).mkdir(parents=True, exist_ok=True)
     api._write_contents(ROOM, [{"id": CID, "room_id": ROOM, "title": "t", "format": "16:9", "asset_ids": [],
@@ -118,3 +119,13 @@ def test_field_both_changed_takes_the_owners():
     mine = seq([clip("a", 1, 5, transform={"scale": 3})])
     got = ids(tr.merge(base, mine, live)[0])
     assert got["a"]["transform"] == {"scale": 3} and got["a"]["timeline_start"] == 1
+
+def test_failed_save_is_not_owner_feedback(tmp_path, monkeypatch):
+    from app.services.edit_feedback_sources import read
+    setup(tmp_path, monkeypatch, seq([clip('a', 0, 2)]))
+    def refuse(*args):
+        raise OSError('disk full')
+    monkeypatch.setattr(api, '_write_contents', refuse)
+    with pytest.raises(OSError):
+        owner_save(seq([clip('a', 1, 3)]), '')
+    assert read(ROOM, CID) == []

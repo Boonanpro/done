@@ -350,6 +350,11 @@ async def send(user_id: str, asset_room_id: str, content_id: str, ann: dict[str,
     task = build_task(ann, str(content.get('title') or content_id), str(dest) if dest else None, _previous(user_id, ann),
                       clips=clips, earlier=earlier, around=around)
     job = await parallel_job_runner.start(room['room_id'], user_id, task, title=_title(ann), quiet=True)
+    from app.services import edit_feedback_sources
+    try:
+        edit_feedback_sources.clip(asset_room_id, content_id, ann, job['id'])
+    except Exception:
+        logger.exception('Could not archive submitted clip comment for %s', content_id)
     return {'job_id': job['id'], 'room_id': room['room_id'], 'state': job.get('state'), 'image': str(dest) if dest else None}
 
 

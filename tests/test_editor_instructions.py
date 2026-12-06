@@ -13,6 +13,7 @@ def asset_root(tmp_path, monkeypatch):
     from app.services import timeline_draft as td
     monkeypatch.setattr(par, 'ASSET_ROOT', tmp_path)
     monkeypatch.setattr(td, 'UPLOAD_ROOT', tmp_path)
+    monkeypatch.setattr("app.services.video_learning.ROOT", tmp_path / "learning")
     return tmp_path
 
 
@@ -200,6 +201,8 @@ def test_clip_comment_tells_dan_which_clips_and_earlier_comments(asset_root, job
     ann = {'id': 'cc_new', 'kind': 'clip', 'intent': 'comment', 'start': 20, 'end': 21.5, 'note': 'もっと大きく',
            'data': {'clip_ids': ['c9'], 'at': 20.6}}
     asyncio.run(ei.send('u1', 'lib', 'c1', ann))
+    from app.services.edit_feedback_sources import read
+    assert read('lib', 'c1', 'clip')[0]['detail']['clips'] == ['c9']
     task = seen['task']
     assert '選んだクリップへのコメント' in task and '「もっと大きく」' in task
     assert 'id=c9' in task and '24歳の夏' in task

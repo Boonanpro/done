@@ -27,6 +27,7 @@ def test_diff_words_and_lane_identity():
 
 def test_record_owner_then_dan(tmp_path, monkeypatch):
     monkeypatch.setattr(ta, "UPLOAD_ROOT", tmp_path)
+    monkeypatch.setattr("app.services.video_learning.ROOT", tmp_path / "learning")
     room, content = "r1", "w1"
     ta.record(room, content, _seq(), _seq(src=2.82), ta.OWNER)
     last = ta.last_by(room, content)
@@ -46,6 +47,7 @@ def test_record_owner_then_dan(tmp_path, monkeypatch):
 
 def test_commit_draft_records_dan(tmp_path, monkeypatch):
     monkeypatch.setattr(ta, "UPLOAD_ROOT", tmp_path)
+    monkeypatch.setattr("app.services.video_learning.ROOT", tmp_path / "learning")
     monkeypatch.setattr(td, "UPLOAD_ROOT", tmp_path)
     room = "r2"
     (tmp_path / room).mkdir()
