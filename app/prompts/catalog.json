@@ -907,6 +907,17 @@
    "kind": "text"
   },
   {
+   "id": "chat/complete-reply",
+   "title": "続きを書いた後も質問への答えを届ける",
+   "place": "chat",
+   "reader": "チャットのダン",
+   "when": "続報の約束を確認した後、最初の返事の一部が最終回答から抜けた時",
+   "source": "scripts/hook_reply_check.py",
+   "why": "配信結果と成約率を答えた本文が届かず、後から書いた予約の補足だけが部屋に残ったため。",
+   "kind": "sections",
+   "keys": ["initial", "review"]
+  },
+  {
    "id": "chat/continue-work",
    "title": "作業の開始や続報を伝えて終わりそうな時",
    "place": "chat",
