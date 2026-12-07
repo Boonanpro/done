@@ -32,8 +32,8 @@ import { ListenShare } from './listen-share';
 import { ListenChat, ListenThumb, type ThumbContext, type ThumbTarget } from './listen-side';
 import { SideResizeHandle, useSideWidth } from '@/components/ui/side-resize';
 import { mark as perfMark, note as perfNote, startReport } from './listen-perf';
+import { RATE_MAX, RATE_MIN, SpeedControl } from './listen-speed';
 
-const RATES = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];   // 11/20 本人「4倍までつけてほしい」
 const RATE_KEY = 'script-listen-rate';
 const VOICE_KEY = 'script-listen-voice';
 const MODE_KEY = 'script-listen-mode';
@@ -394,7 +394,10 @@ export function ListenScreen({ docId }: { docId: string }) {
   const [stale, setStale] = useState(false);
   const staleRef = useRef(false);
   const [voice, setVoice] = useState<string>(() => (typeof window !== 'undefined' && localStorage.getItem(VOICE_KEY)) || 'aida-calm');
-  const [rate, setRate] = useState<number>(() => Number((typeof window !== 'undefined' && localStorage.getItem(RATE_KEY)) || 1.5));
+  const [rate, setRate] = useState<number>(() => {
+    const kept = Number((typeof window !== 'undefined' && localStorage.getItem(RATE_KEY)) || 1.5);
+    return kept >= RATE_MIN && kept <= RATE_MAX ? kept : 1.5;
+  });
   const [cur, setCur] = useState(0);            // index into says
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -447,6 +450,29 @@ export function ListenScreen({ docId }: { docId: string }) {
   const tick = useRef<number | null>(null);
   const token = useRef(0);
   const lastUserScroll = useRef(0);
+  // On a phone the top bar folds away while the script is scrolled down and comes back on the way up or at the top
+  // (12/8 本人「画面上部の帯も折りたたんで見えないようにする」), so the script gets the screen's height.
+  const [barHidden, setBarHidden] = useState(false);
+  const [barH, setBarH] = useState(0);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const lastTop = useRef(0);
+  const docShown = !!doc;
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBarH(el.offsetHeight));
+    ro.observe(el);
+    setBarH(el.offsetHeight);
+    return () => ro.disconnect();
+  }, [docShown]);   // the bar is drawn once the script is read
+  const onScrollerScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop, d = top - lastTop.current;
+    if (screenWide) { lastTop.current = top; return; }
+    if (top < 40) setBarHidden(false);
+    else if (d > 6) setBarHidden(true);
+    else if (d < -6) setBarHidden(false);
+    if (Math.abs(d) > 6 || top < 40) lastTop.current = top;
+  };
   const playFromRef = useRef<(i: number, natural?: boolean) => void>(() => {});
   const contentRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -1989,7 +2015,13 @@ export function ListenScreen({ docId }: { docId: string }) {
     <DanLiveContext.Provider value={danLiveValue}>
     <div className="flex h-dvh flex-col bg-[#faf8f4] text-stone-900" onPointerDownCapture={letGoOfCard}>
       <style>{'::highlight(cm-draft){background-color:rgb(252 211 77 / 0.75)}::highlight(cm-active){background-color:rgb(253 224 71 / 0.6)}[data-speaker][data-voice-label]::after{content:attr(data-voice-label);margin-left:.5em;font-size:11px;font-weight:500;opacity:.55;pointer-events:none}[data-speaker]{cursor:pointer}'}</style>
-      <header className="relative z-40 shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
+      <header
+        ref={headerRef}
+        data-testid="listen-topbar"
+        data-hidden={!screenWide && barHidden ? '' : undefined}
+        style={!screenWide && barHidden ? { marginTop: -barH } : undefined}
+        className={cn('relative z-40 shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur transition-[margin-top] duration-200 sm:px-6', !screenWide && barHidden && 'pointer-events-none')}
+      >
         <div className="mx-auto flex max-w-6xl items-center gap-2">
           <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
           <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">{doc.title}</div>
@@ -2086,6 +2118,7 @@ export function ListenScreen({ docId }: { docId: string }) {
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         onWheel={() => { lastUserScroll.current = Date.now(); }}
         onTouchMove={() => { lastUserScroll.current = Date.now(); }}
+        onScroll={onScrollerScroll}
       >
         <div className="mx-auto flex max-w-6xl gap-6 px-3 pb-44 pt-4 sm:pl-10 sm:pr-6">
           <div ref={contentRef} className="relative min-w-0 max-w-3xl flex-1" onMouseMove={onContentMove} onMouseLeave={() => setHoverPara(null)}>
@@ -2263,8 +2296,8 @@ export function ListenScreen({ docId }: { docId: string }) {
                 {!saving && !waiting && says.length > 0 && `残り約${fmtMinutes(remaining)}`}
               </div>
             </div>
-            <div className="flex items-center justify-center gap-1 sm:gap-3">
-              <button type="button" aria-label="前の文" onClick={() => void playFrom(Math.max(0, cur - 1))} className="rounded-full p-2 text-stone-700 active:bg-stone-200 sm:p-2.5">
+            <div className="flex items-center justify-center gap-0.5 sm:gap-3">
+              <button type="button" aria-label="前の文" onClick={() => void playFrom(Math.max(0, cur - 1))} className="rounded-full p-1.5 text-stone-700 active:bg-stone-200 sm:p-2.5">
                 <SkipBack className="h-6 w-6" />
               </button>
               <button
@@ -2272,13 +2305,14 @@ export function ListenScreen({ docId }: { docId: string }) {
                 aria-label={playing ? '止める' : '聞く'}
                 onClick={() => void toggle()}
                 disabled={!says.length}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-600 text-white shadow active:bg-amber-700 disabled:opacity-40"
+                className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-600 text-white shadow active:bg-amber-700 disabled:opacity-40 sm:h-14 sm:w-14"
               >
-                {playing ? <Pause className="h-7 w-7" /> : <Play className="ml-0.5 h-7 w-7" />}
+                {playing ? <Pause className="h-6 w-6 sm:h-7 sm:w-7" /> : <Play className="ml-0.5 h-6 w-6 sm:h-7 sm:w-7" />}
               </button>
-              <button type="button" aria-label="次の文" onClick={() => void playFrom(cur + 1)} className="rounded-full p-2 text-stone-700 active:bg-stone-200 sm:p-2.5">
+              <button type="button" aria-label="次の文" onClick={() => void playFrom(cur + 1)} className="rounded-full p-1.5 text-stone-700 active:bg-stone-200 sm:p-2.5">
                 <SkipForward className="h-6 w-6" />
               </button>
+              <div className="ml-1 sm:ml-0"><SpeedControl rate={rate} onRate={setRate} /></div>
             </div>
             <div className="flex justify-end">
               {/* Both only while there is something to decide (11/20 本人「無ければボタン自体見ないように」). On a phone the two
@@ -2293,7 +2327,7 @@ export function ListenScreen({ docId }: { docId: string }) {
                     className="flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[12px] font-semibold text-white shadow-sm active:bg-emerald-700 disabled:opacity-50"
                   >
                     {allBusy === 'accept' ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5 shrink-0" />}
-                    <span className="whitespace-nowrap">すべて承認（{suggestions.length}）</span>
+                    <span className="whitespace-nowrap"><span className="hidden sm:inline">すべて</span>承認（{suggestions.length}）</span>
                   </button>
                   <button
                     type="button"
@@ -2303,27 +2337,11 @@ export function ListenScreen({ docId }: { docId: string }) {
                     className="flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-[12px] font-semibold text-stone-700 shadow-sm active:bg-stone-100 disabled:opacity-50"
                   >
                     {allBusy === 'reject' ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <X className="h-3.5 w-3.5 shrink-0" />}
-                    <span className="whitespace-nowrap">すべて却下</span>
+                    <span className="whitespace-nowrap"><span className="hidden sm:inline">すべて</span>却下</span>
                   </button>
                 </div>
               )}
             </div>
-          </div>
-          {/* All speeds on one screen: on a phone they wrap to a second line instead of hiding off the side (11/20 4倍). */}
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
-            {RATES.map(r => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRate(r)}
-                className={cn(
-                  'shrink-0 rounded-full border px-2 py-1 text-[13px] tabular-nums sm:px-2.5',
-                  r === rate ? 'border-amber-600 bg-amber-600 text-white' : 'border-stone-300 bg-white text-stone-700',
-                )}
-              >
-                {r}倍
-              </button>
-            ))}
           </div>
         </div>
       </div>
