@@ -300,14 +300,10 @@ export function PreviewPane({ onAddComment }: { onAddComment: () => void }) {
     if (!artifact) return;
     const latest = artifacts.find((candidate) => candidate.id === artifact.id);
     if (!latest) return;
-    if (
-      latest.production_url !== artifact.production_url ||
-      latest.custom_domain !== artifact.custom_domain ||
-      latest.delivery_url !== artifact.delivery_url ||
-      latest.release_state !== artifact.release_state ||
-      latest.publish_status !== artifact.publish_status ||
-      latest.last_publish_error !== artifact.last_publish_error
-    ) {
+    // The room snapshot can omit publication fields supplied by the full list.
+    // updateArtifact merges the row, so an omitted field cannot change the selection.
+    const fields = ['production_url', 'custom_domain', 'delivery_url', 'release_state', 'publish_status', 'last_publish_error'] as const;
+    if (fields.some((key) => key in latest && latest[key] !== artifact[key])) {
       updateArtifact(latest);
     }
   }, [artifacts, artifact, updateArtifact]);
