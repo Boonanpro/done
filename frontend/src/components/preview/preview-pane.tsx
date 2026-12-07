@@ -16,6 +16,7 @@ import { CommentPopover } from './comment-popover';
 import { InspectorPanel } from './inspector-panel';
 import { PublishModal } from './publish-modal';
 import { DeliveryModal } from './delivery-modal';
+import { publicationChanged } from './publication-changed';
 
 const LEGACY_SHARE_ORIGIN = 'https://frontend-mikis-projects-86652663.vercel.app';
 
@@ -300,10 +301,7 @@ export function PreviewPane({ onAddComment }: { onAddComment: () => void }) {
     if (!artifact) return;
     const latest = artifacts.find((candidate) => candidate.id === artifact.id);
     if (!latest) return;
-    // The room snapshot can omit publication fields supplied by the full list.
-    // updateArtifact merges the row, so an omitted field cannot change the selection.
-    const fields = ['production_url', 'custom_domain', 'delivery_url', 'release_state', 'publish_status', 'last_publish_error'] as const;
-    if (fields.some((key) => key in latest && latest[key] !== artifact[key])) {
+    if (publicationChanged(artifact, latest)) {
       updateArtifact(latest);
     }
   }, [artifacts, artifact, updateArtifact]);

@@ -7,9 +7,9 @@ speak: |
   - 成果物の中の物を言う時は、どの成果物の話かを名前で言い、ボタンや欄は地図の「中にある物」の名前で呼ぶ。今どの成果物が出ているかは前置きの行で判断し、分からない時は決めつけない。
 watches:
   - frontend/src/components/preview/preview-pane.tsx
-fingerprint: 7e01335e0e2b388b
+fingerprint: 94c3d2c1e01c012d
 described: 83a08ba47098db50
-last_review: "2026-12-07 説明は変えない: 成果物を選んだ直後に画面が閉じる不具合を修正。ボタンと操作手順は同じ。"
+last_review: "2026-12-07 説明は変えない: 成果物の選択を保つ修正。ボタンと操作手順は同じ。"
 ---
 # 成果物タブ
 
@@ -50,5 +50,5 @@ last_review: "2026-12-07 説明は変えない: 成果物を選んだ直後に�
 
 - 見張るファイル: `frontend/src/components/preview/preview-pane.tsx`
 
-<!-- place_map:files {"frontend/src/components/preview/preview-pane.tsx": "22444e82d4"} -->
+<!-- place_map:files {"frontend/src/components/preview/preview-pane.tsx": "f8a444da12"} -->
 <!-- place_map:auto:end -->
