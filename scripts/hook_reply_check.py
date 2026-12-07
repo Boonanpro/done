@@ -23,12 +23,13 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
-from app.agent.reply_text import is_keep_reply, resolve_reply
+from app.agent.reply_text import is_keep_reply, is_silent_reply, resolve_reply
 from reply_continuation import backed, clauses
 
 STORE = Path(os.environ.get("DAN_REPLY_CHECK_DIR") or (ROOT / ".data" / "reply_check"))
@@ -151,24 +152,37 @@ def _text_of(content) -> str:
     return ""
 
 
-def owner_words(path: str) -> str:
-    """このターンの本人の発言（ダンの包み紙の中の latest_user_message）。読めなければ空。"""
-    last = ""
+def read_turn(path: str) -> tuple[int, str, list[str]]:
+    """Read real messages only. Claude also logs API request copies and synthetic hook feedback."""
+    start, last, parts = 0, "", []
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
+            for number, line in enumerate(f, 1):
                 try:
                     row = json.loads(line)
                 except ValueError:
                     continue
-                msg = row.get("message") if isinstance(row.get("message"), dict) else row.get("payload") or {}
-                if (row.get("type") == "user" or msg.get("role") == "user") and not (
-                        isinstance(msg.get("content"), list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in msg["content"])):
-                    t = _text_of(msg.get("content"))
-                    if t.strip():
-                        last = t
+                kind = row.get("type")
+                if kind not in ("user", "assistant", "response_item") or row.get("isMeta"):
+                    continue
+                msg = row.get("message") or row.get("payload") or {}
+                content = msg.get("content")
+                t = _text_of(content)
+                if not t.strip():
+                    continue
+                role = msg.get("role") or kind
+                if role == "user" and not t.startswith("Stop hook feedback:"):
+                    if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+                        continue
+                    start, last, parts = number, t, []
+                elif role == "assistant" and msg.get("phase") != "commentary":
+                    parts.append(t)
     except OSError:
-        return ""
+        pass
+    return start, last, parts
+
+
+def _owner_words(last: str) -> str:
     for tag in ("latest_user_message", "user_request"):   # ダンの包み紙（Claude・Codex）の中の本人の言葉だけ
         found = re.findall(rf"<{tag}>(.*?)</{tag}>", last, flags=re.S)
         if found:
@@ -176,32 +190,63 @@ def owner_words(path: str) -> str:
     return "" if "<runtime_system_context>" in last else last[-4000:]
 
 
-def last_text(path: str, keep: bool = False) -> str:
-    parts = []
+def owner_words(path: str) -> str:
+    return _owner_words(read_turn(path)[1])
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _sentences(text):
+    return [s.strip() for s in re.split(r"(?<=。)|\n", text) if s.strip()]
+
+
+def _fingerprint(sentence):
+    return _digest("".join(sentence.split()))
+
+
+def missing_answer(path: str, turn: int, message: str, ask: str, keeping: bool, blocked: bool) -> bool:
+    """Carry facts across the continuation, without storing the owner's text.
+    Key the checkpoint to a real user message, including when a session is resumed.
+    The continuation can correct facts: ask for a deliberate review in that case."""
+    if not path or not turn:
+        return False
+    record = STORE / ("draft-" + _digest(path) + ".json")
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                msg = row.get("message") or row.get("payload") or {}
-                if isinstance(msg, dict) and (row.get("type") == "assistant" or msg.get("role") == "assistant"):
-                    t = _text_of(msg.get("content"))
-                    if t.strip():
-                        parts.append(t)
-    except OSError:
-        pass
-    if not parts:
-        return ""
-    return resolve_reply("REPLY_UNCHANGED" if keep else parts[-1], parts)
+        state = json.loads(record.read_text())
+    except (FileNotFoundError, ValueError):
+        state = {}
+    if state.get("turn") != turn:
+        state = {}
+    if blocked:
+        if state:
+            return False
+        facts = [_fingerprint(s) for s in _sentences(message)
+                 if not clauses(strip(s)) and not check(s, ask)]
+        if not facts:
+            return False
+        state = {"turn": turn, "facts": facts}
+    else:
+        if not state or is_silent_reply(message):
+            return False
+        remaining = set(state["facts"]).difference(map(_fingerprint, _sentences(message)))
+        if not remaining or (keeping and state.get("reviewed") == _digest(message)):
+            return False
+        state["reviewed"] = _digest(message)
+    # One small checkpoint per transcript. Atomic replacement also survives a killed hook.
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=record.parent, delete=False) as f:
+        json.dump(state, f)
+    os.replace(f.name, record)
+    return not blocked
 
 
 def reason(hits: list[dict]) -> str:
     """止めた理由。Codex の橋渡しは理由を600字で切るので、いちばん大事な「全部をもう一度書く」を先に置き、短く保つ。"""
     if any(hit['id'] in ('start-only', 'unsupported-continuation') for hit in hits):
         from app.services import prompt_store
-        return prompt_store.text('chat/continue-work')
+        return prompt_store.sections('chat/complete-reply')['initial'] + '\n' + prompt_store.text('chat/continue-work')
     head = ("[返事の点検] この後に書く文だけがみきさんに届く。下の所を直した返事の全部を、前置きなしでもう一度書いて終えること"
             "（WATCH_NO_CHANGE だけでよい場面なら、それだけ）。みきさんに言わない約束の書き方:\n")
     lines = "\n".join(f"- {h['name']}「{h['at'][:30]}」: {h['fix'][:60]}" for h in hits[:3])
@@ -229,21 +274,33 @@ def main() -> int:
     if payload.get("hook_event_name") not in (None, "Stop"):
         return 0
     path = payload.get("transcript_path") or ""
-    message = payload.get("last_assistant_message") or (last_text(path) if path else "")
-    keeping = is_keep_reply(message)
+    turn, owner, parts = read_turn(path) if path else (0, "", [])
+    candidate = payload.get("last_assistant_message") or (parts[-1] if parts else "")
+    keeping = is_keep_reply(candidate)
+    message = candidate
     if keeping:
-        message = last_text(path, keep=True) if path else ""
-    hits = check(message, owner_words(path) if path else "")
-    if (keeping and not message) or not backed(clauses(strip(message)), os.environ.get("DAN_ROOM_ID")):
+        message = resolve_reply(candidate, parts) if parts else ""
+    ask = _owner_words(owner)
+    hits = check(message, ask)
+    continuing = (keeping and not message) or not backed(clauses(strip(message)), os.environ.get("DAN_ROOM_ID"))
+    if continuing:
         hits.append({"id": "unsupported-continuation"})
     if payload.get("stop_hook_active"):
         hits = [h for h in hits if h['id'] in ('local-delivery-link', 'unsupported-continuation')]
-    if not hits:
+    soft_block = hits and not any(h["id"] in {"local-delivery-link", "start-only", "unsupported-continuation"} for h in hits)
+    if soft_block:
+        session = str(payload.get("session_id") or _digest(path)[:16])
+        if blocked_before(session, hashlib.sha1(message.encode("utf-8")).hexdigest()[:16]):
+            hits = []
+    review = missing_answer(path, turn, message, ask, keeping, bool(hits))
+    if hits:
+        feedback = reason(hits)
+    elif review:
+        from app.services import prompt_store
+        feedback = prompt_store.sections("chat/complete-reply")["review"]
+    else:
         return 0
-    session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])
-    if not any(h["id"] in {"local-delivery-link", "start-only", "unsupported-continuation"} for h in hits) and blocked_before(session, hashlib.sha1(message.encode("utf-8")).hexdigest()[:16]):
-        return 0
-    sys.stdout.write(json.dumps({"decision": "block", "reason": reason(hits)}, ensure_ascii=False))
+    sys.stdout.write(json.dumps({"decision": "block", "reason": feedback}, ensure_ascii=False))
     sys.stdout.flush()
     return 0
 
