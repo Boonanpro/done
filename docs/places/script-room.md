@@ -1,7 +1,7 @@
 ---
 place: script-room
 name: 台本室の「ダンと台本」（右の会話の欄）
-reach: 台本を出した時にダンが貼る「聞く」のリンクで台本を聞く画面を開く。PC は右の欄、スマホは上の「ダン」を押すと下から開く
+reach: 台本を出した時にダンが貼る「聞く」のリンクで台本を聞く画面を開く。PC は右の欄、スマホは上の「ダン」を押すと下から開く（台本を下へ送って上の帯が隠れている時は、少し上へ戻すと帯が出る）
 open: /script-listen?doc=1xxfzb0_99_KNNwWZHSjp9eu8LxIqDg3iw-AO367jNAc
 ready: '[data-testid="script-chat"]'
 speak: |
@@ -19,8 +19,8 @@ watches:
   - frontend/src/components/script-listen/listen-screen.tsx
   - frontend/src/components/script-listen/listen-chat.tsx
   - app/services/script_rooms.py
-fingerprint: 4f56f26e2b95eb34
-described: 60361fa3f5a4db10
+fingerprint: 3f869c91800f932a
+described: 1e7003f321a7c1c5
 last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話欄のまま。本体の部屋が変わった時に前の会話欄を探せなかった不具合を直しただけで、画面の見え方と使い方は同じ"
 ---
 # 台本室の「ダンと台本」
@@ -58,7 +58,7 @@ last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話
 
 - 見張るファイル: `app/services/script_rooms.py`, `frontend/src/components/script-listen/listen-screen.tsx`
 - ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
-- 試験の印: 「script-editor」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
+- 試験の印: 「script-editor」、「listen-topbar」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
 
-<!-- place_map:files {"app/services/script_rooms.py": "435b619d0f", "frontend/src/components/script-listen/listen-screen.tsx": "51a2dc0dc4"} -->
+<!-- place_map:files {"app/services/script_rooms.py": "435b619d0f", "frontend/src/components/script-listen/listen-screen.tsx": "02434d5b88"} -->
 <!-- place_map:auto:end -->
