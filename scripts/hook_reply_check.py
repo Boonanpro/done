@@ -162,10 +162,14 @@ def read_turn(path: str) -> tuple[int, str, list[str]]:
                     row = json.loads(line)
                 except ValueError:
                     continue
+                if not isinstance(row, dict):
+                    continue
                 kind = row.get("type")
                 if kind not in ("user", "assistant", "response_item") or row.get("isMeta"):
                     continue
                 msg = row.get("message") or row.get("payload") or {}
+                if not isinstance(msg, dict):
+                    continue
                 content = msg.get("content")
                 t = _text_of(content)
                 if not t.strip():
@@ -217,7 +221,7 @@ def missing_answer(path: str, turn: int, message: str, ask: str, keeping: bool, 
         state = json.loads(record.read_text())
     except (FileNotFoundError, ValueError):
         state = {}
-    if state.get("turn") != turn:
+    if not isinstance(state, dict) or state.get("turn") != turn:
         state = {}
     if blocked:
         if state:
@@ -231,8 +235,15 @@ def missing_answer(path: str, turn: int, message: str, ask: str, keeping: bool, 
         if not state or is_silent_reply(message):
             return False
         remaining = set(state["facts"]).difference(map(_fingerprint, _sentences(message)))
-        if not remaining or (keeping and state.get("reviewed") == _digest(message)):
+        if not remaining:
             return False
+        if keeping and state.get("reviewed") == _digest(message):
+            # Confirming a deliberate paraphrase/correction is fine. Confirming
+            # a reference to an answer the owner never saw still loses that answer.
+            refers_to_draft = re.search(r"(?:さっき|先ほど|先程|直前|前述|上記|前の)(?:の)?"
+                                        r"(?:返事|回答|説明|報告)?(?:の)?(?:とおり|通り)", message)
+            if not refers_to_draft:
+                return False
         state["reviewed"] = _digest(message)
     # One small checkpoint per transcript. Atomic replacement also survives a killed hook.
     record.parent.mkdir(parents=True, exist_ok=True)

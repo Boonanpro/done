@@ -65,6 +65,8 @@ def test_room_receives_both_answers_and_the_followup_once(conversation, suppleme
     append('user', '配信は終わった？ 審査を出した人の成約率は？')
     assert stop('\n\n'.join([DELIVERY, PROMISE, RATE]), False)
     assert stop(supplement, True), 'the room would receive only the supplement'
+    if 'さっきの返事' in supplement:
+        assert stop('REPLY_UNCHANGED', True)
     full = '\n\n'.join([DELIVERY, RATE, UPDATE])
     assert not stop(full, True)
     assert delivered == [full]
