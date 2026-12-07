@@ -2,6 +2,7 @@
 
 // 台本室の速さ（12/8 本人「再生の倍速は選択肢を全部ページに書くんじゃなく、タップしたら何倍という選択肢が開いてスライダーで調整できるように」）。
 // 下の帯には今の速さのボタン1つだけを置き、押すと上に欄が開いて、スライダーとよく使う速さで選ぶ。台本の見える所を広く取るため。
+// 欄は下の帯（relative の入れ物）の真ん中に開く。スマホでボタンの右端に合わせると画面の左にはみ出した。
 import { useEffect, useRef, useState } from 'react';
 import { ChevronUp } from 'lucide-react';
 
@@ -32,7 +33,7 @@ export function SpeedControl({ rate, onRate }: { rate: number; onRate: (r: numbe
   }, [open]);
 
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef}>
       <button
         type="button"
         data-testid="speed-toggle"
@@ -51,7 +52,7 @@ export function SpeedControl({ rate, onRate }: { rate: number; onRate: (r: numbe
       {open && (
         <div
           data-testid="speed-panel"
-          className="absolute bottom-full right-0 z-50 mb-3 w-[min(88vw,320px)] rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl"
+          className="absolute bottom-full left-1/2 z-50 mb-3 w-[min(92vw,340px)] -translate-x-1/2 rounded-2xl border border-stone-200 bg-white p-4 shadow-2xl"
         >
           <div className="flex items-baseline justify-between">
             <span className="text-[13px] text-stone-500">速さ</span>

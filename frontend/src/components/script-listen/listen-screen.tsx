@@ -2279,7 +2279,7 @@ export function ListenScreen({ docId }: { docId: string }) {
       )}
       </div>
       <div className="shrink-0 border-t border-stone-200 bg-white/95 px-3 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 backdrop-blur sm:px-6">
-        <div className="mx-auto max-w-3xl">
+        <div className="relative mx-auto max-w-3xl">
           {/* One row: where it is on the left, the player in the middle, 提案をすべて承認 on the right — nothing stacked
               above the player, so the script keeps its height (11/20 本人「上下に重ねるんじゃなくて右側に」). */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1">
