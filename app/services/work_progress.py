@@ -15,6 +15,9 @@ place every backend (Claude CLI, Codex) passes through, and the screens draw the
 """
 from __future__ import annotations
 
+from copy import deepcopy
+import os
+
 TOOL = {
     'name': 'progress',
     'description': (
@@ -35,9 +38,19 @@ TOOL = {
 }
 
 
+def definition():
+    if not os.environ.get('DAN_PARALLEL_JOB'):
+        return TOOL
+    scoped = deepcopy(TOOL)
+    del scoped['input_schema']['properties']['reply']
+    return scoped
+
+
 async def tool(params, room_id=None):
     reply = str((params or {}).get("reply") or "").strip()
     if reply:
+        if os.environ.get('DAN_PARALLEL_JOB'):
+            return {"success": False, "error": "並行作業の結果は最後の報告で部屋に届きます。"}
         if not room_id:
             return {"success": False, "error": "返事を届ける部屋がありません"}
         import asyncio

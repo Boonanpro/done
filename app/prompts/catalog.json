@@ -645,6 +645,16 @@
    ]
   },
   {
+   "id": "work/parallel-report",
+   "title": "並行作業の結果を本人に知らせる時",
+   "place": "work",
+   "reader": "本人と話している部屋のダン",
+   "when": "並行作業から報告が届いた時",
+   "source": "app/services/parallel_job_runner.py の wake_room",
+   "why": "部屋で答えた質問の繰り返しを防ぎ、担当した仕事の結果を届けるため。",
+   "kind": "text"
+  },
+  {
    "id": "work/parallel-job-rules",
    "title": "並行作業の決まり（「この会話について」）",
    "place": "work",

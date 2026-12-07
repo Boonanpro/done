@@ -420,7 +420,7 @@ def get_all_skill_tools() -> List[Dict[str, Any]]:
     from app.services.draw_picture import TOOL as DRAW_PICTURE_TOOL
     from app.services.phone_control import TOOL as PHONE_TOOL
     from app.services.confirm_cards import TOOL as CONFIRM_CARD_TOOL
-    from app.services.work_progress import TOOL as PROGRESS_TOOL
+    from app.services.work_progress import definition as progress_definition
     from app.services.parallel_work_tool import TOOL as PARALLEL_WORK_TOOL
     from app.services.video_analyzer import TOOL as VIDEO_TOOL
     from app.services.owner_summon import TOOL as SUMMON_TOOL
@@ -441,7 +441,7 @@ def get_all_skill_tools() -> List[Dict[str, Any]]:
         VIDEO_TOOL,
         PHONE_TOOL,
         CONFIRM_CARD_TOOL,
-        PROGRESS_TOOL,
+        progress_definition(),
         WAIT_TOOL,
         DESKTOP_TOOL,
         for_tool(COMMAND_CENTER_TOOL),

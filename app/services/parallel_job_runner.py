@@ -159,14 +159,9 @@ def wake_room(s, failed, report=''):
     body = (report or '').strip()
     if len(body) > REPORT_IN_NOTE:
         body = body[:REPORT_IN_NOTE] + '\n…（ここまで。全文は parallel_work の list で読める）'
-    note = (f'並行作業「{name}」が{"止まった" if failed else "終わった"}。本人にはまだ何も見えていない。報告の全文:\n'
-            f'<<<報告\n{body}\n報告>>>\n'
-            '報告を読み、本人への返事を日本語で短く1通だけ書く: 本人が知って役に立つこと（できた物・できなかったこと・本人がすること・'
-            '決めてほしいこと）だけ。報告が英語でも返事は日本語。聞きたいことは最後に1つだけ。'
-            '報告の書き写し、ファイルの場所、行番号、仕組みの中の言葉、どう確かめたか、裏の仕組みの状態（版・入れ替え・反映待ち・'
-            'モデル名・試しの部屋）は書かない。本人が知って役に立つことが無い時（使い方が変わらない裏の直し、確かめただけ、途中経過）は、'
-            '本文を正確に「WATCH_NO_CHANGE」とだけ書く（保存されず、本人には何も出ない。10-25 本人「意味分からん難しい話を'
-            '長々されるのは困る」）。部屋の決まり（担当の手順など）があれば、それに従って次へ進める。')
+    guidance = prompt_store.text('work/parallel-report')
+    note = (f'並行作業「{name}」が{"止まった" if failed else "終わった"}。報告の全文:\n'
+            f'<<<報告\n{body}\n報告>>>\n{guidance}')
     return followups.create_watch(s['room_id'], s['user_id'], 'at', note, delay_seconds=3)
 
 
