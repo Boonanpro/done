@@ -16,6 +16,7 @@ import { CommentPopover } from './comment-popover';
 import { InspectorPanel } from './inspector-panel';
 import { PublishModal } from './publish-modal';
 import { DeliveryModal } from './delivery-modal';
+import { publicationChanged } from './publication-changed';
 
 const LEGACY_SHARE_ORIGIN = 'https://frontend-mikis-projects-86652663.vercel.app';
 
@@ -300,14 +301,7 @@ export function PreviewPane({ onAddComment }: { onAddComment: () => void }) {
     if (!artifact) return;
     const latest = artifacts.find((candidate) => candidate.id === artifact.id);
     if (!latest) return;
-    if (
-      latest.production_url !== artifact.production_url ||
-      latest.custom_domain !== artifact.custom_domain ||
-      latest.delivery_url !== artifact.delivery_url ||
-      latest.release_state !== artifact.release_state ||
-      latest.publish_status !== artifact.publish_status ||
-      latest.last_publish_error !== artifact.last_publish_error
-    ) {
+    if (publicationChanged(artifact, latest)) {
       updateArtifact(latest);
     }
   }, [artifacts, artifact, updateArtifact]);
