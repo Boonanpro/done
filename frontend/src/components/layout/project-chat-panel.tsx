@@ -84,7 +84,8 @@ import { RoomBoard } from '@/components/chat/room-board';
 import { ParallelJobsBar } from '@/components/chat/parallel-jobs-bar';
 import { MediaGrid } from '@/components/chat/media-grid';
 import {MediaViewer, collectChatMedia, mediaKind} from '@/components/chat/media-viewer';
-import { bareDanMedia, chatImageUrl, danFileMedia, earlierTurnMedia, imageRequest, isPagePath, mediaTags, parseMediaContent, playableVideo, type DanMedia } from '@/lib/chat-media';
+import { bareDanMedia, chatImageUrl, danFileMedia, earlierTurnMedia, imageRequest, isPagePath, mediaTags, parseMediaContent, playableAudio, playableVideo, type DanMedia } from '@/lib/chat-media';
+import { ChatAudio } from '@/components/chat/chat-audio';
 import { useCall } from '@/components/voice/call-provider';
 import { editorWorkLink, openEditorWindow } from '@/lib/open-editor-window';
 import { ProductionWorkspace } from '@/components/production/production-workspace';
@@ -488,7 +489,7 @@ const TurnTextSegment = memo(function TurnTextSegment({ text, onImageClick, mute
       {(images.length > 0 || videos.length > 0 || files.length > 0) && (
         <div className="flex flex-col gap-1.5 my-2">
           <MediaGrid items={[...images.map((url) => ({ url, kind: 'image' as const })), ...videos.map((url) => ({ url, kind: 'video' as const }))]} onImageClick={onImageClick} />
-          {files.map((f, i) => (<a key={`f${i}`} href={f.url} target="_blank" rel="noopener noreferrer" onDragStart={(e) => startDanFileDrag(e, f)} onDragEnd={endDanFileDrag} className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground shadow-sm transition-colors hover:bg-muted md:text-[15px]"><FileText className="h-4 w-4 shrink-0 text-primary" /><span className="truncate max-w-[250px]">{f.name}</span></a>))}
+          {files.map((f, i) => playableAudio(f) ? <ChatAudio key={`f${i}`} name={f.name} url={f.url} /> : (<a key={`f${i}`} href={f.url} target="_blank" rel="noopener noreferrer" onDragStart={(e) => startDanFileDrag(e, f)} onDragEnd={endDanFileDrag} className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground shadow-sm transition-colors hover:bg-muted md:text-[15px]"><FileText className="h-4 w-4 shrink-0 text-primary" /><span className="truncate max-w-[250px]">{f.name}</span></a>))}
         </div>
       )}
       {clean.trim() && <AiShapedText text={clean} onImageClick={onImageClick} muted={muted} live={live} messageId={messageId} shownMedia={[...images, ...videos].join('\n')} />}
@@ -726,7 +727,7 @@ const MessageBubble = memo(function MessageBubble({ msg, onImageClick, onReply, 
           )}
           <div className="flex min-w-0 flex-col items-end gap-1">
           <MediaGrid items={[...images.map((url) => ({ url, kind: 'image' as const })), ...videos.map((url) => ({ url, kind: 'video' as const }))]} onImageClick={onImageClick} />
-          {files.map((f, i) => (
+          {files.map((f, i) => playableAudio(f) ? <ChatAudio key={`file-${i}`} name={f.name} url={f.url} mine /> : (
             <a
               key={`file-${i}`}
               href={f.url}
@@ -819,7 +820,7 @@ const MessageBubble = memo(function MessageBubble({ msg, onImageClick, onReply, 
       {!useTimeline && hasMedia && (
         <div className="flex flex-col gap-1.5 mb-2">
           <MediaGrid items={[...aiImages.map((url) => ({ url, kind: 'image' as const })), ...aiVideos.map((url) => ({ url, kind: 'video' as const }))]} onImageClick={onImageClick} />
-          {aiFiles.map((f, i) => (
+          {aiFiles.map((f, i) => playableAudio(f) ? <ChatAudio key={`file-${i}`} name={f.name} url={f.url} /> : (
             <a
               key={`file-${i}`}
               href={f.url}

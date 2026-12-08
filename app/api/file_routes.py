@@ -159,4 +159,22 @@ async def get_file(filename: str):
             media_type="application/vnd.android.package-archive",
             filename=file_path.name,
         )
+    # Audio the browser plays in place (2026-12-08 本人「ダウンロードしなくても普通に聴けるようにしろ」): Python names .m4a
+    # audio/mp4a-latm, which Chrome does not play and saves instead. Give the types browsers and the chat player know.
+    audio_type = _PLAYABLE_AUDIO.get(file_path.suffix.lower())
+    if audio_type:
+        return FileResponse(file_path, media_type=audio_type)
     return FileResponse(file_path)
+
+
+_PLAYABLE_AUDIO = {
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".flac": "audio/flac",
+    ".weba": "audio/webm",
+}

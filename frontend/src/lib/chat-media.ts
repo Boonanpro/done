@@ -42,6 +42,12 @@ export function playableVideo(url: string): boolean {
   return isPagePath(url);
 }
 
+/** 吹き出しの中でその場で再生する音声か: ダンのファイル（画面の道）で、名前か住所が音声の拡張子。外の音声はファイルのリンクのまま */
+const AUDIO_NAME = /\.(?:mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)(?:[?#].*)?$/i;
+export function playableAudio(file: { name: string; url: string }): boolean {
+  return isPagePath(file.url) && (AUDIO_NAME.test(file.name) || AUDIO_NAME.test(file.url));
+}
+
 const FILE_PATH = /\/api\/v1\/files\/[^?#\s)]+/;
 // ダンのファイルを指す絶対の住所: この PC の中の住所（ポートは何番でも）と、ダンの公開の入口（dan.paina.info）
 const LOCAL_FILE = /^(?:https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?|https:\/\/dan\.paina\.info(?::443)?)(?=\/api\/v1\/files\/)/i;

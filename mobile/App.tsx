@@ -57,6 +57,7 @@ import {
 import { animateNextLayout, pressedScale } from './motion';
 import { MediaGrid } from './media-grid';
 import {MediaViewer, mediaKind, uniqueMedia, type GalleryItem} from './media-viewer';
+import {AUDIO_FILE, ChatAudio} from './chat-audio';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import EventSource from 'react-native-sse';
 import { WebView } from 'react-native-webview';
@@ -866,7 +867,9 @@ function RichMessageContent({
       <MediaGrid items={[...parsed.images.map(url=>({url,kind:'image' as const})),...(isUploading?[]:parsed.videos.map(v=>({url:v.url,name:v.name,kind:'video' as const})))]} width={240} onOpenMedia={onPlayVideo}/>
       {isUploading&&parsed.videos.map((v,i)=><VideoThumb key={`${v.url}-${i}`} uri={v.url} style={styles.messageVideoThumb} progress={videoProgress}/>)}
 
-      {parsed.files.map((file, index) => (
+      {parsed.files.map((file, index) => isDanFile(file.url) && (AUDIO_FILE.test(file.name || '') || AUDIO_FILE.test(file.url)) ? (
+        <ChatAudio key={`${file.url}-${index}`} name={file.name || file.url} url={file.url} mine={mine} />
+      ) : (
         <Pressable
           key={`${file.url}-${index}`}
           onPress={() => onOpenUrl(file.url)}
