@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.Process;
 import androidx.core.content.ContextCompat;
 import io.github.jaredmdobson.concentus.OpusApplication;
@@ -58,6 +59,12 @@ public final class DanPhoneLifelog {
   private volatile boolean viaBuds;   // the running capture takes the earbuds' microphone
   private final Object routeLock = new Object();
   private Thread routeOwner;          // the capture thread whose request holds the earbuds' route (guarded by routeLock)
+  // Music or a video playing (2026-12-08 本人「イヤホンをつなぐとインスタとかYouTubeの音量を変えられない」): while the
+  // earbuds' call route is held, Android plays media over it at call quality and the volume keys move the call volume.
+  // So the capture lets the earbuds go while media plays and takes them back after 3 s of quiet.
+  private volatile boolean mediaOn;
+  private long mediaQuietSince;       // main thread
+  private final Runnable mediaCheck = this::checkMedia;
   private int index;              // packet index, counted as the pin counts
   /** Told the moment the microphone's permission changes (kept as a field: AppOpsManager holds it by identity). */
   private final AppOpsManager.OnOpChangedListener permissionWatch = (op, pkg) -> refresh("permission changed");
@@ -81,6 +88,38 @@ public final class DanPhoneLifelog {
         @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { if (touchesBuds(removed)) reroute("earbuds left"); }
       }, main);
       am.addOnModeChangedListener(context.getMainExecutor(), mode -> reroute("audio mode " + mode));
+      am.registerAudioPlaybackCallback(new AudioManager.AudioPlaybackCallback() {
+        @Override public void onPlaybackConfigChanged(java.util.List<android.media.AudioPlaybackConfiguration> configs) { checkMediaSoon(300); }
+      }, main);
+      checkMediaSoon(0);
+    }
+  }
+
+  private void checkMediaSoon(long delayMs) {
+    main.removeCallbacks(mediaCheck);
+    main.postDelayed(mediaCheck, delayMs);
+  }
+
+  /** Main thread: is music or a video playing? Starting gives the earbuds back at once; stopping waits 3 s of quiet. */
+  private void checkMedia() {
+    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+    if (am.isMusicActive()) {
+      mediaQuietSince = 0;
+      if (!mediaOn) { mediaOn = true; android.util.Log.i(TAG, "phone lifelog: media playing"); reroute("media playing"); }
+      checkMediaSoon(10_000);   // a stop is told by the callback; this only guards a missed one
+      return;
+    }
+    if (!mediaOn) return;
+    long now = SystemClock.elapsedRealtime();
+    if (mediaQuietSince == 0) mediaQuietSince = now;
+    if (now - mediaQuietSince >= 3_000) {
+      mediaOn = false;
+      mediaQuietSince = 0;
+      android.util.Log.i(TAG, "phone lifelog: media stopped");
+      reroute("media stopped");
+      DanVoiceCallService.refreshNotification();
+    } else {
+      checkMediaSoon(1_000);
     }
   }
 
@@ -111,7 +150,7 @@ public final class DanPhoneLifelog {
   private boolean wantBuds() {
     if (Build.VERSION.SDK_INT < 31) return false;
     AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-    return am.getMode() == AudioManager.MODE_NORMAL && budsLink(am) != null;
+    return !mediaOn && am.getMode() == AudioManager.MODE_NORMAL && budsLink(am) != null;
   }
 
   /** The earbuds as a call device (Bluetooth SCO), or null. */
@@ -133,7 +172,7 @@ public final class DanPhoneLifelog {
   private boolean takeBuds(Thread me) {
     if (Build.VERSION.SDK_INT < 31) return false;
     AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-    if (am.getMode() != AudioManager.MODE_NORMAL) return false;
+    if (mediaOn || am.getMode() != AudioManager.MODE_NORMAL) return false;
     AudioDeviceInfo link = budsLink(am);
     if (link == null) return false;
     synchronized (routeLock) {
@@ -207,6 +246,12 @@ public final class DanPhoneLifelog {
   public static String status() { DanPhoneLifelog i = instance; return i == null ? "off" : i.state; }
   /** True while the capture takes the earbuds' microphone. */
   public static boolean viaEarbuds() { DanPhoneLifelog i = instance; return i != null && i.worker.get() != null && i.viaBuds; }
+  /** True while the earbuds are connected but let go because music or a video is playing. */
+  public static boolean earbudsYieldedToMedia() {
+    DanPhoneLifelog i = instance;
+    if (i == null || i.worker.get() == null || i.viaBuds || !i.mediaOn || Build.VERSION.SDK_INT < 31) return false;
+    return budsLink((AudioManager) i.context.getSystemService(Context.AUDIO_SERVICE)) != null;
+  }
   public static long framesHanded() { DanPhoneLifelog i = instance; return i == null ? 0 : i.frames; }
 
   /** DanPinLink: the pin's link became ready (true) or dropped (false). Any thread. */
