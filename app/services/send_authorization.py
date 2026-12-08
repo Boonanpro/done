@@ -169,6 +169,100 @@ def check_recent(
     return first
 
 
+_PUNCT = re.compile(r"[\s、。，．,.!！?？「」『』…・〜~]+")
+
+
+def _bare(s: str) -> str:
+    """録画の聞き取りと照らす時は、区切りや句読点の違いを無視する（聞き取りの句読点は本人の言葉ではない）。"""
+    return _PUNCT.sub("", s or "")
+
+
+def _find_spoken(spoken: str, quote: str) -> Optional[tuple[int, int]]:
+    """録画の言葉の中で、approval に当たる所。聞き取りは毎回「を」「は」が付いたり落ちたりする
+    （同じ Loom を2回聞き取って「メッセージ送って」と「メッセージを送って」）ので、その2字だけは無視して探す。
+    「に」と「が」のような入れ替わりは意味が変わるので同じに扱わない（「中村さんに送って」≠「中村さんが送って」）。"""
+    at = spoken.find(quote)
+    if at >= 0:
+        return at, at + len(quote)
+    keep = [i for i, ch in enumerate(spoken) if ch not in "をは"]
+    loose = "".join(spoken[i] for i in keep)
+    q = "".join(ch for ch in quote if ch not in "をは")
+    at = loose.find(q) if len(q) >= 2 else -1
+    if at < 0:
+        return None
+    return keep[at], keep[at + len(q) - 1] + 1
+
+
+def recording_excerpts(text: str, limit: int = 6) -> list[str]:
+    """録画の中で送る・返す話をしている所（見つからなかった時に、写すべき本人の言葉を示す）。"""
+    out = []
+    for m in _EXEC_WORDS.finditer(text or ""):
+        piece = (text[max(0, m.start() - 40): m.end() + 20]).replace("\n", "")
+        if not out or piece[:20] not in out[-1]:
+            out.append(piece)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def check_recording(
+    *,
+    approval: str,
+    owner_messages: list[Dict[str, Any]],
+    transcripts: Dict[str, str],
+    proposal: Optional[Dict[str, Any]],
+    used_after: Optional[Dict[str, bool]] = None,
+) -> Dict[str, Any]:
+    """本人がチャットに貼った自分の録画（Loom）の中で話した言葉を、本人の発言として照らす。
+
+    2026-12-08 本人: Loom で「僕にメッセージ送ってもらっていいんで」と頼んだのに、関所がチャットの文字だけを読み、
+    「Loomの言葉では送信の確認が通らず」と送らなかった。録画は本人が自分で話して貼った指示なので、
+    その中の言葉もチャットの文字と同じ決まりで扱う:
+    - approval が録画の言葉の中にそのままあり、送ることを名指している
+    - その言葉の前後に、送らない・待つ意味の言葉が無い
+    - 録画を貼った発言の後の本人の発言に、止める・待つ・取り消す言葉が無い
+    - 録画を貼った後に、それより前からあった下書きが書き換わっていない
+    - その許可で、もう別の送信をしていない
+    owner_messages は新しい順。transcripts は 発言id → その発言に貼られた録画の言葉（全部つなげた物）。
+    """
+    no = {"ok": False, "basis": "", "reason": ""}
+    quote = _bare(approval)
+    if len(quote) < 2:
+        return no
+    for i, m in enumerate(owner_messages):
+        spoken = _bare(transcripts.get(m.get("id") or "") or "")
+        span = _find_spoken(spoken, quote)
+        if not span:
+            continue
+        at, end = span
+        if not _EXEC_WORDS.search(spoken[at:end]):
+            return dict(no, reason=(
+                f"録画の「{spoken[at:end][:40]}」は送ることを名指していません。送らずに、本人に送ってよいか聞くこと。"))
+        around = spoken[max(0, at - 40): end + 40]
+        if _NEG_WORDS.search(around):
+            return dict(no, reason="録画の中で、その言葉の前後に送らない・待つ意味の言葉があります。本人に送ってよいか聞くこと。")
+        for later in owner_messages[:i]:
+            words = later.get("content") or ""
+            if _NEG_WORDS.search(words) or _HOLD_WORDS.search(words):
+                return dict(no, reason=(
+                    "録画で送ってよいと言った後の本人の発言に、止める・待つ・取り消す意味の言葉があります。"
+                    "送らずに、本人に送ってよいか聞くこと。"))
+        m_at = _ts(m.get("created_at"))
+        c_at = _ts((proposal or {}).get("created_at"))
+        u_at = _ts((proposal or {}).get("updated_at"))
+        if m_at and c_at and u_at and c_at < m_at and u_at > m_at:
+            return dict(no, reason=(
+                "本人が録画で送ってよいと言った後に、この下書きの中身が変わっています。"
+                "変わった所を短く見せて、改めて送ってよいか聞くこと。"))
+        if (used_after or {}).get(m.get("id") or ""):
+            return dict(no, reason=(
+                "その録画の許可の後に、ダンがもう別の送信をしています。1つの許可は1つの送信にだけ効きます。"
+                "送らずに、本人に送ってよいか聞くこと。"))
+        return {"ok": True, "basis": "owner_recording", "message_id": m.get("id"),
+                "reason": "本人が貼った自分の録画の中で、送ることを頼んでいる"}
+    return no
+
+
 def review_prior(approval, proposal, owner, context, later, receipt):
     """Revalidate an identified instruction against the draft visible at the time."""
     denied = {"ok": False, "basis": "", "reason": "この返信案への元の指示、または承認時の条件を照合できません。"}
@@ -286,5 +380,51 @@ async def authorize(
             autonomy = ((room or {}).get("ai_assist_config") or {}).get("autonomy")
         except Exception:
             autonomy = None
-    return check_recent(approval=approval, owner_messages=recent, watch_notes=notes,
-                        proposal=proposal, collab_autonomy=autonomy, used_elsewhere=used)
+    result = check_recent(approval=approval, owner_messages=recent, watch_notes=notes,
+                          proposal=proposal, collab_autonomy=autonomy, used_elsewhere=used)
+    if result["ok"] or any(_norm(approval) in _norm(m.get("content") or "") for m in recent):
+        return result
+    # チャットの文字に無い言葉は、本人が貼った自分の録画（Loom）の中を探す
+    try:
+        heard = await asyncio.to_thread(_recording_result, approval, room_id, user_id, proposal, recent)
+    except Exception as e:  # noqa: BLE001
+        return dict(result, reason=result["reason"] + f"（本人が貼った録画の言葉も読めませんでした: {e}）")
+    if heard is None:
+        return result
+    return heard if heard["ok"] or heard["reason"] else result
+
+
+def _recording_result(approval, room_id, user_id, proposal, recent):
+    """本人の最近の発言に貼られた録画を聞き取り、check_recording に渡す。録画が無ければ None。"""
+    from app.services import owner_recordings
+    newest_at = _ts((recent[0] if recent else {}).get("created_at"))
+    window = [m for m in recent
+              if not newest_at or not _ts(m.get("created_at"))
+              or (newest_at - _ts(m.get("created_at"))).total_seconds() <= PRIOR_WINDOW_HOURS * 3600]
+    transcripts = {}
+    for m in window:
+        ids = owner_recordings.loom_ids(m.get("content") or "")
+        if ids:
+            transcripts[m["id"]] = "\n".join(owner_recordings.loom_text(i) for i in ids)
+    if not transcripts:
+        return None
+    used_after = {}
+    from app.services.supabase_client import get_supabase_client
+    sb = get_supabase_client().client
+    pid = (proposal or {}).get("id")
+    for mid in transcripts:
+        at = next(m["created_at"] for m in window if m["id"] == mid)
+        others = (sb.table("dan_proposals").select("id,status,action_data")
+                  .eq("source_room_id", room_id).eq("type", "outbound").eq("user_id", user_id)
+                  .in_("status", ["sent", "sending"]).gt("updated_at", at).limit(20).execute()).data or []
+        used_after[mid] = any(o["id"] != pid and (o["status"] == "sending" or (o.get("action_data") or {}).get("sent_by") == "dan")
+                              for o in others)
+    r = check_recording(approval=approval, owner_messages=window, transcripts=transcripts,
+                        proposal=proposal, used_after=used_after)
+    if not r["ok"] and not r["reason"]:
+        said = [e for t in transcripts.values() for e in recording_excerpts(t)][:6]
+        r["reason"] = ("approval の言葉が、本人のチャットの発言にも、本人が貼った録画（Loom）の聞き取りにもありません。"
+                       + ("録画の中で送る話をしている所: " + " / ".join(f"「…{e}…」" for e in said)
+                          + "。この中に本人の許可があれば、その部分をそのまま approval に写して送り直すこと。" if said else "")
+                       + "許可が無ければ、送らずに本人に送ってよいか聞くこと。")
+    return r

@@ -926,6 +926,12 @@ class ChatService:
                 except Exception:
                     import logging
                     logging.getLogger(__name__).warning("archive chat attachments failed", exc_info=True)
+                # 本人が貼った自分の録画（Loom）を裏で聞き取っておく（送る前の関所が本人の言葉として読む）
+                try:
+                    from app.services.owner_recordings import warm
+                    warm(content)
+                except Exception:  # noqa: BLE001
+                    pass
 
             return msg
         raise ValueError("Failed to send message")
