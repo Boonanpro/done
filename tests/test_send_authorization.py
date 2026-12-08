@@ -166,3 +166,102 @@ def test_earlier_approval_used_once_and_window():
     # 前の発言に送る言葉が無ければ通さない
     assert not check_recent(approval="いいよ", owner_messages=[later, _om("いいよ", T1, 1)], watch_notes=[],
                             proposal=prop(created=T2, updated=T2))["ok"]
+
+
+# --- 本人が貼った自分の録画（Loom）の言葉（2026-12-08） ---
+from app.services.send_authorization import check_recording
+from app.services.owner_recordings import loom_ids
+
+LOOM_MSG = {"id": "m1", "content": "追FBです！ https://www.loom.com/share/13f209f920d94f3faaf2663a0c4bd7f9",
+            "created_at": "2026-12-08T08:13:29+00:00"}
+SPOKEN = ("要所要所にモザイクをかけて送るっていう感じですね。それやってほしいですね。"
+          "その素材を用意してきてやってほしいですね。僕に\nメッセージ送ってもらっていいんで。"
+          "これプログラムを受講して起きた変化に関しては")
+CARD = {"id": "p1", "created_at": "2026-12-08T08:26:54+00:00", "updated_at": "2026-12-08T08:26:54+00:00",
+        "action_data": {"channel": "line"}}
+
+
+def test_loom_ids_from_owner_message():
+    assert loom_ids(LOOM_MSG["content"]) == ["13f209f920d94f3faaf2663a0c4bd7f9"]
+    assert loom_ids("台本どうなった？") == []
+
+
+def test_12_08_loom_words_are_owner_permission():
+    # 実際の件: Loom で「僕にメッセージ送ってもらっていいんで」と頼んだのに、チャットの文字に無いと止めた
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert r["ok"] and r["basis"] == "owner_recording"
+
+
+def test_loom_quote_ignores_punctuation_and_line_breaks():
+    r = check_recording(approval="僕に、メッセージ送ってもらっていいんで。", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert r["ok"]
+
+
+def test_loom_words_without_send_word_do_not_pass():
+    r = check_recording(approval="その素材を用意してきてやってほしいですね", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert not r["ok"]
+
+
+def test_loom_words_not_spoken_do_not_pass():
+    r = check_recording(approval="中村さんに送って", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert not r["ok"]
+
+
+def test_loom_negation_near_the_words_refuses():
+    spoken = "まだ送らないでね。僕にメッセージ送ってもらっていいんで、それは来週。"
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": spoken}, proposal=CARD)
+    assert not r["ok"] and r["reason"]
+
+
+def test_loom_permission_withdrawn_in_later_chat():
+    later = {"id": "m2", "content": "さっきのLINEはやっぱり待って", "created_at": "2026-12-08T08:20:00+00:00"}
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[later, LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert not r["ok"] and r["reason"]
+
+
+def test_loom_permission_after_unrelated_chat_still_counts():
+    later = {"id": "m2", "content": "効果音の一覧ってどこ？", "created_at": "2026-12-08T08:20:00+00:00"}
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[later, LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD)
+    assert r["ok"]
+
+
+def test_loom_permission_used_once():
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=CARD, used_after={"m1": True})
+    assert not r["ok"]
+
+
+def test_loom_draft_rewritten_after_recording_refuses():
+    old = dict(CARD, created_at="2026-12-08T08:00:00+00:00", updated_at="2026-12-08T08:30:00+00:00")
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": SPOKEN}, proposal=old)
+    assert not r["ok"]
+
+
+def test_loom_transcription_wobble_still_matches():
+    # 同じ Loom を聞き取り直すと「メッセージを送って」になった（12/8 実測）
+    spoken = "その素材を用意してきてやってほしいですね僕にメッセージを送ってもらっていいんででこれプログラムを"
+    r = check_recording(approval="僕にメッセージ送ってもらっていいんで", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": spoken}, proposal=CARD)
+    assert r["ok"]
+
+
+def test_recording_excerpts_show_send_talk():
+    from app.services.send_authorization import recording_excerpts
+    ex = recording_excerpts(SPOKEN)
+    assert any("メッセージ送ってもらっていいんで" in e for e in ex)
+
+
+def test_loom_particle_swap_is_not_the_same_words():
+    # 12/8 実測: 録画の「中村さんが送って」に「中村さんに送って」を当てていた
+    spoken = "これまでに中村さんが送って今のところなんかずっと"
+    r = check_recording(approval="中村さんに送って", owner_messages=[LOOM_MSG],
+                        transcripts={"m1": spoken}, proposal=CARD)
+    assert not r["ok"]

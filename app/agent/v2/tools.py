@@ -733,7 +733,7 @@ COMPOSE_MESSAGE_TOOL = {
             "owner_message_id": {"type": "string", "description": "send用。承認後に別の発言がある場合、この部屋で送る指示をした本人の発言ID。approvalにその指示の一文を写す。"},
             "review_token": {"type": "string", "description": "send用。照合結果の会話と最新の相手とのやり取り・前提を確かめて変更も撤回もない場合だけ、返された値を渡す。"},
             "approved": {"type": "boolean", "description": "propose用: 本人の最新の発言が、この送信を名指して許している時だけ true（approval も渡す）。カードを出さず、続けて send する"},
-            "approval": {"type": "string", "description": "send と approved=true の時に必須: この送信を許した本人の最新の発言から、その言葉をそのまま写す（例:「それで送って」）。「進めて」「いいよ」など送ることを名指していない言葉、承認の後に中身が変わった下書きでは送れない。予約・定期の送信（「明日9時に送っておいて」）は、見張りを立てる時に本人の言葉を note にそのまま写しておき、その言葉を渡す"},
+            "approval": {"type": "string", "description": "send と approved=true の時に必須: この送信を許した本人の最新の発言から、その言葉をそのまま写す（例:「それで送って」）。本人がチャットに貼った自分の録画（Loom）の中で話した言葉も本人の発言に数える（例: Loom の「僕にメッセージ送ってもらっていいんで」）。その時は録画で話した言葉をそのまま写す。「進めて」「いいよ」など送ることを名指していない言葉、承認の後に中身が変わった下書きでは送れない。予約・定期の送信（「明日9時に送っておいて」）は、見張りを立てる時に本人の言葉を note にそのまま写しておき、その言葉を渡す"},
             "card_request": {"type": "string", "description": "送信ボタンで依頼された案の mark_sent / release 用。依頼の受付番号。"},
             "note": {"type": "string", "description": "mark_sent用: どう送ったか（任意）"},
         },
