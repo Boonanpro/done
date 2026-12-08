@@ -6,7 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Build;
@@ -30,6 +33,13 @@ import java.util.concurrent.atomic.AtomicReference;
  * the moment its link is ready, DanPinLink) and no call holds the audio (DanAudioLease: phone calls and the pin
  * relay). It captures inside the standing pin foreground service (DanVoiceCallService PIN, microphone type), so
  * the screen may be off and the phone in a pocket; a partial wake lock keeps the CPU up between frames.
+ *
+ * While the owner's PineBuds are connected (2026-12-08, 本人「PineBudsをつないでいる間はずっとイヤホンのマイクで録る」),
+ * the capture takes the earbuds' microphone instead (Bluetooth SCO, as a call does), so the phone can stay in a
+ * pocket while the owner talks walking. Meanwhile music in the earbuds plays at call quality — the owner chose that.
+ * Any call (the phone's, LINE's, Dan's own) gets the earbuds back: in a call mode the capture returns to the phone
+ * microphone and lets the call's own route stand. The route is decided again whenever the earbuds come or go or
+ * the audio mode changes.
  */
 public final class DanPhoneLifelog {
   private static final String TAG = "DanPinBle";
@@ -45,6 +55,9 @@ public final class DanPhoneLifelog {
   private final byte[] externalOut = new byte[1275];
   private volatile String state = "off";
   private volatile long frames;   // frames handed over since the app started (diagnostics)
+  private volatile boolean viaBuds;   // the running capture takes the earbuds' microphone
+  private final Object routeLock = new Object();
+  private Thread routeOwner;          // the capture thread whose request holds the earbuds' route (guarded by routeLock)
   private int index;              // packet index, counted as the pin counts
   /** Told the moment the microphone's permission changes (kept as a field: AppOpsManager holds it by identity). */
   private final AppOpsManager.OnOpChangedListener permissionWatch = (op, pkg) -> refresh("permission changed");
@@ -59,6 +72,88 @@ public final class DanPhoneLifelog {
     // kept delivering silence, the notification kept saying 記録中.
     AppOpsManager ops = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
     ops.startWatchingMode(AppOpsManager.OPSTR_RECORD_AUDIO, context.getPackageName(), permissionWatch);
+    // The earbuds connecting or leaving, and calls beginning or ending, move the capture between the earbuds'
+    // microphone and the phone's.
+    if (Build.VERSION.SDK_INT >= 31) {
+      AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+      am.registerAudioDeviceCallback(new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { if (touchesBuds(added)) reroute("earbuds came"); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { if (touchesBuds(removed)) reroute("earbuds left"); }
+      }, main);
+      am.addOnModeChangedListener(context.getMainExecutor(), mode -> reroute("audio mode " + mode));
+    }
+  }
+
+  /** The owner's earbuds: PineBuds (Dan's firmware keeps the name PineBuds Pro). */
+  private static boolean isBuds(AudioDeviceInfo d) {
+    if (d == null) return false;
+    int t = d.getType();
+    if (t != AudioDeviceInfo.TYPE_BLUETOOTH_SCO && t != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return false;
+    CharSequence name = d.getProductName();
+    return name != null && name.toString().toLowerCase(java.util.Locale.ROOT).contains("pinebuds");
+  }
+
+  private static boolean touchesBuds(AudioDeviceInfo[] list) {
+    if (list != null) for (AudioDeviceInfo d : list) if (isBuds(d)) return true;
+    return false;
+  }
+
+  /** Main thread: the right microphone may have changed; a running capture starts over on the right one. */
+  private void reroute(String why) {
+    boolean want = wantBuds();
+    if (worker.get() == null || want == viaBuds) return;
+    android.util.Log.i(TAG, "phone lifelog: microphone change (" + why + ") to " + (want ? "earbuds" : "phone"));
+    synchronized (this) { stop(); }
+    refresh(why);
+  }
+
+  /** The earbuds' microphone is wanted: they are connected for calls and no call is on. */
+  private boolean wantBuds() {
+    if (Build.VERSION.SDK_INT < 31) return false;
+    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+    return am.getMode() == AudioManager.MODE_NORMAL && budsLink(am) != null;
+  }
+
+  /** The earbuds as a call device (Bluetooth SCO), or null. */
+  private static AudioDeviceInfo budsLink(AudioManager am) {
+    if (Build.VERSION.SDK_INT < 31) return null;
+    for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && isBuds(d)) return d;
+    return null;
+  }
+
+  /** The earbuds' microphone as an input device (same address as the call device), or null. */
+  private static AudioDeviceInfo budsInput(AudioManager am, AudioDeviceInfo link) {
+    for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+      if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && (link == null || link.getAddress().equals(d.getAddress()))) return d;
+    }
+    return null;
+  }
+
+  /** Capture thread: asks Android for the earbuds' call route; true when granted. */
+  private boolean takeBuds(Thread me) {
+    if (Build.VERSION.SDK_INT < 31) return false;
+    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+    if (am.getMode() != AudioManager.MODE_NORMAL) return false;
+    AudioDeviceInfo link = budsLink(am);
+    if (link == null) return false;
+    synchronized (routeLock) {
+      boolean ok;
+      try { ok = am.setCommunicationDevice(link); } catch (Exception e) { ok = false; }
+      if (ok) routeOwner = me;
+      android.util.Log.i(TAG, "phone lifelog: earbuds' microphone " + (ok ? "taken" : "refused") + " (" + link.getProductName() + ")");
+      return ok;
+    }
+  }
+
+  /** Capture thread: gives the earbuds' route back, unless a newer capture already holds it. */
+  private void releaseBuds(Thread me) {
+    if (Build.VERSION.SDK_INT < 31) return;
+    synchronized (routeLock) {
+      if (routeOwner != me) return;
+      routeOwner = null;
+      try { ((AudioManager) context.getSystemService(Context.AUDIO_SERVICE)).clearCommunicationDevice(); } catch (Exception ignored) {}
+      android.util.Log.i(TAG, "phone lifelog: earbuds' microphone given back");
+    }
   }
 
   /**
@@ -110,6 +205,8 @@ public final class DanPhoneLifelog {
   public static boolean capturing() { DanPhoneLifelog i = instance; return i != null && i.worker.get() != null; }
   /** off / no_permission / pin / call / test_input / recording — for the notification, logs and the adb hook. */
   public static String status() { DanPhoneLifelog i = instance; return i == null ? "off" : i.state; }
+  /** True while the capture takes the earbuds' microphone. */
+  public static boolean viaEarbuds() { DanPhoneLifelog i = instance; return i != null && i.worker.get() != null && i.viaBuds; }
   public static long framesHanded() { DanPhoneLifelog i = instance; return i == null ? 0 : i.frames; }
 
   /** DanPinLink: the pin's link became ready (true) or dropped (false). Any thread. */
@@ -220,15 +317,24 @@ public final class DanPhoneLifelog {
       OpusEncoder encoder = encoder();
       int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
       // 1 s of buffer: a GC pause or a busy moment must not drop audio
-      record = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-          AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE * 2));
+      boolean buds = takeBuds(me);
+      viaBuds = buds;
+      // The earbuds' microphone comes over the call link, which Android routes to the voice-communication source.
+      record = new AudioRecord(buds ? MediaRecorder.AudioSource.VOICE_COMMUNICATION : MediaRecorder.AudioSource.VOICE_RECOGNITION,
+          RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE * 2));
       if (record.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("microphone not available");
+      if (buds) {
+        AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        AudioDeviceInfo in = budsInput(am, budsLink(am));
+        if (in != null) record.setPreferredDevice(in);
+      }
       PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
       lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dan:PhoneLifelog");
       lock.acquire();
       record.startRecording();
       if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("microphone did not start");
-      android.util.Log.i(TAG, "phone lifelog: microphone open");
+      android.util.Log.i(TAG, "phone lifelog: microphone open (" + (buds ? "earbuds" : "phone") + ")");
+      DanVoiceCallService.refreshNotification();
       short[] pcm = new short[FRAME];
       byte[] out = new byte[1275];
       int at = 0;
@@ -248,6 +354,9 @@ public final class DanPhoneLifelog {
       main.postDelayed(() -> refresh("retry"), micAllowed() ? 30_000 : 0);
     } finally {
       if (record != null) { try { record.stop(); } catch (Exception ignored) {} record.release(); }
+      releaseBuds(me);
+      Thread now = worker.get();
+      if (now == me || now == null) viaBuds = false;   // a newer capture keeps its own
       if (lock != null && lock.isHeld()) lock.release();
       worker.compareAndSet(me, null);
       android.util.Log.i(TAG, "phone lifelog: microphone closed after " + (frames - handed) + " frames");

@@ -163,6 +163,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
    * back. Null when the pin or a call has the audio: the pin's own words then.
    */
   private fun phoneRecordingWords(): Pair<String, String>? {
+    if (DanPhoneLifelog.viaEarbuds()) return "イヤホンで記録中" to "PineBudsのマイクで、声のある所だけを記録しています。設定「スマホで記録」で止められます"
     if (DanPhoneLifelog.capturing()) return "スマホで記録中" to "声のある所だけを記録しています。設定「スマホで記録」で止められます"
     if (!DanPhoneLifelog.isEnabled(this)) return null
     return when (DanPhoneLifelog.status()) {
