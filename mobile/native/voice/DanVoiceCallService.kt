@@ -164,6 +164,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
    */
   private fun phoneRecordingWords(): Pair<String, String>? {
     if (DanPhoneLifelog.viaEarbuds()) return "イヤホンで記録中" to "PineBudsのマイクで、声のある所だけを記録しています。設定「スマホで記録」で止められます"
+    if (DanPhoneLifelog.earbudsYieldedToMedia()) return "スマホで記録中" to "動画や音楽が鳴っている間はスマホのマイクで記録しています。止まると3秒でイヤホンのマイクに戻ります"
     if (DanPhoneLifelog.capturing()) return "スマホで記録中" to "声のある所だけを記録しています。設定「スマホで記録」で止められます"
     if (!DanPhoneLifelog.isEnabled(this)) return null
     return when (DanPhoneLifelog.status()) {
