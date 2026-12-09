@@ -74,9 +74,10 @@ async def process(q, user, home, room_cache):
         else:
             items = json.loads(event['plan'])
         results = pickup.file_items(items, event['id'], user, home, rooms, known)
-        for disposition, key in results:
-            if disposition == 'queued':
-                await announce(user, key)
+        if not event['id'].startswith('会話 '):
+            for disposition, key in results:
+                if disposition == 'queued':
+                    await announce(user, key)
         with q.db:
             q.db.execute('UPDATE event SET done=1 WHERE id=?', (event['id'],))
     except Exception:

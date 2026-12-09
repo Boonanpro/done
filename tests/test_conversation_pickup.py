@@ -40,6 +40,33 @@ def test_new_and_covered_work_go_to_owners_rooms_once(tmp_path, monkeypatch):
     assert not work.room_work('unrelated-account')
 
 
+def test_recording_queues_work_without_posting_the_goal(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from scripts import conversation_pickup as worker
+
+    q = sources.Queue(tmp_path/'events')
+    monkeypatch.setattr(work, 'DB', tmp_path/'work')
+    rooms = [{'room_id': 'home'}]
+    cache = {'until': float('inf'), 'rooms': rooms}
+    announce = AsyncMock()
+    monkeypatch.setattr(worker, 'announce', announce)
+    monkeypatch.setattr(worker.user_prefs, 'items', lambda *args: [])
+    for event, goal in [('会話 12:48', '打ち合わせの候補日を調べる'),
+                        ('個人LINE 42', '打ち合わせの日時が届いた')]:
+        with q.db:
+            q.add(event, goal)
+            q.db.execute('UPDATE event SET plan=? WHERE id=?',
+                         (json.dumps([{'goal': goal, 'quote': goal}]), event))
+        asyncio.run(worker.process(q, 'owner', 'home', cache))
+        row, = [r for r in work.room_work('home') if r['goal'] == goal]
+        assert row['status'] == 'ready'
+        assert q.db.execute('SELECT done FROM event WHERE id=?', (event,)).fetchone()[0]
+        if event.startswith('会話 '):
+            announce.assert_not_awaited()
+        else:
+            announce.assert_awaited_once_with('owner', row['id'])
+
+
 def test_archive_remains_readable_and_preserves_conflicting_files(tmp_path):
     import pytest
     src, dest = tmp_path/'original.ogg', tmp_path/'nas'/'old.ogg'
