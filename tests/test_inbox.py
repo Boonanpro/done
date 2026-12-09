@@ -58,14 +58,15 @@ async def test_a_judged_item_is_said_in_its_room_or_the_home_room_and_a_watch_wa
 
 
 @pytest.mark.asyncio
-async def test_a_reply_to_what_dan_sent_is_never_dropped(home, monkeypatch):
+@pytest.mark.parametrize('verdict, destination', [('tell', 'room-sent'), ('ignore', None)])
+async def test_a_matched_reply_follows_the_notification_decision(home, monkeypatch, verdict, destination):
     marked = {}
     monkeypatch.setattr(inbox, '_mail_watches', lambda user: [])
     monkeypatch.setattr(inbox, '_recent_rooms', lambda user, limit=300: [])
     monkeypatch.setattr(inbox, '_rooms_that_know', lambda sender, rooms: [])
-    async def judge(*a, **k): return {'decision': 'ignore'}
+    async def judge(*a, **k): return {'decision': verdict}
     monkeypatch.setattr(inbox, 'judge', judge)
-    async def deliver(user, item, decision, watches): return decision.get('room_id')
+    async def deliver(user, item, decision, watches, *, room): return room
     monkeypatch.setattr(inbox, 'deliver', deliver)
     monkeypatch.setattr(inbox, '_mark', lambda item_id, result: marked.update(result))
     class Match:
@@ -73,7 +74,10 @@ async def test_a_reply_to_what_dan_sent_is_never_dropped(home, monkeypatch):
     class Routing:
         def find_route(self, item): return Match()
     monkeypatch.setattr('app.services.external_message_routing.get_external_message_routing_service', lambda: Routing())
-    assert await inbox.handle('u', mail(), set()) == 'tell' and marked['room'] == 'room-sent'
+    async def room_for(user, decision, watches): return decision['room_id']
+    monkeypatch.setattr(inbox, '_room_for', room_for)
+    assert await inbox.handle('u', mail(), set()) == verdict
+    assert marked['room'] == destination
 
 
 @pytest.mark.asyncio

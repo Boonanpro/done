@@ -84,7 +84,6 @@ def _mark_attempted(message_id: str) -> None:
 
 async def _route_new(owner_id: str) -> None:
     from app.services.external_message_routing import (
-        STRONG_REASONS,
         get_external_message_routing_service,
     )
     from app.services.imap_email_service import PROVIDERS, mailbox_address
@@ -110,13 +109,8 @@ async def _route_new(owner_id: str) -> None:
 
             # ① 機械照合
             match = await asyncio.to_thread(svc.find_route, msg)
-            if match and match.reason in STRONG_REASONS:
-                # 強い一致(ヘッダ/合言葉)＝事実なので即確定
-                result = await svc.apply_match(msg, match)
-            else:
-                # 弱い一致(送信者+直近) or 未一致 → 内容判定で漏れ拾い/ダブルチェック
-                from app.services.inbound_content_router import classify_and_route
-                result = await classify_and_route(msg, svc, weak_match=match)
+            from app.services.inbound_content_router import classify_and_route
+            result = await classify_and_route(msg, svc, weak_match=match)
 
             if result:
                 logger.info("[email] routed msg=%s -> %s", msg.get("id"), result.get("decision") or result.get("reason"))

@@ -257,7 +257,7 @@ def watch_hit(item, watches):
     its channel (or any). The condition is often only the sender, so a hit is a strong lead, not the answer: judge() looks
     at the item with the watch in hand."""
     info = item.get('sender_info') or {}
-    sender = ' '.join(str(info.get(k) or '') for k in ('from', 'handle')).lower().replace('@', ' ')
+    sender = ' '.join(str(info.get(k) or '') for k in ('from', 'handle')).lower()
     subject = (item.get('subject') or '').lower()
     channel = _CHANNELS.get(str(item.get('source') or 'gmail').lower(), str(item.get('source') or '').lower())
     for watch in watches:
@@ -272,19 +272,6 @@ def watch_hit(item, watches):
         if not watch.get('subject') or watch['subject'].lower() in subject:
             return watch
     return None
-
-
-JUDGE = """あなたはダン（本人の秘書AI）。本人あてに外から届いたもの（メール、SNS の DM や通知、サイトの問い合わせ、外部窓口のチャットなど。channel に書いてある）を1件ずつ見て、無視するか、対応するかを決める。
-届いたものは全部残るので（後で探せる）、本人に関係ないもの（広告・お知らせ・本人に用のない自動通知）は無視でよい。
-本人やダンが自分でした操作の確認（予約完了・予約確認・注文受付・登録完了・本人のログインの通知など）も、問題が書かれていなければ無視。
-対応するなら、その大きさも自分で決める:
-- tell: 一言で足りる（本人が知っておけばよい。人からの連絡・期限・お金・予定・待っていた返事など）。
-- act: 作業が要る（返事を書く・調べる・準備する。本人の記憶にその使い道があるもの、例: 経費の領収書）。送信や支払いは本人の承認後なので準備と提案まで。
-「本人の希望」が渡されたら、何よりそれに従う（いらないと言われた種類は無視、知らせてと言われた種類は知らせる）。
-待っている目印（ダンが待っているもの）に当たるメールは、言い回しが違っても、その目印の部屋で対応する。
-「これを拾った見張りの目的」が渡されたら、その目的に当たるもの（その相手からの、その件の連絡）だけ対応し、当たらないものは無視する（同じページにある関係ない連絡は、その見張りの用ではない）。
-部屋は、話の続きなら部屋の一覧から選ぶ（「差出人が出てきた部屋」があればまずそこ）。どれでもなければ空。
-JSONだけを返す: {"decision": "ignore|tell|act", "room_id": "", "watch_id": "", "line": "本人への一言（対応する時。日本語で短く、差出人と要点）", "why": "短く"}"""
 
 
 def _env():
@@ -317,7 +304,8 @@ async def judge(user_id, item, watches, rooms, hint=None, known=(), matched=None
                + f'届いたもの: {json.dumps(facts, ensure_ascii=False)}\n本文:\n{body}')
     _env()
     provider = api_job_providers.make(os.environ.get('DAN_INBOX_MODEL') or os.environ.get('DAN_API_JOB_MODEL', 'deepseek-flash'))
-    provider.start(JUDGE, [], [context])
+    from app.services import prompt_store
+    provider.start(prompt_store.text("work/inbox-notification"), [], [context])
     step = await provider.step()
     text = step['text']
     try:
@@ -463,8 +451,6 @@ async def handle(user_id, item, own, prepare=None):
     awaited = bool(hit) and decision['decision'] in ('tell', 'act') and decision.get('watch_id') in (None, '', hit['id'])
     if awaited:   # the awaited thing: handled in the watch's room
         decision['watch_id'], decision['room_id'] = hit['id'], hit['room_id']
-    if hint and decision['decision'] == 'ignore':
-        decision['decision'] = 'tell'   # a reply to Dan's own message is never silently dropped
     if mail and not hint and not awaited and decision['decision'] in ('tell', 'act'):   # repeats are a mail habit (the same notice again)
         key, now = repeat_key(item), time.time()
         with _lock:

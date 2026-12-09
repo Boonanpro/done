@@ -55,3 +55,24 @@ def test_unassigned_request_retried_goes_to_home_queue_once(tmp_path, monkeypatc
     asyncio.run(retry())
     jobs = work_continuity.room_work("home")
     assert len(jobs) == 1 and item["content"] in jobs[0]["prompt"]
+
+
+def test_matched_reply_is_judged_before_waking_the_room(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.services import inbound_content_router as router
+
+    match = SimpleNamespace(route={"origin_room_id": "project"}, reason="in_reply_to_message_id")
+    service = SimpleNamespace(supabase=None, apply_match=AsyncMock(return_value={"room": "project"}))
+    message = {"source": "gmail", "user_id": "owner"}
+    monkeypatch.setattr(router, "_recent_rooms", lambda user: [])
+    for verdict in ("ignore", "existing"):
+        monkeypatch.setattr(router, "_classify", lambda *args: {"decision": verdict})
+        result = asyncio.run(router.classify_and_route(message, service, match))
+        if verdict == "ignore":
+            assert result is None
+            service.apply_match.assert_not_awaited()
+        else:
+            assert result == {"room": "project"}
+            service.apply_match.assert_awaited_once_with(message, match)
