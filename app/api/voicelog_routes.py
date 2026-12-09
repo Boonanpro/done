@@ -45,6 +45,19 @@ def _get_user(request: Request) -> TokenData:
     return td
 
 
+class DraftVoiceSession(BaseModel):
+    provider: Literal['live', 'gemini']
+    sdp: str | None = Field(default=None, max_length=65536)
+
+
+@router.post('/draft-voice/session')
+async def draft_voice_session(request: Request, body: DraftVoiceSession):
+    from fastapi.responses import JSONResponse
+    from app.services.voice_draft_session import create
+    _get_user(request)
+    return JSONResponse(await create(body.provider, body.sdp), headers={'Cache-Control': 'no-store'})
+
+
 @router.get('/stage/{room_id}')
 async def call_stage(room_id: str, request: Request, after: int = 0, wait: float = 25):
     """What the owner's screen shows during a call (voice_stage): the caption and the current scene. Long poll: answers

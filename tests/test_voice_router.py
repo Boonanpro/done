@@ -289,7 +289,9 @@ def router_for(monkeypatch, route, reply=0.0):
     return r, sent
 
 
-def test_the_screen_does_not_draw_the_talk_by_itself(monkeypatch, tmp_path):
+@pytest.mark.parametrize('router', ['0', '1'])
+def test_the_screen_does_not_draw_the_talk_by_itself(monkeypatch, tmp_path, router):
+    monkeypatch.setenv('DAN_VOICE_ROUTER', router)
     from app.services import voice_stage
     monkeypatch.setattr(voice_stage, 'ROOT', tmp_path)
     stage = voice_stage.Stage('room-x', 's', Dialogue(), lambda *a, **k: None, user_id='u')

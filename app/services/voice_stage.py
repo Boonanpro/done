@@ -544,11 +544,8 @@ class Stage:
         self._last_replace = -1e9    # when the scene was last replaced (monotonic)
         self._tasks = set()
         self._names = None
-        # Drawing the talk on the screen by itself (decide) is off when Jev routes the call (voice_router): in the 2026-11-05
-        # 0:59 call it ran 56 times and its three drawings only redrew what the owner had said, one with an order the owner
-        # had not chosen. The screen shows real things: pages, the work's browser, drafts, pictures, and a drawing asked for.
-        from app.services import voice_router
-        self.listening = os.environ.get('DAN_VOICE_STAGE_LISTEN', '0' if voice_router.enabled() else '1') != '0'
+        # Explanatory drawings are requested explicitly. A fallback speech route must not switch them on.
+        self.listening = os.environ.get('DAN_VOICE_STAGE_LISTEN', '0') == '1'
         _stages[room_id] = self
         self.write(active=True)
 

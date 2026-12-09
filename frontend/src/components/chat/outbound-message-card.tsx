@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Circle, CircleCheck, Copy, Loader2, Mail, MessageCircle, Send, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type ProposalResponse } from '@/lib/api-client';
+import { DraftVoiceControls } from '@/components/voice/draft-voice-controls';
 import { MediaGrid, collabMediaItems } from '@/components/chat/media-grid';
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -443,6 +444,12 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
           <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-foreground">{proposal.content}</pre>
         )}
       </div>
+
+      {pending && <details className="border-t px-3 py-2 text-sm">
+        <summary className="cursor-pointer">声で直す</summary>
+        <div className="pt-2"><DraftVoiceControls body={body} disabled={busy}
+          onEdit={text => { editNumber.current++; setBody(text); setDirty(true); }} /></div>
+      </details>}
 
       {/* 操作 */}
       {pending && (

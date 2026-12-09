@@ -21,6 +21,7 @@
     "@blocknote/core": "^0.47.3",
     "@blocknote/react": "^0.47.3",
     "@blocknote/shadcn": "^0.47.3",
+    "@google/genai": "^3.8.0",
     "@gsap/react": "^2.1.2",
     "@hookform/resolvers": "^5.2.2",
     "@openuidev/react-lang": "1.0.1",
