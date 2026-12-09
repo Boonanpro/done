@@ -21,22 +21,22 @@ def database():
         yield db
 
 
-def save(user, proposal, provider, session, event, kind, content, version=1):
+def save(user, proposal, provider, session, event, kind, content, version=1, *, at=None):
     with database() as db:
         db.execute('''INSERT INTO entry VALUES (?,?,?,?,?,?,?,?,?)
           ON CONFLICT(owner,session,event,kind) DO UPDATE SET content=excluded.content,version=excluded.version
           WHERE entry.version < excluded.version''',
-          (user, str(proposal or ''), provider, str(session), str(event), kind, time.time(),
+          (user, str(proposal or ''), provider, str(session), str(event), kind, at if at is not None else time.time(),
            version, json.dumps(content, ensure_ascii=False)))
 
 
 def recent(user, proposal, provider, room=None):
     with database() as db:
         rows = db.execute('''SELECT session,kind,at,content FROM entry WHERE owner=? AND
-          ((? IS NULL AND proposal=?) OR (? IS NOT NULL AND session IN
+          ((? IS NULL AND session IN (SELECT session FROM entry WHERE owner=? AND proposal=?)) OR (? IS NOT NULL AND session IN
             (SELECT session FROM entry WHERE owner=? AND json_extract(content, '$.room')=?)))
           AND (? IS NULL OR provider=?) ORDER BY at DESC LIMIT 120''',
-          (user, str(room) if room else None, str(proposal or ''), str(room) if room else None, user, str(room or ''), provider, provider)).fetchall()
+          (user, str(room) if room else None, user, str(proposal or ''), str(room) if room else None, user, str(room or ''), provider, provider)).fetchall()
     return [dict(session=s, kind=k, at=t, **json.loads(c)) for s,k,t,c in reversed(rows)]
 
 def search(user, query, session, limit):

@@ -77,6 +77,7 @@ async def _draft_worker_owner(request):
 
 class TranscriptEntry(BaseModel):
     room: UUID | None = None
+    at: float | None = Field(default=None, ge=0, le=253402300799)
     session: UUID
     event: UUID
     provider: Literal['live', 'gemini']
@@ -94,7 +95,7 @@ async def save_draft_transcript(request: Request, body: TranscriptEntry):
     from app.services import draft_voice_history
     user = await _draft_worker_owner(request)
     await asyncio.to_thread(draft_voice_history.save, user, body.proposal, body.provider, body.session,
-                            body.event, body.role, body.model_dump(mode='json', include={'room','text','before','after'}, exclude_none=True), body.version)
+                            body.event, body.role, body.model_dump(mode='json', include={'room','text','before','after'}, exclude_none=True), body.version, at=body.at)
     return {'saved': True}
 
 
@@ -614,4 +615,10 @@ async def add_voice_transcript(room_id: str, request: Request, body: TranscriptR
             ai_context={"voice_session_id": body.session_id, "audio_endpoint": body.audio_endpoint} if body.session_id else None)
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    if body.session_id and message.get('id'):
+        import asyncio
+        from app.services import draft_voice_history
+        await asyncio.to_thread(draft_voice_history.save, user.user_id, None, 'live', body.session_id,
+                                message['id'], body.role, {'text': text, 'room': room_id},
+                                at=body.created_at.timestamp() if body.created_at else None)
     return {"ok": True, "id": message.get("id")}

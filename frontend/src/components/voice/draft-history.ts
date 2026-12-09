@@ -8,11 +8,13 @@ export function historyHeaders() {
 
 export function transcriptWriter(provider: DraftVoice, proposal?: string, room?: string) {
   const session = crypto.randomUUID();
-  const pending = new Map<string, { event: string; role: string; text: string; version: number; before?: string; after?: string }>();
+  const pending = new Map<string, { event: string; role: string; text: string; version: number; at: number }>();
   let timer: ReturnType<typeof setTimeout>;
   let last = '';
   let event = '';
   let at = 0;
+  let startedAt = 0;
+  let failures = 0;
   async function flush() {
     clearTimeout(timer);
     for (const row of [...pending.values()]) {
@@ -20,20 +22,22 @@ export function transcriptWriter(provider: DraftVoice, proposal?: string, room?:
         const version = row.version;
         const response = await fetch(path, { method: 'POST', headers: historyHeaders(), keepalive: true,
           body: JSON.stringify({ ...row, provider, proposal, session, room }) });
+        if (response.ok) failures = 0;
+        else if (response.status >= 400 && response.status < 500 && response.status !== 429) return;
         if (response.ok && version === pending.get(row.event)?.version) pending.delete(row.event);
       } catch { /* Retried on the next flush. */ }
     }
-    if (pending.size) timer = setTimeout(flush, 2000);
+    if (pending.size && failures < 6) timer = setTimeout(flush, 1000 * ++failures);
   }
   let text = '';
   let version = 0;
   function append(role: string, delta: string) {
     if (!delta) return;
     if (last !== role || Date.now()-at > 1700 || text.length + delta.length > 15000) {
-      event = crypto.randomUUID(); text = ''; version = 0;
+      event = crypto.randomUUID(); text = ''; version = 0; startedAt = Date.now() / 1000;
     }
     last = role; at = Date.now(); text += delta; version++;
-    pending.set(event, { event, role, text, version });
+    pending.set(event, { event, role, text, version, at: startedAt });
     clearTimeout(timer); timer = setTimeout(flush, 650);
   }
   return { session, append, flush };

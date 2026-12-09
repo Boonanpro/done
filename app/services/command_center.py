@@ -326,6 +326,10 @@ async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_
                     command_job_state.event(s,'error',s['error'])
             saved = command_job_state.change(job_id,reject)
             if saved['state']=='failed':
+                if draft_context:
+                    await asyncio.to_thread(draft_voice_history.save, user_id, draft_context.get('proposal'),
+                        draft_context['provider'], draft_context['session'], job_id, 'result',
+                        {'state': 'failed', 'message': saved['error'], 'job': job_id})
                 return {'accepted':False,'job_id':job_id,'error':saved['error']}
     return {"accepted": True, "engine":"steerable_cli", "receipt": {'scheduled':True,'id':job_id},
         "project": summary(target), "report_message_id": report_id(job_id)}

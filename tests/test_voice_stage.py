@@ -532,12 +532,10 @@ def test_approval_and_hesitation_words():
 async def test_the_voice_functions_reach_the_stage(room, monkeypatch):
     from app.services import voice_responses as R
     stage, fake, log = make_message_stage(room, monkeypatch)
-    out = await R.run_function('draft_message_on_stage', {'channel': 'email', 'to': 'dan-test@example.com', 'body': 'こんにちは', 'subject': '件', 'to_name': '田中様'}, 'owner-1', room, [])
-    assert out['shown'] and out['proposal_id'] == 'p1'
+    await stage.draft_message('email', 'dan-test@example.com', 'こんにちは')
     out = await R.run_function('send_message_on_stage', {}, 'owner-1', room, [])
     assert not out['sent'] and 'ボタン' in out['reason']
-    assert {t['name'] for t in R.TOOLS} >= {'draft_message_on_stage', 'revise_message_on_stage', 'discard_message_on_stage'}
-    assert 'send_message_on_stage' not in {t['name'] for t in R.TOOLS}
+    assert not {'draft_message_on_stage', 'revise_message_on_stage', 'send_message_on_stage'} & {t['name'] for t in R.TOOLS}
     stage.close()
     out = await R.run_function('send_message_on_stage', {}, 'owner-1', room, [])
     assert not out['sent'] and '画面' in out['reason']

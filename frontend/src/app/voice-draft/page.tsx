@@ -53,7 +53,7 @@ function VoiceDraftContent() {
   return <DraftList />;
 }
 
-export default function VoiceDraftComparison() {
+export default function VoiceDraftPage() {
   // html/body はアプリ全体で overflow:hidden なので、この画面は自分でスクロールする枠を持つ
   return <div className="h-dvh overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
     <Suspense><VoiceDraftContent /></Suspense>

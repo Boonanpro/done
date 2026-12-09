@@ -542,4 +542,3 @@ async def test_room_receives_spoken_request_with_card_context(monkeypatch, route
     assert requests == [(r.room_id, words, 'selected')]
     assert sent[-1]['type'] == 'session.thinking.append'
     await r.close()
-

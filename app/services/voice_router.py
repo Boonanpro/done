@@ -316,6 +316,8 @@ class Router:
                         prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), **({'auto': True} if auto else {}))
             if auto and route in ('status', 'end'):   # nothing to start: the promise was about something else
                 return
+            if route == 'other' and probability == 0:
+                return await self.luna(delegation_id, created, route=route)
             await self.run(route, target, span, delegation_id, created)
         except Exception as exc:
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
@@ -649,7 +651,7 @@ class Router:
             if route in ('message', 'document', 'lookup', 'make', 'other'):
                 from app.services.draft_voice_work import room_context
                 draft = await asyncio.to_thread(room_context, self.user_id, target,
-                    (self.stage.card or {}).get('proposal_id') if self.stage and target == self.room_id else None,
+                    (getattr(self.stage, 'card', None) or {}).get('proposal_id') if target == self.room_id else None,
                     str(self.session_id))
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
                                        **({'draft_context': draft} if draft else {}))
@@ -1041,7 +1043,6 @@ async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, inter
     target = work_room(dialogue, room_id)   # the room on his screen when he said it; the call's room is where it reports
     task, editor, frames = await prepare_chat_task(target, dialogue, words, carried)
     if draft_context:
-        from app.services import draft_voice_work
         draft_context = {**draft_context, 'instruction': words}
     if frames:   # drawn after the work has started: the work takes some seconds to start and reads them then
         loop = asyncio.get_running_loop()

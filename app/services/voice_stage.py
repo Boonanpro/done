@@ -1028,7 +1028,7 @@ class Stage:
                 'note': '画面の文面が新しい版になった。「直しました」とだけ。'}
 
     async def send_message(self, proposal_id='', speak=None):
-        return {'sent': False, 'note': '送るときは送信案カードの送信を押してください。'}
+        return {'sent': False, 'reason': '送信は本人が送信案カードの送信ボタンで確定してください。'}
 
     async def discard_message(self, proposal_id=''):
         """The owner gave the message up (「やめて」「送らないで」): the draft is withdrawn and the card leaves the stage."""

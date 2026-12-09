@@ -195,10 +195,13 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
       }).catch(() => setHistoryError('会話履歴を読めませんでした'));
     }}>
       <summary className="cursor-pointer">会話履歴</summary>
-      {historyError || (rows.length ? rows.map((row, i) => <p className="my-2 whitespace-pre-wrap break-words" key={i}>
-        {new Date(row.at * 1000).toLocaleTimeString('ja-JP')}　{({user:'みきさん',assistant:'ダン',work:'頼んだ作業',result:'作業結果',edit:'本文の変更'} as Record<string,string>)[row.kind]}　
-        {row.text || row.message || row.attachments?.map(f => f.name).join('、') || row.after || (row.state === 'done' ? '完了' : '')}
-      </p>) : '記録はまだありません')}
+      {historyError || (rows.length ? rows.map((row, i) => <div className="my-2 whitespace-pre-wrap break-words" key={i}>
+        <time>{new Date(row.at * 1000).toLocaleTimeString('ja-JP')}</time>　{({user:'みきさん', assistant:'ダン', work:'頼んだ作業', result:'作業結果', edit:'本文の変更'} as Record<string,string>)[row.kind]}　
+        {row.text || row.message}
+        {row.before !== undefined && row.before !== row.after && <details><summary>変更前の本文</summary>{row.before}</details>}
+        {row.after !== undefined && row.before !== row.after && <details><summary>変更後の本文</summary>{row.after}</details>}
+        {row.attachments?.map(f => <a className="block underline" key={f.url} href={f.url}>{f.name}</a>)}
+      </div>) : '記録はまだありません')}
     </details>
     {notice.includes('ログイン') && <a className="text-sm underline"
       href={'/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search)}>ログイン</a>}
