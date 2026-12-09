@@ -28,6 +28,9 @@ def main():
     loom = verbs.add_parser('loom')
     for arg in ('recording', 'transcript', 'clock', 'quote'):
         loom.add_argument(arg)
+    full = verbs.add_parser('loom-transcript')
+    full.add_argument('recording')
+    full.add_argument('transcript')
     decision = verbs.add_parser('learn')
     for arg in ('scene', 'version', 'basis', 'words', 'applied'):
         decision.add_argument('--' + arg, required=True)
@@ -45,6 +48,12 @@ def main():
         S.collect(*scope)
     elif args.action == 'message':
         S.from_other_room(*scope, args.origin, args.id)
+    elif args.action == 'loom-transcript':
+        from app.services.owner_recordings import LOOM_RE
+        match = LOOM_RE.match(args.recording)
+        if not match:
+            p.error('Loomの録画URLが必要です')
+        S.loom_transcript(*scope, match[1].lower(), Path(args.transcript).read_text(encoding='utf-8').splitlines())
     else:
         S.loom(*scope, args.recording, args.transcript, args.clock, args.quote)
 

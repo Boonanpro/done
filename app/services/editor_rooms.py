@@ -128,6 +128,15 @@ def room_info(room_id: str, sb=None) -> Optional[dict[str, Any]]:
     return info
 
 
+def feedback_scope(room_id: str) -> Optional[tuple[str, str]]:
+    """Look up the exact work for an incoming recording; propagate a failed lookup for retry."""
+    rows = _sb().table("projects").select("metadata").eq("room_id", room_id).limit(1).execute().data
+    editor = _editor_meta(rows[0]) if rows else None
+    if editor and editor.get("content_id"):
+        return editor["asset_room_id"], editor["content_id"]
+    return None
+
+
 def asset_room(room_id: str) -> str:
     """素材とタイムラインを持つ部屋。制作の部屋なら本体の部屋、それ以外はその部屋自身。"""
     info = room_info(room_id)
