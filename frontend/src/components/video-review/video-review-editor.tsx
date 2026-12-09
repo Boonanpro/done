@@ -5943,16 +5943,8 @@ export function VideoReviewEditor({
             className="h-full w-full"
             selectedClipId={selectedSequenceClipId}
             selectedClipIds={selectedSequenceClipIds}
-            onGroupMove={patches => updateSequenceClips(new Set([...patches.keys()].filter(id => !isLockedClip(id))),
+            onPlacementChange={patches => updateSequenceClips(new Set([...patches.keys()].filter(id => !isLockedClip(id))),
               clip => patches.get(String(clip.id)) || {})}
-            onPositionChange={(clipId, position) => updateSequenceClip(clipId, { position })}
-            onTransformChange={(clipId, transform) => {
-              // 動き（キーフレーム）がある時は、再生位置のキーを動かす（無ければ足す）
-              const c = allSequenceClips.find((x) => x.id === clipId);
-              const ks = c ? sortedKeys(c) : [];
-              if (c && ks.length) updateSequenceClip(clipId, { motion_keys: setKeyAt(ks, currentTime - c.timeline_start, transform, Number((editSequence as { frame_rate?: number } | null)?.frame_rate) || 30) });
-              else updateSequenceClip(clipId, { transform });
-            }}
             onPick={(clipId) => { if (clipId) selectSequenceClip(clipId); else clearSelection(); }}
             onPoint={handlePreviewPoint}
             onCaptionMove={(clipId, nudge) => {

@@ -956,10 +956,12 @@ function ChatInput({
   const putScreenItem = useChatAttachStore((s) => s.put);
   // 文の中に入れた @… の札 → ダンに渡す中身（送る時に、本文に残っている札の分だけ添える）
   const mentionsRef = useRef(new Map<string, string>());
+  useEffect(() => () => {
+    if (useClipMentionStore.getState().picking === projectId) stopMention();
+  }, [projectId, stopMention]);
   const beginMention = () => {
-    const ta = textareaRef.current;
-    const at = ta ? ta.selectionStart : null;
     startMention(projectId, (m: ClipMention) => {
+      const at = textareaRef.current?.selectionStart;
       mentionsRef.current.set(m.label, m.detail);
       setMessage((cur) => {
         const pos = at == null || at > cur.length ? cur.length : at;
@@ -1831,6 +1833,7 @@ function ChatInput({
       ? composeCommentsMessage(pendingComments, previewArtifactForComments, message.trim())
       : message.trim(), mentionsRef.current), screen);
     mentionsRef.current = new Map();
+    if (useClipMentionStore.getState().picking === projectId) stopMention();
     if (pendingComments.length) clearPendingComments(projectId);
     const currentReplyTo = replyTo;
 
@@ -1886,7 +1889,7 @@ function ChatInput({
     const refs = timelineRefs;
     setTimelineRefs([]);
     await sendMessageCore(content, imageUrls, fileUrls, currentReplyTo, refs);
-  }, [attachedFiles, message, sendMessageCore, sendFollowup, queryClient, projectId, replyTo, onClearReply, timelineRefs, pendingComments, clearPendingComments, previewArtifactForComments, screenItems, takeScreenItems, screenSending]);
+  }, [attachedFiles, message, sendMessageCore, sendFollowup, queryClient, projectId, replyTo, onClearReply, timelineRefs, pendingComments, clearPendingComments, previewArtifactForComments, screenItems, takeScreenItems, screenSending, stopMention]);
 
   // ── 送信の控え（lib/chat-outbox.ts）の確かめと送り直し ──
   // 開いた時・つながり直した時・前に戻った時・届いたか分からない通信が終わった時に、控えに残っている文を
@@ -2353,7 +2356,7 @@ function ChatInput({
       {mentionPicking && (
         <div data-chat-mention-hint className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2 py-1.5 text-xs text-foreground">
           <AtSign className="h-3.5 w-3.5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1">タイムラインのクリップを押すと、文の中に入ります</span>
+          <span className="min-w-0 flex-1">クリップを続けて選べます。もう一度「@」を押すと終了します</span>
           <button type="button" onClick={stopMention} className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="メンションをやめる"><X className="h-3 w-3" /></button>
         </div>
       )}

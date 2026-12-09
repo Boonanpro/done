@@ -48,9 +48,7 @@ type Props = {
   // Direct-manipulation of a clip's position/transform in the preview.
   selectedClipId?: string | null;
   selectedClipIds?: string[];
-  onGroupMove?: (patches: Map<string, Partial<SequenceClip>>) => void;
-  onPositionChange?: (clipId: string, position: { x: number; y: number; width: number; height: number }) => void;
-  onTransformChange?: (clipId: string, transform: { scale: number; x: number; y: number }) => void;
+  onPlacementChange?: (patches: Map<string, Partial<SequenceClip>>) => void;
   /** プレビューの上で押した物（テロップ・重ねた絵・映像）を選ぶ。何も無い所なら null */
   onPick?: (clipId: string | null) => void;
   /** プレビューの上でマウスを置いた・押した所（画面の幅・高さに対する割合と、そこにある物。上の物から）。
@@ -70,6 +68,37 @@ type VisualClip = {
   layer: number;
   position: { x: number; y: number; width: number; height: number } | null;
 };
+
+type NormalizedBox = NonNullable<VisualClip['position']>;
+type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+
+function usesPositionBox(vc: VisualClip) {
+  const p = vc.position;
+  return p && !(p.x <= 0.001 && p.y <= 0.001 && p.width >= 0.999 && p.height >= 0.999);
+}
+
+function pictureDragPatch(vc: VisualClip, time: number, fps: number, handle: DragHandle,
+  dx: number, dy: number, factor: number, source?: NormalizedBox): Partial<SequenceClip> {
+  const p = vc.position;
+  if (p && usesPositionBox(vc)) {
+    if (handle === 'move' || !source) return { position: { ...p, x: p.x + dx, y: p.y + dy } };
+    const left = handle.endsWith('w'), top = handle.startsWith('n');
+    const width = Math.max(.05, p.width * (1 + (left ? -dx : dx) / source.width));
+    const height = Math.max(.05, p.height * (1 + (top ? -dy : dy) / source.height));
+    return { position: { x: p.x + (left ? p.width - width : 0), y: p.y + (top ? p.height - height : 0), width, height } };
+  }
+  const adjust = (m: Motion): Motion => handle === 'move'
+    ? { scale: m.scale, x: Number((m.x + dx).toFixed(4)), y: Number((m.y + dy).toFixed(4)) }
+    : { ...m, scale: Number(Math.max(.1, Math.min(5, m.scale * factor)).toFixed(4)) };
+  const clip = vc.clip;
+  const rel = time - clip.timeline_start;
+  const keys = sortedKeys(clip);
+  if (!keys.length) return { transform: adjust(motionAt(clip, rel)) };
+  if (rel >= 0 && time < clip.timeline_end)
+    return { motion_keys: setKeyAt(keys, rel, adjust(motionAt(clip, rel)), fps) };
+  // An off-screen clip has no current frame to key. Offset its whole animation.
+  return { motion_keys: keys.map(key => ({ ...key, ...adjust(key) })) };
+}
 
 function assetSrc(a: SequenceAsset): string {
   if (a.url) return a.url;
@@ -274,7 +303,7 @@ const BLEND_OPS: Record<string, GlobalCompositeOperation> = {
 // プレビューを描く画素の倍率の上限: 長い辺 1920px まで（書き出しの 1080p と同じ細かさ）
 const MAX_CANVAS_LONG_SIDE = 1920;
 
-export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, seekRev = 0, playing, format, onTimeChange, onEnded, className, selectedClipId, selectedClipIds, onGroupMove, onPositionChange, onTransformChange, onPick, onPoint, onCaptionMove, rate: rateProp = 1, skimFrom = 5 }: Props) {
+export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, seekRev = 0, playing, format, onTimeChange, onEnded, className, selectedClipId, selectedClipIds, onPlacementChange, onPick, onPoint, onCaptionMove, rate: rateProp = 1, skimFrom = 5 }: Props) {
   const rate = Number.isFinite(rateProp) && rateProp > 0 ? rateProp : 1;
   const rateRef = useRef(rate);
   rateRef.current = rate;
@@ -1749,10 +1778,7 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
   // Selection box for the active selected clip. PiP/overlay uses its `position` window; a base
   // clip uses its SOURCE rectangle (locked to the footage aspect via `transform`) so shrinking
   // it reveals the whole source — no 9:16 crop. The box may overflow the frame.
-  const selectionBoxFor = (selectedClipId: string | null | undefined) => {
-    if (!selectedClipId) return null;
-    const vc = visualClips.find((x) => String(x.clip.id) === String(selectedClipId));
-    if (!vc) return null;
+  const selectionBoxFor = (vc: VisualClip) => {
     if (!(currentTime >= vc.clip.timeline_start && currentTime < vc.clip.timeline_end)) return null;
     if (isOneForm(vc.clip)) {
       const d = clipDims(vc.clip);
@@ -1763,8 +1789,7 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
         rect: { x: P.x / dims.w, y: P.y / dims.h, width: P.w / dims.w, height: P.h / dims.h } };
     }
     const p = vc.position;
-    const isFullPos = !!p && p.x <= 0.001 && p.y <= 0.001 && p.width >= 0.999 && p.height >= 0.999;
-    if (p && !isFullPos) {
+    if (p && usesPositionBox(vc)) {
       return { vc, kind: 'position' as const, rect: p };
     }
     const url = srcByAssetId.get(String(vc.clip.asset_id || ''));
@@ -1784,79 +1809,6 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
       rect: { x: destX / w, y: destY / h, width: destW / w, height: destH / h },
     };
   };
-  const selectedBox = selectionBoxFor(selectedClipId);
-
-  const startBoxDrag = useCallback(
-    (e: React.PointerEvent, mode: 'move' | 'nw' | 'ne' | 'sw' | 'se') => {
-      if (!selectedBox) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const wrap = wrapRef.current;
-      if (!wrap) return;
-      // the picture area inside the preview (the canvas is letterboxed in its frame)
-      const wb = wrap.getBoundingClientRect();
-      const rect = contentRect
-        ? { left: wb.left + contentRect.left, top: wb.top + contentRect.top, width: contentRect.width, height: contentRect.height }
-        : wb;
-      const start = { x: e.clientX, y: e.clientY };
-      const clipId = String(selectedBox.vc.clip.id);
-
-      let moved = false;
-      const clickUp = () => {
-        if (!moved && mode === 'move') pickAtRef.current?.({ clientX: start.x, clientY: start.y, button: 0 });
-      };
-      if (selectedBox.kind === 'transform') {
-        if (!onTransformChange) { const up0 = () => { window.removeEventListener('pointerup', up0); clickUp(); }; window.addEventListener('pointerup', up0); return; }
-        const tf0 = { ...selectedBox.tf };
-        const boxCx = selectedBox.rect.x + selectedBox.rect.width / 2;
-        const boxCy = selectedBox.rect.y + selectedBox.rect.height / 2;
-        const startDist = Math.hypot((start.x - rect.left) / rect.width - boxCx, (start.y - rect.top) / rect.height - boxCy) || 0.0001;
-        const move = (ev: PointerEvent) => {
-          if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
-          moved = true;
-          if (mode === 'move') {
-            const dx = (ev.clientX - start.x) / rect.width;
-            const dy = (ev.clientY - start.y) / rect.height;
-            onTransformChange(clipId, { scale: tf0.scale, x: Number((tf0.x + dx).toFixed(4)), y: Number((tf0.y + dy).toFixed(4)) });
-          } else {
-            const dist = Math.hypot((ev.clientX - rect.left) / rect.width - boxCx, (ev.clientY - rect.top) / rect.height - boxCy);
-            const factor = Math.max(0.1, dist / startDist);
-            onTransformChange(clipId, { scale: Number(Math.max(0.1, Math.min(5, tf0.scale * factor)).toFixed(4)), x: tf0.x, y: tf0.y });
-          }
-        };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); clickUp(); };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', up);
-        return;
-      }
-
-      if (!onPositionChange) return;
-      const p0 = { ...selectedBox.rect };
-      const move = (ev: PointerEvent) => {
-        if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
-        moved = true;
-        const dx = (ev.clientX - start.x) / rect.width;
-        const dy = (ev.clientY - start.y) / rect.height;
-        let { x, y, width, height } = p0;
-        if (mode === 'move') {
-          x = p0.x + dx; y = p0.y + dy;
-        } else {
-          if (mode === 'nw') { x = p0.x + dx; y = p0.y + dy; width = p0.width - dx; height = p0.height - dy; }
-          if (mode === 'ne') { y = p0.y + dy; width = p0.width + dx; height = p0.height - dy; }
-          if (mode === 'sw') { x = p0.x + dx; width = p0.width - dx; height = p0.height + dy; }
-          if (mode === 'se') { width = p0.width + dx; height = p0.height + dy; }
-          const MIN = 0.05;
-          width = Math.max(MIN, width); height = Math.max(MIN, height);
-        }
-        onPositionChange(clipId, { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), width: Number(width.toFixed(4)), height: Number(height.toFixed(4)) });
-      };
-      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); clickUp(); };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    },
-    [selectedBox, onPositionChange, onTransformChange, contentRect],
-  );
-
   // 選んだテロップの枠: 描かれたテロップの文字の箱を測って、映像と同じ青い枠を出す
   const [capBox, setCapBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const selectedCaption = selectedClipId ? renderCaptions.find((c) => c.id === String(selectedClipId)) || null : null;
@@ -2008,7 +1960,7 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
 
   useEffect(() => { pickAtRef.current = pickAt; }, [pickAt]);
   const editingCaption = useContext(CaptionEditContext);
-  const box = selectedBox?.rect;
+
   // Measure captions in the same coordinate system as the letterboxed picture.
   const groupIds = selectedClipIds && selectedClipIds.length > 1 ? selectedClipIds : [];
   const [captionRects, setCaptionRects] = useState<Map<string, DOMRect>>(new Map());
@@ -2030,52 +1982,70 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
     elements.forEach(el => observer.observe(el));
     return () => observer.disconnect();
   }, [sequence, selectedClipIds, currentTime, contentRect, playing]);
-  const members = groupIds.flatMap(id => {
-    if (!contentRect || playing) return [];
-    const caption = renderCaptions.find(c => c.id === id && c.start <= currentTime && c.end > currentTime);
-    const captionRect = captionRects.get(id);
-    if (caption && captionRect) {
-      const x = Number(caption.design?.x ?? 0), y = Number(caption.design?.y ?? 0.08);
-      return [{ id, rect: captionRect, captionY: y, patch: (dx: number, dy: number): Partial<SequenceClip> =>
-        ({ style: { ...caption.design, x: x + dx, y: y - dy } }) }];
-    }
-    const pic = selectionBoxFor(id);
-    if (!pic) return [];
-    const { x, y, width, height } = pic.rect;
-    const rect = new DOMRect(contentRect.left + x * contentRect.width, contentRect.top + y * contentRect.height,
-      width * contentRect.width, height * contentRect.height);
-    return [{ id, rect, captionY: null as number | null, patch: (dx: number, dy: number): Partial<SequenceClip> => {
-      if (pic.kind === 'position') return { position: { ...pic.rect, x: x + dx, y: y + dy } };
-      const transform = { ...pic.tf, x: pic.tf.x + dx, y: pic.tf.y + dy };
-      const keys = sortedKeys(pic.vc.clip);
-      return keys.length ? { motion_keys: setKeyAt(keys, currentTime - pic.vc.clip.timeline_start,
-        transform, Number(sequence?.frame_rate) || 30) } : { transform };
-    } }];
+  const selection = new Set(groupIds.length ? groupIds : selectedClipId ? [selectedClipId] : []);
+  const pictures = visualClips.filter(vc => selection.has(vc.clip.id));
+  const captions = groupIds.length ? renderCaptions.filter(c => c.id && selection.has(c.id)) : [];
+  const group = pictures.length + captions.length > 1;
+  const pictureBoxes = playing ? [] : pictures.flatMap(vc => {
+    const box = selectionBoxFor(vc);
+    return box ? [box] : [];
   });
-  function startGroupMove(e: React.PointerEvent) {
-    if (!contentRect || !onGroupMove || e.button !== 0) return;
+
+  // Only the handles at the playhead are visible. The drag snapshot also contains the
+  // other selected pictures, even if their source frames have never been decoded.
+  function startPlacementDrag(e: React.PointerEvent, mode: DragHandle, rect?: NormalizedBox) {
+    const wrap = wrapRef.current;
+    if (!contentRect || !onPlacementChange || !wrap || e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    const apply = onPlacementChange;
+    const { width, height } = contentRect;
     const start = { x: e.clientX, y: e.clientY };
-    const ys = members.flatMap(m => m.captionY == null ? [] : [m.captionY]);
+    const bounds = wrap.getBoundingClientRect();
+    const cx = rect ? rect.x + rect.width / 2 : 0, cy = rect ? rect.y + rect.height / 2 : 0;
+    const fromX = (start.x - bounds.left - contentRect.left) / width - cx;
+    const fromY = (start.y - bounds.top - contentRect.top) / height - cy;
+    const radius = Math.hypot(fromX, fromY) || 0.0001;
+    const ys = captions.map(c => Number(c.design?.y ?? 0.08));
     const minY = Math.max(-Infinity, ...ys.map(y => y - .92));
     const maxY = Math.min(Infinity, ...ys);
-    const { width, height } = contentRect;
-    const apply = onGroupMove;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const id = e.pointerId;
     const target = e.currentTarget;
+    let moved = false;
     const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== e.pointerId) return;
+      if (ev.pointerId !== id || (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3)) return;
+      moved = true;
       const dx = (ev.clientX - start.x) / width;
-      const dy = Math.min(maxY, Math.max(minY, (ev.clientY - start.y) / height));
-      apply(new Map(members.map(m => [m.id, m.patch(dx, dy)])));
+      let dy = (ev.clientY - start.y) / height;
+      const patches = new Map<string, Partial<SequenceClip>>();
+      if (mode === 'move') {
+        dy = Math.min(maxY, Math.max(minY, dy));
+        for (const caption of captions) {
+          patches.set(caption.id!, { style: { ...caption.design,
+            x: Number(caption.design?.x ?? 0) + dx, y: Number(caption.design?.y ?? .08) - dy } });
+        }
+      }
+      const factor = Math.hypot(fromX + dx, fromY + dy) / radius;
+      for (const vc of pictures) {
+        patches.set(vc.clip.id, pictureDragPatch(vc, currentTime, Number(sequence?.frame_rate) || 30,
+          mode, dx, dy, factor, rect));
+      }
+      apply(patches);
     };
-    const finish = () => {
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
       target.removeEventListener('pointermove', move as EventListener);
-      target.removeEventListener('lostpointercapture', finish);
+      target.removeEventListener('lostpointercapture', finish as EventListener);
+      target.removeEventListener('pointerup', click as EventListener);
     };
+    const click = (ev: PointerEvent) => {
+      if (ev.pointerId === id && !moved && !group && mode === 'move')
+        pickAtRef.current?.({ clientX: start.x, clientY: start.y, button: 0 });
+    };
+    target.setPointerCapture(id);
     target.addEventListener('pointermove', move as EventListener);
-    target.addEventListener('lostpointercapture', finish);
+    target.addEventListener('pointerup', click as EventListener);
+    target.addEventListener('lostpointercapture', finish as EventListener);
   }
   const handle = 'absolute h-3 w-3 rounded-sm border border-white bg-sky-400';
 
@@ -2153,12 +2123,13 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
           </div>
         ) : null;
       })}
-      {members.length > 1 && !editingCaption && members.map(m => (
-        <div key={m.id} data-preview-group-member={m.id} className="absolute cursor-move border-2 border-sky-400"
-          style={{ left: m.rect.x, top: m.rect.y, width: m.rect.width, height: m.rect.height, touchAction: 'none' }}
-          onPointerDown={startGroupMove} />
-      ))}
-      {members.length < 2 && capBox && !editingCaption ? (
+      {group && !playing && !editingCaption && captions.map(c => {
+        const rect = c.id && c.start <= currentTime && currentTime < c.end && captionRects.get(c.id);
+        return rect ? <div key={c.id} data-preview-group-member={c.id} className="absolute cursor-move border-2 border-sky-400"
+          style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, touchAction: 'none' }}
+          onPointerDown={e => startPlacementDrag(e, 'move')} /> : null;
+      })}
+      {!group && capBox && !editingCaption ? (
         <div
           data-caption-select-box
           className="absolute cursor-move rounded-sm border-2 border-sky-400 bg-sky-400/10"
@@ -2171,24 +2142,18 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
           title="ダブルクリックで文字を編集、ドラッグで位置を移動"
         />
       ) : null}
-      {members.length < 2 && box && !capBox ? (
-        <div
+      {contentRect && !editingCaption && pictureBoxes.map(({ vc, rect: box }) => (
+        <div key={vc.clip.id} data-preview-group-member={group ? vc.clip.id : undefined}
           className="absolute cursor-move border-2 border-sky-400"
-          style={{
-            ...(contentRect
-              ? { left: contentRect.left + box.x * contentRect.width, top: contentRect.top + box.y * contentRect.height,
-                  width: box.width * contentRect.width, height: box.height * contentRect.height }
-              : { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.width * 100}%`, height: `${box.height * 100}%` }),
-            touchAction: 'none',
-          }}
-          onPointerDown={(e) => startBoxDrag(e, 'move')}
-        >
-          <div className={`${handle} -left-1.5 -top-1.5 cursor-nwse-resize`} onPointerDown={(e) => startBoxDrag(e, 'nw')} />
-          <div className={`${handle} -right-1.5 -top-1.5 cursor-nesw-resize`} onPointerDown={(e) => startBoxDrag(e, 'ne')} />
-          <div className={`${handle} -bottom-1.5 -left-1.5 cursor-nesw-resize`} onPointerDown={(e) => startBoxDrag(e, 'sw')} />
-          <div className={`${handle} -bottom-1.5 -right-1.5 cursor-nwse-resize`} onPointerDown={(e) => startBoxDrag(e, 'se')} />
+          style={{ left: contentRect.left + box.x * contentRect.width, top: contentRect.top + box.y * contentRect.height,
+            width: box.width * contentRect.width, height: box.height * contentRect.height, touchAction: 'none' }}
+          onPointerDown={e => startPlacementDrag(e, 'move', box)}>
+          <div className={`${handle} -left-1.5 -top-1.5 cursor-nwse-resize`} onPointerDown={e => startPlacementDrag(e, 'nw', box)} />
+          <div className={`${handle} -right-1.5 -top-1.5 cursor-nesw-resize`} onPointerDown={e => startPlacementDrag(e, 'ne', box)} />
+          <div className={`${handle} -bottom-1.5 -left-1.5 cursor-nesw-resize`} onPointerDown={e => startPlacementDrag(e, 'sw', box)} />
+          <div className={`${handle} -bottom-1.5 -right-1.5 cursor-nwse-resize`} onPointerDown={e => startPlacementDrag(e, 'se', box)} />
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }
