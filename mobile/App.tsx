@@ -694,6 +694,13 @@ function isEditorUrl(url: string) {
   } catch { return false; }
 }
 
+function isVoiceDraftUrl(url: string) {
+  try {
+    const page = new URL(url);
+    return page.origin === new URL(API_BASE_URL).origin && /^\/voice-draft\/?$/.test(page.pathname);
+  } catch { return false; }
+}
+
 // スマホの形で開く印（phone=1）を付けた、入口の中の道（/production-workspace?…）。
 function editorPath(url: string) {
   const u = new URL(url);
@@ -3970,10 +3977,8 @@ function AppMain() {
     catch (error) { Alert.alert('運用室を開けませんでした', (error as Error).message); }
   }
 
-  // 制作エディターをアプリの中の画面で開く。中の画面はアプリのログインを持たないので、入館証の入口（/enter）を通して
-  // その画面にもログインを入れる（エディターは localStorage の done-token とクッキーを使う）。
-  async function openEditor(url: string) {
-    const path = editorPath(url);
+  // アプリ内の画面にも入館証を渡し、同じアカウントで開く。
+  async function openSignedInView(path: string, title: string, editor = false) {
     const shown = `${API_BASE_URL}${path}`;
     let target = shown;
     if (token) {
@@ -3981,8 +3986,12 @@ function AppMain() {
       const refresh = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null);
       target = (await signedInBrowserUrl(API_BASE_URL, fresh, refresh, path)) || shown;
     }
-    setArtifactView({ title: ui('Studio', '制作'), url: target, shown, editor: true });
+    setArtifactView({ title, url: target, shown, editor });
     setScreen('artifact');
+  }
+
+  function openEditor(url: string) {
+    return openSignedInView(editorPath(url), ui('Studio', '制作'), true);
   }
 
   function handleOpenEditor() {
@@ -4020,6 +4029,11 @@ function AppMain() {
     if (isXOperation(normalized)) { void openPrivateArtifact(); return; }
     // アプリの中で開く（画像・動画を読む）のはダンのファイルだけ。外の画像・動画はブラウザで開く（isDanFile の説明）
     if(isDanFile(normalized)&&(mediaKind(normalized)||chatMedia.some(x=>x.url===normalized))){openChatMedia(normalized,mediaKind(normalized)||chatMedia.find(x=>x.url===normalized)?.kind||'image');return;}
+    if (isVoiceDraftUrl(normalized)) {
+      const page = new URL(normalized);
+      void openSignedInView(page.pathname + page.search + page.hash, ui('Voice draft', '声で下書きを直す'));
+      return;
+    }
     if (isEditorUrl(normalized)) { void openEditor(normalized); return; }
     if (isArtifactUrl(normalized)) {
       setArtifactView({
