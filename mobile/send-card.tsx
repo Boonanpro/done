@@ -42,7 +42,6 @@ export function ConfirmCard({ id, request, onAnswer }: { id: string; request: Re
     if (approve && choices.length > 0 && !choice) { setError('どれにするか選んでください'); return; }
     setBusy(true); setError('');
     try {
-      if (kind === 'voice') { if (mounted.current && activeId.current === id) await onVoiceEdit?.(id); return; }
       const next = await request<Proposal>(`/chat/proposals/${id}/respond`, { method: 'POST', body: JSON.stringify({ action: approve ? 'approve' : 'reject' }) });
       setP({ ...p, status: next.status });
       onAnswer(approve ? `承認: ${p.title}${choice ? `（${choice}）` : ''}` : `やめる: ${p.title}`);
@@ -167,6 +166,10 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
     try {
       if (kind !== 'discard' && (dirty || body !== loaded.current)) {
         await request(`/chat/proposals/${id}/draft`, { method: 'PATCH', body: JSON.stringify({ body }) });
+      }
+      if (kind === 'voice') {
+        if (mounted.current && activeId.current === id) await onVoiceEdit?.(id);
+        return;
       }
       const next = await request<Proposal>(`/chat/proposals/${id}/${kind}`, { method: 'POST' });
       if (!mounted.current || activeId.current !== id) return;
