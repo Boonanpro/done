@@ -238,3 +238,62 @@ def test_stalled_export_parts_go_running_ones_stay(dt):
     m.plan_export_parts(plan, {str(old)})
     assert plan.items == []
     assert final.exists() and fresh.exists()
+
+
+def _git(where, *args):
+    import subprocess
+    subprocess.run(['git', '-C', str(where), *args], check=True, capture_output=True)
+
+
+def _repo_with_worktree(m, live, ws, name, old_days):
+    _git(live, 'init', '-q', '-b', 'main')
+    _git(live, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base')
+    _git(live, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    wt = ws / name
+    _git(live, 'worktree', 'add', '-q', '-b', f'dan/{name}', str(wt))
+    return wt
+
+
+def _age(p: Path, days):
+    t = time.time() - days * 86400
+    for r, ds, fs in os.walk(p):
+        for n in ds + fs:
+            os.utime(os.path.join(r, n), (t, t), follow_symlinks=False)
+    os.utime(p, (t, t))
+
+
+def test_stale_worktree_keeps_leftovers_in_branch_then_goes(dt, monkeypatch):
+    """10日手が止まった作業場所は、書きかけと main に無い直しを分岐に残してから消す。新しい物は残す。"""
+    m, ws, live, data = dt
+    data.mkdir(parents=True, exist_ok=True)
+    wt = _repo_with_worktree(m, live, ws, 'old-try', 12)
+    _git(wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'unmerged')
+    (wt / 'notes.md').write_text('書きかけ')
+    old = time.time() - 12 * 86400
+    monkeypatch.setattr(m, 'now', lambda: time.time())
+    monkeypatch.setattr(m, 'newest_mtime', lambda p, depth=3: old)
+    real_git = m.git
+    def fake_git(where, *args, check=False):
+        if args[:2] == ('log', '-1'):
+            class R: stdout = str(int(old)); returncode = 0; stderr = ''
+            return R()
+        return real_git(where, *args, check=check)
+    monkeypatch.setattr(m, 'git', fake_git)
+    plan = m.Plan(); m.plan_worktrees(plan, set())
+    items = {Path(i['path']).name: i for i in plan.items}
+    assert 'old-try' in items and items['old-try']['save_branch'] == 'dan/old-try'
+    monkeypatch.setattr(m, 'git', real_git)
+    res = m.execute(plan)
+    assert res['failed'] == 0 and not wt.exists()
+    import subprocess
+    show = subprocess.run(['git', '-C', str(live), 'show', 'dan/old-try:notes.md'], capture_output=True, text=True)
+    assert show.stdout == '書きかけ'
+
+
+def test_recent_unmerged_worktree_stays(dt, monkeypatch):
+    m, ws, live, _ = dt
+    wt = _repo_with_worktree(m, live, ws, 'new-try', 0)
+    _git(wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'unmerged')
+    (wt / 'notes.md').write_text('書きかけ')
+    plan = m.Plan(); m.plan_worktrees(plan, set())
+    assert not plan.items and wt.exists()

@@ -4,6 +4,7 @@
 
   releases   ダン自身の古い版の控え。今使っている版・ひとつ前の版・動いている処理が使う版・新しい3つ・1日以内の版は残す。
   worktrees  直し終わった作業場所（work.py）。main に全部入っていて、書きかけ・閉じていない処理・2日以内の手が無い物だけ。
+             10日手が止まった物は、書きかけを分岐にコミットしてから消す（分岐は残る）。
   versions   同じ動画の古い版（…v6 / v7 … と番号が付いた物の、いちばん新しい番号より前）。7日たった物だけ。
   scratch    書き出しの途中にできたファイル（_ で始まる映像・音、_pre_v・_tmp・.npy など）。2日たった物だけ。
   archive    撮影した元の映像と納品物を NAS の 案件/<お客さん>/<日付>_撮影|_納品/ へ写す（大きさとSHA-256を読み戻して照合）。
@@ -52,6 +53,11 @@ FULL_EVERY = 20 * 3600
 WAKE_EVERY = 12 * 3600
 RELEASE_KEEP_NEWEST = 3
 WORKTREE_IDLE = 2 * DAY
+# 2026-12-10: 書きかけや main に入れていない直しを残したまま手が止まった作業場所が約45個・約70GB、ずっと残っていた。
+# 10日手が入っていない物は、書きかけを分岐にコミットして残してから作業場所だけ消す（分岐は消さないので
+# `git worktree add <場所> <分岐>` でいつでも元に戻せる）。
+STALE_WORKTREE_IDLE = 10 * DAY
+STALE_UNTRACKED_MAX = 50_000_000
 VERSION_AGE = 7 * DAY
 SCRATCH_AGE = 2 * DAY
 ARCHIVE_DELETE_AGE = 14 * DAY
@@ -329,19 +335,28 @@ def plan_worktrees(plan: Plan, opened: set[str]):
         if p.parent != WS or not p.is_dir() or not branch.startswith(('dan/', 'wip/')):
             continue
         counts = git(LIVE, 'rev-list', '--left-right', '--count', f'origin/main...{branch}').stdout.split()
-        if len(counts) != 2 or counts[1] != '0':
-            plan.keep('worktrees', p, 'main にまだ入っていない直しがある'); continue
+        unmerged = len(counts) != 2 or counts[1] != '0'
         if is_open(p, opened):
             plan.keep('worktrees', p, '開いている処理がある'); continue
         last = git(p, 'log', '-1', '--format=%ct').stdout.strip()
-        if not last.isdigit() or now() - int(last) < WORKTREE_IDLE or now() - newest_mtime(p) < WORKTREE_IDLE:
+        idle = min(now() - int(last), now() - newest_mtime(p)) if last.isdigit() else 0
+        stale = idle >= STALE_WORKTREE_IDLE
+        if unmerged and not stale:
+            plan.keep('worktrees', p, 'main にまだ入っていない直しがある'); continue
+        if idle < WORKTREE_IDLE:
             plan.keep('worktrees', p, '2日以内に手が入っている'); continue
         status = git(p, 'status', '--porcelain', '--ignored').stdout.splitlines()
         dirty = [l for l in status if not l.startswith('!!')]
-        if dirty:
+        if dirty and not stale:
             plan.keep('worktrees', p, '書きかけ（保存していない変更）がある'); continue
+        if dirty:
+            new_bytes = sum(size_of(p / l[3:].strip().strip('"')) for l in dirty if l.startswith('??'))
+            if new_bytes > STALE_UNTRACKED_MAX:
+                plan.keep('worktrees', p, '保存していない大きなファイルがある'); continue
         odd = []
         for l in status:
+            if not l.startswith('!!'):
+                continue           # 書きかけは上で分岐にコミットして残す
             rel = l[3:].strip().strip('"')
             if IGNORED_OK.match(rel):
                 continue
@@ -351,6 +366,10 @@ def plan_worktrees(plan: Plan, opened: set[str]):
             odd.append(rel)
         if odd:
             plan.keep('worktrees', p, '作業場所にしか無いファイルがある: ' + ', '.join(odd[:3])); continue
+        if unmerged or dirty:
+            plan.add('worktrees', p, f'10日以上手が止まった作業場所（中身は分岐 {branch} に残す）',
+                     save_branch=branch if dirty else None)
+            continue
         plan.add('worktrees', p, '直し終わった作業場所')
 
 
@@ -655,6 +674,18 @@ def make_plan() -> Plan:
     return plan
 
 
+def _save_leftovers(p: Path) -> bool:
+    """手が止まった作業場所の書きかけを、その分岐にコミットして残す（消す前だけ）。"""
+    if git(p, 'add', '-A').returncode != 0:
+        log(f'書きかけを残せないので作業場所を消しません {p}'); return False
+    res = git(p, '-c', 'user.name=Dan', '-c', 'user.email=dan@localhost', 'commit', '--no-verify', '-q',
+              '-m', 'wip: 片付けの前に残した書きかけ（disk_tidy）')
+    clean = not [l for l in git(p, 'status', '--porcelain').stdout.splitlines() if l.strip()]
+    if res.returncode != 0 or not clean:
+        log(f'書きかけを残せないので作業場所を消しません {p}: {res.stderr.strip()[:200]}'); return False
+    return True
+
+
 def _remove_worktree(p: Path) -> bool:
     for r, ds, fs in os.walk(p):
         for name in ds + fs:
@@ -686,7 +717,7 @@ def execute(plan: Plan) -> dict:
             if not p.exists():
                 continue
             if it['kind'] in ('releases', 'worktrees'):
-                ok = _remove_worktree(p)
+                ok = (not it.get('save_branch') or _save_leftovers(p)) and _remove_worktree(p)
             elif it['kind'] == 'archived-local':
                 nas = nas or nas_root()
                 d = nas / it['dest'] if nas else None
