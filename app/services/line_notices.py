@@ -18,6 +18,8 @@ import re
 import shutil
 import subprocess
 import time
+import threading
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -92,7 +94,7 @@ def parse(dump):
             if title == 'LINE':   # 「〇〇が友だちになりました」 and LINE's own notices
                 continue
             stamp = re.search(r'when=(\d{12,14})', block)
-            mid = extras.get('line.message.id') or f"n{stamp.group(1) if stamp else ''}{abs(hash(title)) % 10**6}"
+            mid = extras.get('line.message.id') or f"n{stamp.group(1) if stamp else ''}{hashlib.sha256(title.encode()).hexdigest()[:10]}"
             out[mid] = {'id': mid, 'talk': talk or title, 'sender': title.split(': ')[-1], 'text': extras.get('android.text', ''),
                         'at': int(stamp.group(1)) / 1000 if stamp else time.time(), 'group': group}
     return sorted(out.values(), key=lambda r: r['at'])
@@ -129,16 +131,33 @@ def record_once(known):
     for row in now():
         if row['id'] in known:
             continue
-        known.add(row['id'])
         path = _file(row['at'])
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with path.open('a', encoding='utf-8') as f:
             f.write(json.dumps({**row, 'seen_at': time.time()}, ensure_ascii=False) + '\n')
+        known.add(row['id'])
         added += 1
     return added
 
 
+def notice_events(wake):
+    # The tag carries package metadata. Only LINE wakes the existing reader.
+    while True:
+        try:
+            with subprocess.Popen([ADB, '-s', SERIAL, 'logcat', '-b', 'events', '-T', '1',
+                                   '-s', 'notification_enqueue'], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as proc:
+                for line in proc.stdout:
+                    if PACKAGE.encode() in line:
+                        wake.set()
+        except OSError:
+            pass
+        time.sleep(30)
+
+
 def main():
+    wake = threading.Event()
+    threading.Thread(target=notice_events, args=(wake,), daemon=True).start()
     known = {r['id'] for r in recorded(days=40)}
     failing = 0
     while True:
@@ -152,7 +171,8 @@ def main():
                 print(f'{datetime.now(JST):%m-%d %H:%M:%S} {exc}', flush=True)
         except Exception as exc:   # one bad dump must not stop the recorder
             print(f'{datetime.now(JST):%m-%d %H:%M:%S} {type(exc).__name__}: {exc}', flush=True)
-        time.sleep(INTERVAL_S)
+        wake.wait(INTERVAL_S)
+        wake.clear()
 
 
 if __name__ == '__main__':

@@ -1143,6 +1143,14 @@
    "source": "app/services/voice_router.py",
    "why": "行き先や画面を見る判断を採用する下限です。0から1の値で、届かない行き先は判断役に渡します。先読みした行き先には0.85以上も必要です。",
    "kind": "probability"
+  },
+  {
+   "id": "work/conversation-pickup",
+   "title": "会話・受信から宿題を拾う",
+   "place": "work",
+   "reader": "会話と受信を読むダン",
+   "when": "新しい文字起こしや受信が届いた時",
+   "source": "app/services/conversation_pickup.py"
   }
  ]
 }

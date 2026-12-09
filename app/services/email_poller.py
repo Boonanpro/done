@@ -87,15 +87,9 @@ async def _route_new(owner_id: str) -> None:
         STRONG_REASONS,
         get_external_message_routing_service,
     )
-    import os as _os
-    from app.config import settings
+    from app.services.imap_email_service import PROVIDERS, mailbox_address
     from app.services.external_message_routing import _extract_email
-    # 自己ループ防止の「自分のアドレス」＝実際に送信/巡回しているメールボックスのみ。
-    # 既定は送信元の GMAIL_ADDRESS だけ。icloud を巡回している時だけ icloud も含める。
-    own_addrs = {(settings.GMAIL_ADDRESS or "").lower()}
-    if _os.getenv("DAN_POLL_ICLOUD", "0").lower() in {"1", "true", "yes", "on"}:
-        own_addrs.add((settings.ICLOUD_ADDRESS or "").lower())
-    own_addrs -= {""}
+    own_addrs = {mailbox_address(key).lower() for key in PROVIDERS} - {""}
 
     svc = get_external_message_routing_service()
     msgs = await asyncio.to_thread(_unrouted_messages, owner_id)
@@ -105,6 +99,10 @@ async def _route_new(owner_id: str) -> None:
             # 自己ループ防止。inbox には残すだけ。
             si = msg.get("sender_info") or {}
             sender_email = (_extract_email(si.get("from")) or si.get("email") or "").lower()
+            from app.services.inbox import CODE
+            if CODE.search(msg.get('subject') or ''):
+                await asyncio.to_thread(_mark_attempted, msg["id"])
+                continue
             if sender_email and sender_email in own_addrs:
                 logger.info("[email] skip own-sender msg=%s (%s)", msg.get("id"), sender_email)
                 await asyncio.to_thread(_mark_attempted, msg["id"])
@@ -156,13 +154,24 @@ async def _tick() -> None:
 
 async def poller_loop() -> None:
     logger.info("[email] poller started (interval=%ss)", POLL_INTERVAL)
-    while True:
-        try:
-            if _enabled():
-                await _tick()
-        except Exception as e:  # noqa: BLE001
-            logger.error("[email] tick error: %s", e)
-        await asyncio.sleep(POLL_INTERVAL)
+    import threading
+    from app.services import mail_arrival
+    wake, stop = asyncio.Event(), threading.Event()
+    mail_arrival.start(asyncio.get_running_loop(), wake, stop)
+    try:
+        while True:
+            wake.clear()
+            try:
+                if _enabled():
+                    await _tick()
+            except Exception as e:
+                logger.warning("[email] tick error: %s", e)
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=POLL_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        stop.set()
 
 
 def start_poller() -> Optional["asyncio.Task"]:

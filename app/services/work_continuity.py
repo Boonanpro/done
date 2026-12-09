@@ -229,7 +229,7 @@ async def room_busy(room_id) -> bool | None:
 
 # Notices that do not belong to the owner's running work: while that work runs they go to the room's receiver
 # (room_receiver) instead of waiting for it. Other work (a resumed task of the room itself) waits for the room.
-RECEIVER_SOURCES = {'inbound', 'followup'}
+RECEIVER_SOURCES = {'inbound', 'followup', 'conversation'}
 
 
 async def execute(*, key, room_id, user_id, prompt, source='event', project_id=None):

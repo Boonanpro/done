@@ -89,6 +89,11 @@ async def home_room(user_id):
     room = settings(user_id).get('home_room')
     if room:
         return room
+    target = Path.home()/'.dan'/'conversation-pickup'/'home.json'
+    if target.exists():
+        config = json.loads(target.read_text())
+        if user_id == config.get('user_id') and config.get('room_id'):
+            return config['room_id']
     from app.services.chat_service import ChatService
     return (await ChatService().get_or_create_dan_room(user_id))['id']
 
@@ -369,16 +374,17 @@ async def deliver(user_id, item, decision, watches, room=None):
     return room
 
 
-async def say(user_id, room_id, text, push=True):
+async def say(user_id, room_id, text, push=True, message_id=None):
     """Dan's line in a room (the user's home room when none), pushed. Everything the bell used to hold is said here."""
     from app.services.chat_service import ChatService
     try:
         room = room_id or await home_room(user_id)
-        message = await ChatService().send_message(room, user_id, text, sender_type='ai')
+        kwargs = {'message_id': message_id} if message_id else {}
+        message = await ChatService().send_message(room, user_id, text, sender_type='ai', **kwargs)
     except Exception:
         logger.exception('inbox: could not say in %s', room_id)   # never breaks the caller; the record stays where it was
         return None
-    if push:
+    if push and not (message or {}).get('_existed'):
         try:
             from app.services.push_service import get_push_service
             await get_push_service().notify_room(room_id=f'user:{user_id}', exclude_type='ai', title='Dan', body=text[:120], url='/chat')

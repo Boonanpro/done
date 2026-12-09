@@ -44,10 +44,10 @@ async def token(user_id):
     return value
 
 
-async def _get(user_id, path, params=None):
+async def _get(user_id, path, params=None, *, fresh=False):
     key = (user_id, path, tuple(sorted((params or {}).items())))
     held = _cache.get(key)
-    if held and time.monotonic() - held[1] < CACHE_S:
+    if not fresh and held and time.monotonic() - held[1] < CACHE_S:
         return held[0]
     import httpx
     headers = {'X-ChatWorkToken': await token(user_id)}
@@ -78,7 +78,7 @@ def when(stamp):
     return f'{moment.month}月{moment.day}日 {moment.hour}:{moment.minute:02d}'
 
 
-def plain(body):
+def plain(body, limit=TEXT):
     """The message as a person reads it: Chatwork's tags turned into words."""
     text = str(body or '')
     text = re.sub(r'\[To:\d+\]\s*', '@', text)
@@ -93,7 +93,7 @@ def plain(body):
     text = re.sub(r'\[/?(info|title|code|hr|task[^\]]*)\]', ' ', text)
     text = re.sub(r'[ \t]+', ' ', text)
     text = re.sub(r'\n{3,}', '\n\n', text).strip()
-    return text if len(text) <= TEXT else text[:TEXT] + f'…（全{len(text)}字）'
+    return text if limit is None or len(text) <= limit else text[:limit] + f'…（全{len(text)}字）'
 
 
 def norm(text):
