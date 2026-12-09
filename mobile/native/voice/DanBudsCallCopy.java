@@ -46,6 +46,7 @@ public final class DanBudsCallCopy {
   private volatile boolean inCall;
   private volatile String state = "idle";
   private volatile long records, bytes;
+  private final DanRecordingGap recordingGap = new DanRecordingGap();
   private long retryAt, callEndedAt;   // elapsedRealtime: next attach attempt; when the phone left the call
   private final Runnable poll = this::check;
 
@@ -83,6 +84,7 @@ public final class DanBudsCallCopy {
     boolean call = callMode(audio.getMode()) && !DanAudioLease.active();   // Dan's own calls are recorded by Dan
     if (call && !inCall) { android.util.Log.i(TAG, "call began (mode " + audio.getMode() + ")"); retryAt = 0; }
     if (!call && inCall) { android.util.Log.i(TAG, "call ended (mode " + audio.getMode() + ")"); callEndedAt = now; }
+    recordingGap.check(context, call, DanPhoneLifelog.isEnabled(context), now);
     inCall = call;
     if (call && reader == null && now >= retryAt) {
       Thread t = new Thread(this::run, "DanBudsCallCopy");
@@ -294,6 +296,7 @@ public final class DanBudsCallCopy {
         }
         take(0, Math.min(160, a));
         take(1, Math.min(160, b));
+        if (inCall) recordingGap.frame(android.os.SystemClock.elapsedRealtime());
         DanPhoneLifelog.offerExternal(context, frame);
       }
     }

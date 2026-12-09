@@ -147,16 +147,6 @@ def split_conversations():
             log(f'conversations {day} failed: {traceback.format_exc(limit=2)}')
 
 
-def cleanup_audio():
-    cutoff = (datetime.now(lifelog.JST) - timedelta(days=lifelog.KEEP_DAYS)).strftime('%Y-%m-%d')
-    for folder in lifelog.AUDIO_ROOT.glob('20??-??-??'):
-        if folder.name < cutoff:
-            for f in folder.iterdir():
-                if f.is_file():
-                    f.unlink(missing_ok=True)
-            folder.rmdir()
-
-
 def main():
     lifelog.STATE_ROOT.mkdir(parents=True, exist_ok=True)
     lock = (lifelog.STATE_ROOT / 'worker.lock').open('w')
@@ -176,12 +166,9 @@ def main():
     log(f'model loaded: {name} {device}; speakers {"on" if speakers.available() else "off (no models)"}; '
         f'conversations {"on" if sessions.available() else "off (no pyannote)"}')
     completed, retries = set(), {}
-    last_cleanup = last_names = last_sessions = 0
+    last_names = last_sessions = 0
     while True:
         try:
-            if time.time() - last_cleanup > 21600:
-                cleanup_audio()
-                last_cleanup = time.time()
             count = run_pass(model, completed, retries)
             (lifelog.STATE_ROOT / 'worker-status.json').write_text(json.dumps({'at': time.time(), 'pending': count, 'retrying': len(retries)}))
             if not count and time.time() - last_sessions > 120:

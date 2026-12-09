@@ -25,34 +25,9 @@ _CANDIDATE_LIMIT = 15
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
-def _recent_rooms(sb, limit: int = _CANDIDATE_LIMIT) -> list[dict]:
-    rows = (
-        sb.table("chat_rooms")
-        .select("id,name,last_message_preview,last_message_at")
-        # desc は NULL が先頭に来る(PostgreSQL仕様)。nullsfirst=False にしないと
-        # last_message_at 無しの空ルームが15枠を全部食い潰し、実際に動いている
-        # 案件ルームが LLM に1件も渡らない。
-        .order("last_message_at", desc=True, nullsfirst=False)
-        .limit(limit)
-        .execute()
-        .data
-        or []
-    )
-    # サイドバーの実体はプロジェクト。chat_rooms.name は大抵 None なので
-    # projects.title で補完しないと、LLMには「(無題)」の羅列しか見えず判定できない。
-    ids = [r["id"] for r in rows]
-    if ids:
-        try:
-            projs = (
-                sb.table("projects").select("room_id,title").in_("room_id", ids).execute().data or []
-            )
-            titles = {p["room_id"]: p["title"] for p in projs if p.get("title")}
-            for r in rows:
-                if not r.get("name") and r["id"] in titles:
-                    r["name"] = titles[r["id"]]
-        except Exception:
-            logger.exception("[content-route] project title lookup failed")
-    return rows
+def _recent_rooms(user_id):
+    from app.services.inbox import _recent_rooms as projects
+    return [{"id": r["room_id"], "name": r["title"]} for r in projects(user_id)]
 
 
 def _parse_json(raw: Optional[str]) -> Optional[dict]:
@@ -133,7 +108,7 @@ async def classify_and_route(
 
     sb = svc.supabase
     weak_room_id = weak_match.route["origin_room_id"] if weak_match else None
-    rooms = await asyncio.to_thread(_recent_rooms, sb)
+    rooms = await asyncio.to_thread(_recent_rooms, detected_message["user_id"])
 
     data = await asyncio.to_thread(_classify, detected_message, rooms, weak_room_id)
 
@@ -162,7 +137,9 @@ async def classify_and_route(
 
     # 既存案件のルームが特定できたら、通知タブではなくそのルームでダンを起動する。
     # 草案は wake されたダンがルーム文脈込みで自分で書くので、ここでは作らない。
-    if decision == "new":
+    if decision == "notify" and weak_room_id:
+        room_id = weak_room_id
+    if decision == "new" or (decision == "notify" and not room_id):
         from app.services.inbox import home_room
         room_id = await home_room(detected_message["user_id"])
     if decision in ("existing", "new") and room_id:
@@ -206,6 +183,18 @@ async def classify_and_route(
     if decision == "notify":
         # 返信不要だが知らせるべき重要情報 → 通知のみ（返信案なし）
         logger.info("[content-route] notify: %s", data.get("reason"))
+        from app.services.inbox import say
+        import uuid
+        line = summary or f'{sender}から「{subject}」の連絡が届きました。'
+        message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'dan:mail-notice:' + detected_message['id']))
+        posted = await say(detected_message['user_id'], room_id, line, message_id=message_id)
+        if posted:
+            await asyncio.to_thread(lambda: sb.table("detected_messages").update({
+                "routed_room_id": room_id, "routed_at": datetime.now(timezone.utc).isoformat(),
+                "routing_reason": "content:notify",
+                "processing_result": {**(detected_message.get("processing_result") or {}), "routing_attempted": True}
+            }).eq("id", detected_message["id"]).execute())
+            return {"decision": "notify", "room_id": room_id, "proposal": None}
         title = "確認してください"
         content = summary or f"{sender} から「{subject}」のメールが届いています。"
         action_data = {

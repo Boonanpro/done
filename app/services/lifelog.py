@@ -2,7 +2,7 @@
 
 The phone cuts the pin's microphone stream into speech segments and uploads each as a .dpo file: b"DPO1", the segment's
 start (unix ms, u64 LE), the frame length (ms, u16 LE), then the pin's Opus frames as [u16 LE length][frame]. Nothing is
-re-encoded: the pin's own 16 kHz Opus frames are wrapped into an Ogg Opus file and kept on the NAS for 180 days.
+re-encoded: the pin's own 16 kHz Opus frames are wrapped into an Ogg Opus file and kept in the audio archive without an expiry.
 A worker on this PC (scripts/lifelog_worker.py, GPU Whisper) writes each file down; the text goes into one local JSONL
 per day, which Dan searches ("今日話してたあれ") and reads back for the last minutes ("今の聞いてた？").
 """
@@ -23,7 +23,6 @@ JST = ZoneInfo("Asia/Tokyo")
 STATE_ROOT = Path.home() / ".dan" / "lifelog"
 AUDIO_ROOT = Path(os.environ.get("DAN_LIFELOG_AUDIO") or (r"\\192.168.40.236\personal_folder\dan-lifelog" if os.name == "nt" else STATE_ROOT / "audio"))
 INDEX_ROOT = Path(os.environ.get("DAN_LIFELOG_INDEX") or STATE_ROOT / "index")
-KEEP_DAYS = 180
 
 
 # ---------------------------------------------------------------- .dpo -> Ogg Opus
