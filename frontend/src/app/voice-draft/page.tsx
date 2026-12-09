@@ -19,7 +19,7 @@ function Sample({ model }: { model: DraftVoice }) {
 }
 function ProposalDraft({ id }: { id: string }) {
   const { current, editor } = useStageDraft({ proposal_id: id, status: 'pending', channel: '', to: '', body: '' }, true);
-  return <main className="mx-auto max-w-2xl space-y-4 p-5">
+  return <main className="mx-auto max-w-2xl space-y-4 p-5 pb-24">
     <h1 className="text-xl font-semibold">{current.to_name || current.to || '送信案'}の本文を声で直す</h1>
     <MicrophoneCheck />
     {editor || <p>この送信案の編集は終了しました。</p>}
@@ -29,7 +29,7 @@ function ProposalDraft({ id }: { id: string }) {
 function VoiceDraftContent() {
   const id = useSearchParams().get('proposal');
   if (id) return <ProposalDraft key={id} id={id} />;
-  return <main className="mx-auto max-w-4xl space-y-6 p-5 pt-10 sm:p-10">
+  return <main className="mx-auto max-w-4xl space-y-6 p-5 pb-24 pt-10 sm:p-10">
     <header className="space-y-2">
       <h1 className="text-2xl font-semibold">声で下書きを直す</h1>
       <p className="leading-7 text-muted-foreground">同じ練習用の文面です。「木曜日の午後を金曜日の午前に変えて」と話してみてください。片方の音声を終了すると、もう片方も試せます。</p>
@@ -40,5 +40,8 @@ function VoiceDraftContent() {
 }
 
 export default function VoiceDraftComparison() {
-  return <Suspense><VoiceDraftContent /></Suspense>;
+  // html/body はアプリ全体で overflow:hidden なので、この画面は自分でスクロールする枠を持つ
+  return <div className="h-dvh overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]">
+    <Suspense><VoiceDraftContent /></Suspense>
+  </div>;
 }
