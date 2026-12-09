@@ -2168,9 +2168,10 @@ def run_oneshot_cli(
     model: str = "haiku",
     timeout: int = 60,
     cwd: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> Optional[str]:
     from app.agent.subscription_text import generate
-    return generate(prompt, model, timeout, cwd, _run_claude_oneshot)
+    return generate(prompt, model, timeout, cwd, _run_claude_oneshot, reasoning_effort)
 
 
 def _run_claude_oneshot(

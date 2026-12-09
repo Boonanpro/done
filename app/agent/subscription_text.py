@@ -13,7 +13,7 @@ class UsageLimitError(RuntimeError):
     pass
 
 
-def codex_text(prompt, model, timeout, cwd=None):
+def codex_text(prompt, model, timeout, cwd=None, reasoning_effort=None):
     from app.agent.codex_runner import resolve_codex_cli
     from app.agent import provider_failover
     executable = resolve_codex_cli()
@@ -33,7 +33,8 @@ def codex_text(prompt, model, timeout, cwd=None):
         result_file = home / 'answer.txt'
         env = {k: v for k, v in os.environ.items() if k not in ('OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'CLAUDECODE')}
         env['CODEX_HOME'] = str(home)
-        result = subprocess.run([executable, 'exec', '--ephemeral', '--json',
+        options = ['-c', 'model_reasoning_effort=' + json.dumps(reasoning_effort)] if reasoning_effort else []
+        result = subprocess.run([executable, *options, 'exec', '--ephemeral', '--json',
             '--skip-git-repo-check', '--sandbox', 'read-only', '-m', model,
             '--output-last-message', str(result_file), '-'], input=prompt,
             capture_output=True, text=True, encoding='utf-8', errors='replace',
@@ -55,7 +56,7 @@ def codex_text(prompt, model, timeout, cwd=None):
         return answer if result.returncode == 0 else None
 
 
-def generate(prompt, model, timeout, cwd, claude_text):
+def generate(prompt, model, timeout, cwd, claude_text, reasoning_effort=None):
     from app.agent import provider_failover as pf, codex_runner, model_catalog
     model = pf.preferred(model_catalog.current(model))
     deadline = time.monotonic() + timeout
@@ -65,7 +66,8 @@ def generate(prompt, model, timeout, cwd, claude_text):
             return None
         try:
             run = codex_text if backend == 'codex' else claude_text
-            return run(prompt, model=model, timeout=max(1, deadline-time.monotonic()), cwd=cwd)
+            options = {'reasoning_effort': reasoning_effort} if backend == 'codex' and reasoning_effort else {}
+            return run(prompt, model=model, timeout=max(1, deadline-time.monotonic()), cwd=cwd, **options)
         except UsageLimitError:
             pf.mark_exhausted(backend)
             other = 'claude' if backend == 'codex' else 'codex'

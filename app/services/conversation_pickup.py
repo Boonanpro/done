@@ -21,7 +21,7 @@ def classify(body, rooms, known, model='gpt-6-astra'):
     data = {'rooms': rooms, 'work': list(known.values()),
             'body': list(enumerate(lines, 1))}
     reply = run_oneshot_cli(prompt_store.text('work/conversation-pickup') + '\n' +
-                            json.dumps(data, ensure_ascii=False), model, 110)
+                            json.dumps(data, ensure_ascii=False), model, 110, reasoning_effort="low")
     if not reply:
         raise RuntimeError('conversation analysis unavailable')
     cleaned = reply.strip()
