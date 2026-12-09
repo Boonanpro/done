@@ -1167,6 +1167,22 @@
    "reader": "会話と受信を読むダン",
    "when": "新しい文字起こしや受信が届いた時",
    "source": "app/services/conversation_pickup.py"
+  },
+  {
+   "id": "work/meeting-review",
+   "title": "通話全体から決まったことと宿題を拾う",
+   "place": "work",
+   "reader": "録音を読むダン",
+   "when": "ひと続きの会話が終わった時",
+   "source": "app/services/conversation_pickup.py"
+  },
+  {
+   "id": "work/meeting-followup",
+   "title": "通話後の仕事を成果物まで進める",
+   "place": "work",
+   "reader": "案件の部屋のダン",
+   "when": "ひと続きの会話が終わった時",
+   "source": "app/services/conversation_pickup.py"
   }
  ]
 }

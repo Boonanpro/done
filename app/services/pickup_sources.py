@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.services import chatwork_read, contact_read, lifelog, line_notices
+from app.services import chatwork_read, contact_read, lifelog, line_notices, pickup_recordings
 
 
 class Queue:
@@ -18,6 +18,10 @@ class Queue:
             CREATE TABLE IF NOT EXISTS event(id TEXT PRIMARY KEY, body TEXT, plan TEXT,
                 done INTEGER DEFAULT 0, due REAL DEFAULT 0, attempt INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS pending_event ON event(done,due);
+            CREATE TABLE IF NOT EXISTS recording(clip TEXT PRIMARY KEY, at REAL, ends REAL,
+                words TEXT, original TEXT, session TEXT);
+            CREATE INDEX IF NOT EXISTS recording_session ON recording(session,at);
+            CREATE INDEX IF NOT EXISTS recording_time ON recording(at);
             CREATE TABLE IF NOT EXISTS cursor(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         if self.value('start') is None:
@@ -36,51 +40,7 @@ class Queue:
 
 
 def audio(q, now, sources_allowed):
-    start = q.value('start')
-    day = datetime.fromtimestamp(start, lifelog.JST).date()
-    # The newest days can receive late transcriptions; all day indexes remain readable after an outage.
-    for path in sorted(lifelog.INDEX_ROOT.glob('*.jsonl')):
-        if path.stem < day.isoformat():
-            continue
-        stamp = path.stat().st_mtime_ns
-        if q.value('audio-file:' + path.stem) == stamp:
-            continue
-        rows = [r for r in lifelog.read_day(path.stem) if r.get('text') and
-                Path(r.get('audio', '').replace('\\', '/')).stem.split('_')[-1] in sources_allowed]
-        group, last = [], 0
-        pending = False
-
-        def flush():
-            nonlocal pending
-            if now - last < 90:
-                pending = True
-                return
-            fresh = [r for r in group if not q.value('clip:' + Path(r['audio'].replace('\\', '/')).name + r['start'][:10])]
-            if not fresh:
-                return
-            key = f"会話 {fresh[0]['start']}〜{fresh[-1]['start'][11:19]}"
-            text = '\n'.join(r['start'][11:19] + ' ' + r['text'] for r in group)
-            q.add(key, text)
-            for r in fresh:
-                q.put('clip:' + Path(r['audio'].replace('\\', '/')).name + r['start'][:10], True)
-
-        with q.db:
-            first = 0
-            for row in rows:
-                at = datetime.fromisoformat(row['start']).timestamp()
-                if at < start:
-                    continue
-                if group and (at - last > 90 or at - first >= 2 * 60 * 60):
-                    flush()
-                    group = []
-                if not group:
-                    first = at
-                group.append(row)
-                last = at + (row.get('seconds') or 0)
-            if group:
-                flush()
-            if not pending:
-                q.put('audio-file:' + path.stem, stamp)
+    pickup_recordings.collect(q, now, sources_allowed)
 
 
 def personal(q):

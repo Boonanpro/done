@@ -52,7 +52,7 @@ async def announce(user, key):
 
 
 async def process(q, user, home, room_cache):
-    event = q.db.execute('SELECT * FROM event WHERE done=0 AND due<=? ORDER BY rowid LIMIT 1',
+    event = q.db.execute("SELECT * FROM event WHERE done=0 AND id NOT LIKE '会話 %' AND due<=? ORDER BY rowid LIMIT 1",
                          (time.time(),)).fetchone()
     if not event:
         return
@@ -63,18 +63,24 @@ async def process(q, user, home, room_cache):
                 raise ValueError('unverified home room')
             room_cache.update(rooms=rooms, until=time.monotonic() + 600)
         rooms, known = room_cache['rooms'], pickup.known_work(user)
+        meeting = event['id'].startswith('打ち合わせ ')
         if event['plan'] is None:
             preferences = None
-            if not event['id'].startswith('会話 '):
+            if not meeting:
                 preferences = [row['text'] for row in user_prefs.items(user, ('連絡', '全般'))]
             items = await asyncio.to_thread(pickup.classify, event['id'] + '\n' + event['body'], rooms, known,
-                                            notification_preferences=preferences)
+                                            notification_preferences=preferences, meeting=meeting)
             with q.db:
-                q.db.execute('UPDATE event SET plan=? WHERE id=?', (json.dumps(items), event['id']))
+                saved = q.db.execute('UPDATE event SET plan=? WHERE id=? AND body=?',
+                                     (json.dumps(items), event['id'], event['body']))
+                if not saved.rowcount:
+                    return  # a delayed transcript arrived while the model was reading
         else:
             items = json.loads(event['plan'])
-        results = pickup.file_items(items, event['id'], user, home, rooms, known)
-        if not event['id'].startswith('会話 '):
+        if meeting:
+            pickup.file_meeting(items, event, user, home, rooms, known)
+        else:
+            results = pickup.file_items(items, event['id'], user, home, rooms, known)
             for disposition, key in results:
                 if disposition == 'queued':
                     await announce(user, key)
