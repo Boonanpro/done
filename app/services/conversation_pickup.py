@@ -10,20 +10,21 @@ def known_work(user):
     with work.connection() as db:
         rows = db.execute("""SELECT id, room_id, goal, status FROM work WHERE user_id=?
             AND (status NOT IN ('done','cancelled') OR updated>?)
-            AND source IN ('commitment','conversation','inbound','outbound_card')
+            AND source IN ('commitment','conversation','meeting','inbound','outbound_card')
             ORDER BY updated DESC""", (user, time.time() - 14 * 86400))
         return {r['id']: dict(r) for r in rows}
 
 
-def classify(body, rooms, known, model='gpt-6-astra', *, notification_preferences=None):
+def classify(body, rooms, known, model='gpt-6-astra', *, notification_preferences=None, meeting=False):
     from app.agent.cli_runner import run_oneshot_cli
     lines = body.splitlines()
     data = {'rooms': rooms, 'work': list(known.values()),
             'body': list(enumerate(lines, 1))}
     if notification_preferences is not None:
         data['notification_preferences'] = notification_preferences
-    reply = run_oneshot_cli(prompt_store.text('work/conversation-pickup') + '\n' +
-                            json.dumps(data, ensure_ascii=False), model, 110, reasoning_effort="low")
+    instruction = 'work/meeting-review' if meeting else 'work/conversation-pickup'
+    reply = run_oneshot_cli(prompt_store.text(instruction) + '\n' + json.dumps(data, ensure_ascii=False),
+                            model, 300 if meeting else 110, reasoning_effort='medium' if meeting else 'low')
     if not reply:
         raise RuntimeError('conversation analysis unavailable')
     cleaned = reply.strip()
@@ -61,3 +62,37 @@ def file_items(items, event, user, home, rooms, known):
                      prompt=goal + '\n' + policy + '\n' + json.dumps(facts, ensure_ascii=False))
         result.append(('queued', key))
     return result
+
+
+def file_meeting(items, event, user, home, rooms, known):
+    """One conversation has one owner, queue entry, full transcript and report."""
+    def needs_action(item):
+        match = known.get(item.get('existing'))
+        return not match or (item['update'] and match['status'] != 'cancelled')
+
+    key = work.key_for('meeting', user, event['id'])
+    previous = work.get(key)
+    pending = [item for item in items if needs_action(item)]
+    if not previous and not pending:
+        return
+    permitted = {r['room_id'] for r in rooms}
+    targets = {known.get(item.get('existing'), {}).get('room_id') or item.get('room') for item in pending}
+    targets = (targets - {None}) & permitted
+    room = next(iter(targets)) if len(targets) == 1 else home
+    related = [known[k] for k in dict.fromkeys(item.get('existing') for item in items) if k in known]
+    payload = {'用件': items, '既存の宿題': related, '録音': event['id'], '全文': event['body']}
+    policy = '本人用の調査、資料作成、送信案の準備。外部操作は本人の承認待ち。'
+    instructions = prompt_store.text('work/meeting-followup')
+    prompt = instructions + '\n' + json.dumps(payload, ensure_ascii=False)
+    if previous:
+        # A late upload may extend the transcript after enqueue. Retain the same room, report and
+        # approval state. A waiting worker sees the enlarged handoff on its normal resumption.
+        with work.connection() as db:
+            db.execute("UPDATE work SET prompt=? WHERE id=? AND user_id=? AND source='meeting' "
+                       "AND status IN ('ready','waiting','blocked') AND token IS NULL",
+                       (prompt, key, user))
+        return work.get(key)
+    return work.enqueue(key=key, room_id=room, user_id=user, source='meeting',
+                        goal=event['id'].split(' ')[1] + ' の通話の後始末：' + pending[0]['goal'],
+                        authority=policy, criteria=instructions.splitlines()[-1],
+                        prompt=prompt)
