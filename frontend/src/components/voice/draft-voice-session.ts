@@ -11,7 +11,8 @@ async function credentials(provider: DraftVoice, signal: AbortSignal, sdp?: stri
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: JSON.stringify({ provider, sdp }),
   });
-  if (!response.ok) throw new Error(response.status === 401 ? 'ダンにログインしてから開いてください' : '音声サービスに接続できませんでした');
+  if (response.status === 401 || response.status === 403) throw new Error('本人のアカウントでログインしてください');
+  if (!response.ok) throw new Error('音声サービスに接続できませんでした');
   return response.json() as Promise<{ model: string; token: string; sdp: string }>;
 }
 

@@ -1,4 +1,6 @@
-"""Exercise the two browser editors using a generated Japanese voice and a practice draft only."""
+"""Exercise both browser editors with generated Japanese and a practice draft.
+Run against a local worktree whose sandbox has DAN_OWNER_USER_ID set to place_shot.TEST_USER['id'].
+"""
 import argparse
 import base64
 import json

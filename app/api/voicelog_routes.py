@@ -53,8 +53,12 @@ class DraftVoiceSession(BaseModel):
 @router.post('/draft-voice/session')
 async def draft_voice_session(request: Request, body: DraftVoiceSession):
     from fastapi.responses import JSONResponse
+    import asyncio
     from app.services.voice_draft_session import create
-    _get_user(request)
+    from app.services.owner import resolve_owner_user_id
+    user = _get_user(request)
+    if user.user_id != await asyncio.to_thread(resolve_owner_user_id):
+        raise HTTPException(403, '本人のアカウントで開いてください')
     return JSONResponse(await create(body.provider, body.sdp), headers={'Cache-Control': 'no-store'})
 
 
