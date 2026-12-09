@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -268,6 +269,20 @@ def sweep(room_id: str, messages: list[dict] | None = None, ask=None, start=None
             except OSError:
                 return {'skipped': 'another sweep is running'}
         messages = fetch_messages(room_id) if messages is None else messages
+        # A follow-up or compaction can replace the original turn before Stop. Reconcile
+        # from owner messages as well, even when the link was already classified as chat.
+        from app.services.owner_recordings import loom_ids
+        recordings = list(dict.fromkeys(i.lower() for msg in messages if msg.get('sender_type') in OWNER
+                                        for i in loom_ids(msg.get('content') or '')))
+        if recordings:
+            from app.services.editor_rooms import feedback_scope
+            from app.services.edit_feedback_sources import capture_loom_transcripts
+            try:
+                scope = feedback_scope(room_id)
+                if scope:
+                    capture_loom_transcripts(*scope, recordings)
+            except Exception:
+                logging.getLogger(__name__).exception('Could not reconcile editor recording sources for %s', room_id)
         rows = pending(room_id, messages, before_first=True)
         if not rows:
             return {'open': 0}

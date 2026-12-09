@@ -16,7 +16,8 @@
 いつも黙って通し、11/9 から1件も記録されていなかった）。
 エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では止めず、裏で sweep を起こして本人の言葉を
 仕分けて記録する（番を待たせない）。
-部屋が分からない・発言を読めない時は通す。同じ理由で止めるのは2回まで。
+作品の部屋に本人がLoomを貼った場合は、同じ作品に録画ごとの時刻付き全文が届くまで止める。
+動画納品の点検で同じ理由で止めるのは2回まで。
 exit 0 = 通す / stdout に {"decision":"block","reason":…} = 続けさせる（Claude と Codex で同じ形）。
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
-from hook_artifact_verify_gate import _is_turn_start, _texts  # noqa: E402
+from hook_artifact_verify_gate import _is_turn_start, _texts, owner_words  # noqa: E402
 
 SKILLS = ROOT / ".claude" / "skills"
 VIDEO_SKILLS = ("talking-demo-editing", "post-production", "explainer-video", "video-draft", "studio",
@@ -46,15 +47,16 @@ ATTACH_TOOL = re.compile(r"attach_image$")
 TOOL = "python /Users/mikihonda/done/scripts/video_learning.py"
 
 
-def read_transcript(path: str) -> tuple[str, list[str]]:
-    """(この作業で読んだ道具の結果の文字（最後の要約より後）, このターンで渡した動画の URL)。"""
+def read_transcript(path: str) -> tuple[str, list[str], str]:
+    """(この作業で読んだ道具の結果の文字（最後の要約より後）, このターンで渡した動画の URL, 本人の言葉)。"""
+    owner_text = ""
     results: list[str] = []
     delivered: list[str] = []
     names: dict[str, str] = {}
     try:
         f = open(path, encoding="utf-8", errors="replace")
     except OSError:
-        return "", []
+        return "", [], ""
     with f:
         for line in f:
             try:
@@ -75,6 +77,7 @@ def read_transcript(path: str) -> tuple[str, list[str]]:
                 # 画像を読んだ時の添え書き（isMeta）と、裏の仕事の知らせは、同じターンの途中に入る。ターンの始まりにしない
                 companion = d.get("isMeta") or d.get("turnCompanion") or (d.get("origin") or {}).get("kind") == "task-notification"
                 if not companion and _is_turn_start(content):
+                    owner_text = owner_words(content)
                     delivered = []
                     continue
                 for b in content if isinstance(content, list) else []:
@@ -103,12 +106,13 @@ def read_transcript(path: str) -> tuple[str, list[str]]:
                 if ATTACH_TOOL.search(names.get(str(p.get("call_id")), "")):
                     delivered += VIDEO_RE.findall("\n".join(texts))
             elif pt == "message" and p.get("role") == "user" and _is_turn_start(p.get("content")):
+                owner_text = owner_words(p.get("content"))
                 delivered = []
             elif pt == "message" and p.get("role") == "assistant":
                 texts = []
                 _texts(p.get("content"), texts)
                 delivered += VIDEO_RE.findall("\n".join(texts))
-    return "\n".join(results), delivered
+    return "\n".join(results), delivered, owner_text
 
 
 def seconds(url: str) -> float | None:
@@ -186,6 +190,25 @@ def is_editor_room(room: str) -> bool:
     return room in V.editor_rooms()
 
 
+def check_loom(room: str, ids: list[str]) -> str:
+    from app.services import edit_feedback_sources as sources
+    from app.services.editor_rooms import feedback_scope
+    try:
+        scope = feedback_scope(room)
+        if not scope:
+            return ""
+        missing = sources.capture_loom_transcripts(*scope, ids)
+    except Exception as exc:
+        return f"Loomの作品または記録を確認できませんでした（{type(exc).__name__}）。接続と記録を確かめてください。"
+    if not missing:
+        return ""
+    urls = " ".join("https://www.loom.com/share/" + ident for ident in missing)
+    return (f"この作品で、次の録画の時刻付きの発言が未記録です。{urls} "
+            f"録画ごとの全文を各行 [分:秒] 発言 の形にして python /Users/mikihonda/done/scripts/edit_feedback_sources.py "
+            f"--room {scope[0]} --work {scope[1]} loom-transcript <録画URL> <書き起こしファイル> で取り込んでください。"
+            "録画を取得できなければ発言を作らないでください。")
+
+
 def start_sweep(room: str) -> None:
     """裏で仕分けを起こす（この番の終わりを待たせない。失敗しても番は止めない）。"""
     from app.services import video_learning as V
@@ -211,7 +234,14 @@ def main() -> int:
     path = payload.get("transcript_path") or payload.get("agent_transcript_path") or ""
     if not room or not path:
         return 0
-    results, delivered = read_transcript(path)
+    results, delivered, owner_text = read_transcript(path)
+    if payload.get("hook_event_name") != "SubagentStop":
+        from app.services.owner_recordings import loom_ids
+        ids = list(dict.fromkeys(i.lower() for i in loom_ids(owner_text)))
+        if ids:
+            reason = check_loom(room, ids)
+            if reason:
+                return block(reason)
     delivered += VIDEO_RE.findall(payload.get("last_assistant_message") or "")
     videos = edited_videos(delivered)
     if not videos:

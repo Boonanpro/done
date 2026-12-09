@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,6 +70,33 @@ def loom(room, work, url, transcript, clock, quote):
         raise ValueError('指定した録画時刻の行にその発言がありません')
     key = hashlib.sha256(json.dumps([url, clock, quote], ensure_ascii=False).encode()).hexdigest()
     store(room, work, 'loom', key, None, dict(recording=url, clock=clock, quote=quote))
+
+
+def loom_transcript(room, work, recording_id, lines):
+    """Keep the complete timed source alongside the editor's scene-specific excerpts."""
+    lines = [line.strip() for line in lines if line.strip()]
+    if not lines or any(not re.fullmatch(r'\[\d+(?::\d{2}){1,2}(?:[.,]\d+)?\]\s*\S.*', line) for line in lines):
+        raise ValueError('各行に [分:秒] とその時刻の発言が必要です')
+    store(room, work, 'loom', 'transcript:' + recording_id, None,
+          dict(recording='https://www.loom.com/share/' + recording_id, quote='\n'.join(lines)))
+
+
+def capture_loom_transcripts(room, work, recording_ids):
+    from app.services.owner_recordings import cached_timed_lines
+    with database() as db:
+        saved = {ref for ref, in db.execute(
+            "SELECT ref FROM source WHERE room=? AND work=? AND source='loom' AND ref LIKE 'transcript:%'",
+            (room, work))}
+    missing = []
+    for ident in recording_ids:
+        if 'transcript:' + ident in saved:
+            continue
+        lines = cached_timed_lines(ident)
+        if lines:
+            loom_transcript(room, work, ident, lines)
+        else:
+            missing.append(ident)
+    return missing
 
 
 def collect(room, work):

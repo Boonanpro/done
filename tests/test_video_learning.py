@@ -365,3 +365,53 @@ def test_scene_fixes_are_not_written_as_rules(ledger, monkeypatch, tmp_path):
         V.complete(job, {**report, 'scene_fixes': [fix]})
     sha = commit('- 場所の話では、その場所と分かる実物の写真を、読める長さで出す\n- 書き出しは build_full_v15.py の形\n')
     assert V.complete(job, {**report, 'commit': sha, 'scene_fixes': [fix]})['status'] == 'case_only'
+
+
+@pytest.mark.parametrize('backend', ['claude', 'codex'])
+def test_loom_gate_needs_each_recording_on_this_work(backend, gate, ledger, monkeypatch):
+    from app.services import editor_rooms, edit_feedback_sources as sources
+    from app.services import owner_recordings
+    monkeypatch.setattr(owner_recordings, 'CACHE_DIR', ledger / 'recordings')
+    monkeypatch.setattr(editor_rooms, 'feedback_scope', lambda room: ('case', 'second'))
+    monkeypatch.setattr(G, 'is_editor_room', lambda room: True)
+    monkeypatch.setattr(G, 'start_sweep', lambda room: None)
+    urls = ['https://www.loom.com/share/' + ident * 32 for ident in 'ab']
+    words = '直す所です ' + urls[0] + '?sid=1 ' + urls[1]
+    content = '<latest_user_message>' + words + '</latest_user_message>'
+    line = _turn(content) if backend == 'claude' else {
+        'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                                             'content': [{'type': 'input_text', 'text': content}]}}
+    path = _transcript(gate, [line])
+    transcript = gate / 'loom.txt'
+    transcript.write_text('[0:07] ここは用紙が見たい')
+    sources.loom_transcript('case', 'other', 'b' * 32, transcript.read_text().splitlines())
+    owner_recordings.CACHE_DIR.mkdir()
+    (owner_recordings.CACHE_DIR / ('loom_' + 'a' * 32 + '.json')).write_text(json.dumps({
+        'words': [[0, 1, '用紙を'], [1, 2, '大きく'], [30, 31, '字幕は右に']]}))
+    sources.loom('case', 'second', urls[1], transcript, '0:07', 'ここは用紙が見たい')
+    for _ in range(3):
+        blocked = _run(monkeypatch, path, room='editor')
+        assert blocked and json.loads(blocked)['decision'] == 'block'
+        assert urls[1] in blocked and urls[0] not in blocked
+    sources.loom_transcript('case', 'second', 'b' * 32, transcript.read_text().splitlines())
+    assert _run(monkeypatch, path, room='editor') == ''
+    auto = next(row for row in sources.read('case', 'second', 'loom') if row['detail']['recording'] == urls[0])
+    assert auto['detail']['quote'] == '[0:00] 用紙を大きく\n[0:30] 字幕は右に'
+
+
+def test_sweep_recovers_loom_after_link_turn_was_already_accounted(ledger, monkeypatch):
+    from app.services import editor_rooms, edit_feedback_sources as sources, owner_recordings
+    monkeypatch.setattr(editor_rooms, 'feedback_scope', lambda room: ('case', 'later'))
+    monkeypatch.setattr(owner_recordings, 'CACHE_DIR', ledger)
+    ident = 'c' * 32
+    url = 'https://loom.com/embed/' + ident
+    messages = [msg('owner', 'human', url, 1), msg('dan', 'ai', url.replace(ident, 'd' * 32), 2)]
+    V.record(ROOM, [], ['owner'], messages=messages)
+    assert V.sweep(ROOM, messages=messages) == {'open': 0}
+    assert not sources.read('case', 'later', 'loom')
+    (ledger / f'loom_{ident}.json').write_text(json.dumps({'words': [[74, 75, '音を下げたい']]}))
+    for _ in range(2):
+        V.sweep(ROOM, messages=messages)
+    rows = sources.read('case', 'later', 'loom')
+    assert len(rows) == 1 and rows[0]['detail']['quote'] == '[1:14] 音を下げたい'
+    assert sources.decisions('case', 'later') == []

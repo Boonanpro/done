@@ -48,6 +48,28 @@ def cached_text(loom_id: str) -> Optional[str]:
         return None
 
 
+def cached_timed_lines(loom_id: str) -> list[str]:
+    """Readable passages in recording time. Only use the transcription already made for this link."""
+    try:
+        words = json.loads(_cache(loom_id).read_text(encoding="utf-8"))["words"]
+    except (OSError, ValueError, KeyError):
+        return []
+    lines = []
+    parts: list[str] = []
+    start = end = 0.0
+    for left, right, word in words:
+        if parts and (left - end >= 1.0 or left - start >= 15):
+            lines.append(f"[{int(start) // 60}:{int(start) % 60:02}] {''.join(parts).strip()}")
+            parts = []
+        if not parts:
+            start = left
+        parts.append(word)
+        end = right
+    if parts:
+        lines.append(f"[{int(start) // 60}:{int(start) % 60:02}] {''.join(parts).strip()}")
+    return lines
+
+
 def _audio(loom_id: str, out: Path) -> None:
     import requests
     r = requests.post(f"https://www.loom.com/api/campaigns/sessions/{loom_id}/transcoded-url", json={},
