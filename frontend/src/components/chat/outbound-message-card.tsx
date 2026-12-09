@@ -16,6 +16,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Circle, CircleCheck, Copy, Loader2, Mail, MessageCircle, Send, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type ProposalResponse } from '@/lib/api-client';
+import { DraftVoiceControls } from '@/components/voice/draft-voice-controls';
 import { MediaGrid, collabMediaItems } from '@/components/chat/media-grid';
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -91,6 +92,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   const [savedAt, setSavedAt] = useState<number | null>(null);
   // collab カードを本体チャット側では薄い1行に折り畳む（対応の主戦場はコラボ窓口画面）
   const [expanded, setExpanded] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   // 送信/破棄の退場アニメーション（ボタン→送信→カード消滅の繋がり感）
   const [exiting, setExiting] = useState(false);
   const [gone, setGone] = useState(false);
@@ -443,6 +445,12 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
           <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-foreground">{proposal.content}</pre>
         )}
       </div>
+
+      {pending && <details className="border-t px-3 py-2 text-sm" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer">声で直す</summary>
+        {voiceOpen && <div className="pt-2"><DraftVoiceControls body={body} disabled={busy}
+          onEdit={text => { editNumber.current++; setBody(text); setDirty(true); }} /></div>}
+      </details>}
 
       {/* 操作 */}
       {pending && (

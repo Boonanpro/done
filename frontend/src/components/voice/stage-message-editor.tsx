@@ -53,7 +53,7 @@ export function useStageDraft(card: StageCard) {
     }
     void refresh();
     return () => { stopped = true; controller.abort(); clearTimeout(timer); };
-  }, [url]);
+  }, [url, card.revision, card.status]);
 
   async function save() {
     if (!dirty.current || busy.current || current.status !== 'pending') return;

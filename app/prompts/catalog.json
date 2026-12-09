@@ -48,6 +48,16 @@
  ],
  "prompts": [
   {
+   "id": "call/draft-editor",
+   "title": "声で開いている下書きを直す",
+   "place": "voice",
+   "reader": "Live 1.1 の音声・判断役と Gemini 4 Live",
+   "when": "送信案の「声で直す」または音声の比較画面から話す時",
+   "source": "app/services/voice_draft_session.py",
+   "why": "本人が指した本文だけを画面で書き換えるため。",
+   "kind": "text"
+  },
+  {
    "id": "call/sketch",
    "title": "描きながら説明する時に絵を見る",
    "place": "voice",

@@ -13,6 +13,7 @@ FLOW = 'root = Column([Heading("支払いの流れ"), Steps(["本人が払う", 
 
 @pytest.fixture
 def room(tmp_path, monkeypatch):
+    monkeypatch.setenv('DAN_VOICE_STAGE_LISTEN', '1')  # exercise the explicitly enabled listener
     monkeypatch.setattr(S, 'ROOT', tmp_path)
     monkeypatch.setattr(S, 'CLAUSE_S', .02)   # the tests' sentences have clauses; they wait on QUIET_S / SENTENCE_S as written
     S._stages.clear()
