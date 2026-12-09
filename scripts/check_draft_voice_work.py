@@ -124,7 +124,7 @@ def check(args):
             result['speech_while_working']=bool(started and seen and any(started<t<seen for t in samples))
             result['speech_after_result']=bool(seen and any(t>seen for t in samples))
             result['connected']=section.get_by_role('button',name='音声を終了',exact=True).count()==1
-            result['spoken']=''.join(x[1] for x in transcripts) if args.provider=='gemini' else page.evaluate("window.__ev.filter(e=>e.type==='session.output_audio.delta').map(e=>e.delta||'').join('')")
+            result['spoken']=''.join(x[1] for x in transcripts) if args.provider=='gemini' else page.evaluate("window.__ev.filter(e=>e.type==='session.output_transcript.delta').map(e=>e.delta||'').join('')")
             result['screen_body']=field.input_value()
             (out/f'{args.provider}-{n}.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
             if n==1: section.screenshot(path=str(out/f'{args.provider}.png'))
