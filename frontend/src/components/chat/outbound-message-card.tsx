@@ -92,6 +92,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   const [savedAt, setSavedAt] = useState<number | null>(null);
   // collab カードを本体チャット側では薄い1行に折り畳む（対応の主戦場はコラボ窓口画面）
   const [expanded, setExpanded] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   // 送信/破棄の退場アニメーション（ボタン→送信→カード消滅の繋がり感）
   const [exiting, setExiting] = useState(false);
   const [gone, setGone] = useState(false);
@@ -445,10 +446,10 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
         )}
       </div>
 
-      {pending && <details className="border-t px-3 py-2 text-sm">
+      {pending && <details className="border-t px-3 py-2 text-sm" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer">声で直す</summary>
-        <div className="pt-2"><DraftVoiceControls body={body} disabled={busy}
-          onEdit={text => { editNumber.current++; setBody(text); setDirty(true); }} /></div>
+        {voiceOpen && <div className="pt-2"><DraftVoiceControls body={body} disabled={busy}
+          onEdit={text => { editNumber.current++; setBody(text); setDirty(true); }} /></div>}
       </details>}
 
       {/* 操作 */}
