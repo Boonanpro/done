@@ -98,7 +98,7 @@ def close_group(q, group, end, now, sources):
                              [(session, r['clip']) for r in fresh])
             rows = q.db.execute('SELECT words FROM recording WHERE session=? ORDER BY at,clip', (session,))
             body = '\n'.join(r[0] for r in rows)
-            q.db.execute('UPDATE event SET body=?,plan=CASE WHEN done=0 THEN NULL ELSE plan END WHERE id=?',
+            q.db.execute('UPDATE event SET body=?,plan=NULL,done=0 WHERE id=?',
                          (body, session))
         else:
             at = datetime.fromtimestamp(group[0]['at'], lifelog.JST)

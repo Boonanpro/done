@@ -141,4 +141,4 @@ def test_meeting_is_one_full_job_with_covered_work_on_retry(tmp_path, monkeypatc
     assert payload['全文'] == event['body'] and payload['用件'] == items
     assert payload['既存の宿題'] == [known['known']]
     assert row['source'] == 'meeting'
-    assert pickup.file_meeting(items[-1:],event,'owner','home',[],known) is None
+    assert pickup.file_meeting(items[-1:],dict(event,id='別の通話'),'owner','home',[],known) is None

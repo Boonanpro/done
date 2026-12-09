@@ -70,8 +70,10 @@ def file_meeting(items, event, user, home, rooms, known):
         match = known.get(item.get('existing'))
         return not match or (item['update'] and match['status'] != 'cancelled')
 
+    key = work.key_for('meeting', user, event['id'])
+    previous = work.get(key)
     pending = [item for item in items if needs_action(item)]
-    if not pending:
+    if not previous and not pending:
         return
     permitted = {r['room_id'] for r in rooms}
     targets = {known.get(item.get('existing'), {}).get('room_id') or item.get('room') for item in pending}
@@ -79,10 +81,18 @@ def file_meeting(items, event, user, home, rooms, known):
     room = next(iter(targets)) if len(targets) == 1 else home
     related = [known[k] for k in dict.fromkeys(item.get('existing') for item in items) if k in known]
     payload = {'用件': items, '既存の宿題': related, '録音': event['id'], '全文': event['body']}
-    key = work.key_for('meeting', user, event['id'])
     policy = '本人用の調査、資料作成、送信案の準備。外部操作は本人の承認待ち。'
     instructions = prompt_store.text('work/meeting-followup')
+    prompt = instructions + '\n' + json.dumps(payload, ensure_ascii=False)
+    if previous:
+        # A late upload may extend the transcript after enqueue. Retain the same room, report and
+        # approval state. A waiting worker sees the enlarged handoff on its normal resumption.
+        with work.connection() as db:
+            db.execute("UPDATE work SET prompt=? WHERE id=? AND user_id=? AND source='meeting' "
+                       "AND status IN ('ready','waiting','blocked') AND token IS NULL",
+                       (prompt, key, user))
+        return work.get(key)
     return work.enqueue(key=key, room_id=room, user_id=user, source='meeting',
                         goal=event['id'].split(' ')[1] + ' の通話の後始末：' + pending[0]['goal'],
                         authority=policy, criteria=instructions.splitlines()[-1],
-                        prompt=instructions + '\n' + json.dumps(payload, ensure_ascii=False))
+                        prompt=prompt)
