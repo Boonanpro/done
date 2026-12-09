@@ -1,7 +1,7 @@
 // エディターの会話で、タイムラインのクリップを「@」で指す（2026-11-27 本人「クリップをこのチャット内にメンションできるように
 // したい。ただ選択しただけでメンション入っちゃうとうっとおしいので、電話マークの横の@を押して選択した時だけ」）。
 // 会話の入力欄（ProjectChatPanel の ChatInput）が @ で start(projectId) し、エディター（video-review-editor）が
-// クリップを押された時に picking を見て、そのクリップを会話の「画面から添えた物」（chat-attach-store）に入れて stop する。
+// クリップを押された時に picking を見て、そのクリップを入力欄に渡す。選択は明示的に終了するまで続く。
 import { create } from 'zustand';
 
 export type ClipMention = { label: string; detail: string };
@@ -20,7 +20,7 @@ export const useClipMentionStore = create<State>((set, get) => ({
   picking: null,
   onPick: null,
   start: (projectId, onPick) => set({ picking: projectId, onPick }),
-  pick: (m) => { const f = get().onPick; set({ picking: null, onPick: null }); f?.(m); },
+  pick: (m) => get().onPick?.(m),
   stop: () => set({ picking: null, onPick: null }),
 }));
 
