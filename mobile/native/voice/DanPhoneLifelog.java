@@ -51,6 +51,7 @@ public final class DanPhoneLifelog {
   private final Context context;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final AtomicReference<Thread> worker = new AtomicReference<>();
+  private int captureThreads;  // includes retiring workers until their AudioRecord and SCO route are released
   private volatile boolean pinReady, callActive, injecting, external;
   private OpusEncoder externalEncoder;   // the earbuds' call copy (DanBudsCallCopy), one call at a time
   private final byte[] externalOut = new byte[1275];
@@ -320,8 +321,19 @@ public final class DanPhoneLifelog {
   private void start() {
     Thread t = new Thread(this::run, "DanPhoneLifelog");
     t.setDaemon(true);
+    captureThreads++;
     worker.set(t);
     t.start();
+  }
+
+  /** The draft screen must not open its microphone while an interrupted capture still owns the route. */
+  public synchronized void awaitMicrophoneRelease() throws InterruptedException {
+    long deadline = SystemClock.elapsedRealtime() + 3000;
+    while (captureThreads > 0) {
+      long remaining = deadline - SystemClock.elapsedRealtime();
+      if (remaining <= 0) throw new IllegalStateException("microphone release timed out");
+      wait(remaining);
+    }
   }
 
   private void stop() {
@@ -403,7 +415,11 @@ public final class DanPhoneLifelog {
       Thread now = worker.get();
       if (now == me || now == null) viaBuds = false;   // a newer capture keeps its own
       if (lock != null && lock.isHeld()) lock.release();
-      worker.compareAndSet(me, null);
+      synchronized (this) {
+        worker.compareAndSet(me, null);
+        captureThreads--;
+        notifyAll();
+      }
       android.util.Log.i(TAG, "phone lifelog: microphone closed after " + (frames - handed) + " frames");
       DanVoiceCallService.refreshNotification();   // the capture ended (also on its own): the notification must not say 記録中
     }

@@ -13,9 +13,9 @@ watches:
   - mobile/chatTimeline.ts
   - mobile/send-card.tsx
   - mobile/draft-body-editor.tsx
-fingerprint: ef827d0371a62303
-described: c89cac386f1da2eb
-last_review: "2026-11-28 説明は変えない: チャットの並びから【作業の依頼】の写しを外しただけで、画面の部品と置き場所は変わらない"
+fingerprint: c9f928833ae66b1a
+described: 3ed27a89f5b72020
+last_review: "2026-12-10 説明は変えない: 声で直す前の保存を、送信案のカードで実行するようにした。開き方は同じ。"
 ---
 # スマホのダンのアプリ
 
@@ -25,7 +25,7 @@ last_review: "2026-11-28 説明は変えない: チャットの並びから【�
 
 - `rooms` 部屋の一覧。
 - `chat` 会話。本文は `mobile/chat-markdown.tsx` が段落・見出し・表・コードに分けて描き、文中の太字・コード・斜体は `renderInlineMarkdown`（mobile/App.tsx）が描く。部品は `mobile/chat-shapes.tsx`、描けない部品は読める文章にする。地図（タイルの計算は `mobile/chat-shapes-map-geometry.ts`）・写真の札・引用・出どころ・動画のコマ・前後の画像も描き、ピン・札・コマを押すと「<題> → <押した物>」が本人の発言として届く（1.0.90 から）。
-- `voice-draft` 会話の「声で下書きを直す」リンクを押すと、アプリの中で練習用の文面が開く。「で話す」を押して、声で本文を直せる。
+- `voice-draft` 会話の「声で下書きを直す」リンクを押すと、アプリの中で練習用の文面が開く。画面を開くと常時録音がマイクを空ける。「マイクを確認」で音が届くか確かめ、「で話す」で声を使って本文を直せる。送信案では「声で直す」から開き、本文を「保存」する。閉じると常時録音が再開する。
 - `live-rows` 作業中の数行（mobile/chatTimeline.ts）。
 - `send-card` 送信案。本文は省略せず、会話をスクロールして最後まで読める。本文を押すと編集画面が開き、キーボードの上に収まる入力欄の中をスクロールして編集する。
 - `voice` チャット入力欄の横の電話マークで通話を始める。長押しで音声機器を選べる。通話中の「手描きボード」を開いて指で描ける。閉じても通話は続き、もう一度開くと描き足せる。
@@ -57,5 +57,5 @@ last_review: "2026-11-28 説明は変えない: チャットの並びから【�
 
 - 見張るファイル: `mobile/App.tsx`, `mobile/chat-markdown.tsx`, `mobile/chat-shapes-answer-sends.ts`, `mobile/chat-shapes-answers.ts`, `mobile/chat-shapes-chart-geometry.ts`, `mobile/chat-shapes-job-report.ts`, `mobile/chat-shapes-live-line.ts`, `mobile/chat-shapes-map-geometry.ts`, `mobile/chat-shapes-plain.ts`, `mobile/chat-shapes-schema.ts`, `mobile/chat-shapes-use-answer-send.ts`, `mobile/chat-shapes.tsx`, `mobile/chatTimeline.ts`, `mobile/draft-body-editor.tsx`, `mobile/markdown-blocks.ts`, `mobile/send-card.tsx`
 
-<!-- place_map:files {"mobile/App.tsx": "150b89944f", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "a88af55511", "mobile/send-card.tsx": "989c3f55ce"} -->
+<!-- place_map:files {"mobile/App.tsx": "5bf3d2c32a", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "a88af55511", "mobile/send-card.tsx": "8957ccaaf5"} -->
 <!-- place_map:auto:end -->

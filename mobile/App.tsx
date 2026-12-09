@@ -60,6 +60,7 @@ import {MediaViewer, mediaKind, uniqueMedia, type GalleryItem} from './media-vie
 import {AUDIO_FILE, ChatAudio} from './chat-audio';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import EventSource from 'react-native-sse';
+import { VoiceDraftView } from './voice-draft-view';
 import { WebView } from 'react-native-webview';
 import {
   buildChatListItems,
@@ -1648,7 +1649,7 @@ function AppMain() {
   const [collabRoom, setCollabRoom] = useState<{ id: string; title?: string } | null>(null);
   const [artifacts, setArtifacts] = useState<ChatArtifactResponse[]>([]);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
-  const [artifactView, setArtifactView] = useState<{ title: string; url: string; shown?: string; editor?: boolean } | null>(null);
+  const [artifactView, setArtifactView] = useState<{ title: string; url: string; shown?: string; editor?: boolean; fromCollab?: boolean } | null>(null);
   const [notificationStatus, setNotificationStatus] = useState('Off');
   const [smsForwardingStatus, setSmsForwardingStatus] = useState('Off');
   // SMS も全部ダンに読ませるか（本人が選ぶ。オフが既定）
@@ -3019,7 +3020,7 @@ function AppMain() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'artifact') {
-        setScreen(currentProject ? 'chat' : 'projects');
+        setScreen(artifactView?.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects');
         return true;
       }
       if (screen === 'collabChat') {
@@ -3037,7 +3038,7 @@ function AppMain() {
       return true;
     });
     return () => subscription.remove();
-  }, [currentProject, screen]);
+  }, [currentProject, screen, artifactView?.fromCollab]);
 
   async function handleLogin() {
     const cleanEmail = email.trim();
@@ -3986,13 +3987,16 @@ function AppMain() {
       const refresh = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null);
       target = (await signedInBrowserUrl(API_BASE_URL, fresh, refresh, path)) || shown;
     }
-    setArtifactView({ title, url: target, shown, editor });
+    setArtifactView({ title, url: target, shown, editor, fromCollab: screen === 'collabChat' });
     setScreen('artifact');
   }
 
   function openEditor(url: string) {
     return openSignedInView(editorPath(url), ui('Studio', '制作'), true);
   }
+
+  const openVoiceProposal = (id: string) => openSignedInView(
+    '/voice-draft?proposal=' + encodeURIComponent(id), ui('Voice draft', '声で下書きを直す'));
 
   function handleOpenEditor() {
     const roomId = currentProject?.room_id;
@@ -4143,6 +4147,7 @@ function AppMain() {
       <View style={styles.screen}>
         <StatusBar style="dark" />
         <CollabChatScreen
+          onVoiceEdit={openVoiceProposal}
           request={collabRequest}
           apiBase={API_BASE_URL}
           token={token ?? null}
@@ -4313,7 +4318,7 @@ function AppMain() {
         {artifactView.editor ? null : (
         <View style={[styles.appBar, { paddingTop: insets.top + 8 }]}>
           <Pressable
-            onPress={() => setScreen(currentProject ? 'chat' : 'projects')}
+            onPress={() => setScreen(artifactView.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects')}
             hitSlop={10}
             style={({ pressed }) => [styles.appBarIconButton, pressed && styles.buttonPressed]}
           >
@@ -4336,7 +4341,9 @@ function AppMain() {
           </Pressable>
         </View>
         )}
-        <WebView
+        {artifactView.shown && isVoiceDraftUrl(artifactView.shown) ? (
+          <VoiceDraftView key={artifactView.url} entry={artifactView.url} page={artifactView.shown} />
+        ) : <WebView
           source={{ uri: artifactView.url }}
           startInLoadingState
           // 制作の画面では、写真・動画の添付（ファイル選択とカメラ）と「音声」のマイクを使う。
@@ -4354,7 +4361,7 @@ function AppMain() {
               <ActivityIndicator color="#162e27" />
             </View>
           )}
-        />
+        />}
       </View>
     );
   }
@@ -4608,7 +4615,7 @@ function AppMain() {
               if (card && token) {
                 return (
                   <View style={{ marginVertical: 6, maxWidth: '92%', alignSelf: 'flex-start', width: '92%' }}>
-                    <SendCard id={card[1]} request={(path, init) => apiRequest(path, init ?? {}, token)} />
+                    <SendCard onVoiceEdit={openVoiceProposal} id={card[1]} request={(path, init) => apiRequest(path, init ?? {}, token)} />
                   </View>
                 );
               }

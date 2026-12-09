@@ -7,6 +7,64 @@ import { connectDraftVoice } from './draft-voice-session';
 
 let microphoneOwner: AbortController | null = null;
 
+/** Local input check. The microphone is shared with both editors and the samples stay on the device. */
+export function MicrophoneCheck() {
+  const [notice, setNotice] = useState('');
+  const [running, setRunning] = useState(false);
+  const checking = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const leave = () => checking.current?.abort();
+    window.addEventListener('pagehide', leave);
+    return () => { leave(); window.removeEventListener('pagehide', leave); };
+  }, []);
+  async function check() {
+    if (microphoneOwner) { setNotice('先に使用中の音声を終了してください'); return; }
+    const owner = new AbortController();
+    checking.current = microphoneOwner = owner;
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    owner.signal.addEventListener('abort', () => {
+      clearInterval(timer);
+      stream?.getTracks().forEach(track => track.stop());
+      if (context) void context.close();
+      if (microphoneOwner === owner) microphoneOwner = null;
+      checking.current = null;
+      setRunning(false);
+    }, { once: true });
+    setRunning(true);
+    setNotice('マイクに接続中…');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (owner.signal.aborted) { stream.getTracks().forEach(track => track.stop()); return; }
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      context.createMediaStreamSource(stream).connect(analyser);
+      await context.resume();
+      if (owner.signal.aborted) return;
+      const samples = new Float32Array(analyser.fftSize);
+      setNotice('マイクに向かって話してください');
+      const end = performance.now() + 5000;
+      let voiced = 0;
+      timer = setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        const energy = samples.reduce((sum, x) => sum + x * x, 0) / samples.length;
+        if (energy > 0.00003) voiced++;
+        if (voiced >= 4 || performance.now() >= end) {
+          setNotice(voiced >= 4 ? 'マイクに音が届きました' : '音を確認できませんでした。近くでもう一度話してください');
+          owner.abort();
+        }
+      }, 80);
+    } catch {
+      if (!owner.signal.aborted) { setNotice('マイクを開けませんでした。アプリのマイクの許可を確認してください'); owner.abort(); }
+    }
+  }
+  return <div className="flex flex-wrap items-center gap-3 text-sm">
+    <button type="button" disabled={running} onClick={() => void check()} className="rounded-lg border px-3 py-2">マイクを確認</button>
+    <span role="status">{notice}</span>
+  </div>;
+}
+
 export function DraftVoiceControls({ body, onEdit, model, disabled = false }: {
   body: string; onEdit: (body: string) => void; model?: DraftVoice; disabled?: boolean;
 }) {

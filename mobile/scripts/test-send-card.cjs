@@ -31,11 +31,11 @@ function find(tree, type) {
 function label(tree) {return find(tree,'Text').map(n=>n.props.children).flat().join('');}
 function button(tree, text) {const result=find(tree,'Pressable').find(x=>label(x).includes(text));assert.ok(result,`button ${text}`);return result;}
 const source = process.argv.includes('--before') ? execFileSync('git',['show','084e0aef0a6e9502d1d74b52fbdc64fa178c58b2:mobile/send-card.tsx'],{cwd:root,encoding:'utf8'}) : fs.readFileSync(path.join(root,'send-card.tsx'),'utf8');
-async function card() {
+async function card(onVoiceEdit) {
   let proposal={id:'test',status:'pending',content:'Original\nhttps://example.test',action_data:{to:'test'}};
   const requests=[]; let hold=false, reject=false, rejectGet=false; const waiting=[];
   const request=async (url,init) => {requests.push([url,init]); if(rejectGet && !init) throw Error('offline'); if(reject && init) throw Error('offline'); if(!init && hold) return new Promise(resolve=>waiting.push(resolve)); return init?.method==='POST'?{...proposal,status:url.endsWith('discard')?'rejected':'sent'}:{...proposal};};
-  const ui=mount(source,'SendCard',{id:'test',request});ui.render();await tick();ui.render();
+  const ui=mount(source,'SendCard',{id:'test',request,onVoiceEdit});ui.render();await tick();ui.render();
   return {ui,requests,edit(text){find(ui.render(),'DraftBodyEditor')[0].props.onChangeText(text);ui.render();},body(){return find(ui.render(),'DraftBodyEditor')[0]?.props.value},hold(){hold=true;ui.poll();},resolve(){waiting.shift()?.({...proposal});},fail(){reject=true;},failGet(){rejectGet=true;},remote(text){proposal.content=text;}};
 }
 (async()=>{
@@ -51,6 +51,13 @@ async function card() {
   assert.equal(c.requests.filter(([,i])=>i?.method==='POST').length,1,'double tap sends once');assert.equal(JSON.parse(c.requests.find(([,i])=>i?.method==='PATCH')[1].body).body,edited);
   c=await card();c.edit(edited);c.fail();await button(c.ui.render(),'直した文で送る').props.onPress();assert.equal(c.body(),edited,'failed save leaves draft');assert.equal(c.requests.filter(([,i])=>i?.method==='POST').length,0,'failed save never sends');
   c=await card();c.edit(edited);await button(c.ui.render(),'破棄').props.onPress();assert.equal(c.ui.render(),null);assert.equal(c.requests.filter(([,i])=>i?.method==='PATCH').length,0,'discard never saves edited body');
+  const opened=[];
+  c=await card(async id=>opened.push(id)); c.edit(edited);
+  await button(c.ui.render(),'声で直す').props.onPress();
+  assert.deepEqual(opened,['test']);
+  assert.deepEqual(c.requests.filter(([,init])=>init).map(([url,init])=>[url,init.method]),[['/chat/proposals/test/draft','PATCH']]);
+  c=await card(async id=>opened.push(id)); c.edit(edited); c.fail(); await button(c.ui.render(),'声で直す').props.onPress();
+  assert.deepEqual(opened,['test'],'failed save must keep edited draft on the card');
   const copySource=fs.readFileSync(path.join(root,'copy-body-button.tsx'),'utf8');const writes=[];let fail=false;
   const props={body:edited};const copy=mount(copySource,'CopyBodyButton',props,{'expo-clipboard':{setStringAsync:async t=>{if(fail)throw Error('denied');writes.push(t);return true;}}});copy.render();await copy.render().props.onPress();assert.deepEqual(writes,[edited]);assert.match(label(copy.render()),/コピーしました/);
   props.body='次の本文';copy.render();assert.equal(label(copy.render()),'コピー');fail=true;await copy.render().props.onPress();assert.match(label(copy.render()),/失敗/);fail=false;await copy.render().props.onPress();assert.equal(writes.at(-1),'次の本文');

@@ -1,7 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { DraftVoiceControls } from '@/components/voice/draft-voice-controls';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useStageDraft } from '@/components/voice/stage-message-editor';
+import { DraftVoiceControls, MicrophoneCheck } from '@/components/voice/draft-voice-controls';
 import { draftVoiceNames, type DraftVoice } from '@/components/voice/draft-voice-tools';
 
 const sample = '中村さん、動画のご確認ありがとうございます。\n次の打ち合わせは木曜日の午後を予定しています。\nご都合をお聞かせください。';
@@ -15,12 +17,28 @@ function Sample({ model }: { model: DraftVoice }) {
     <DraftVoiceControls body={body} onEdit={setBody} model={model} />
   </section>;
 }
-export default function VoiceDraftComparison() {
+function ProposalDraft({ id }: { id: string }) {
+  const { current, editor } = useStageDraft({ proposal_id: id, status: 'pending', channel: '', to: '', body: '' }, true);
+  return <main className="mx-auto max-w-2xl space-y-4 p-5">
+    <h1 className="text-xl font-semibold">{current.to_name || current.to || '送信案'}の本文を声で直す</h1>
+    <MicrophoneCheck />
+    {editor || <p>この送信案の編集は終了しました。</p>}
+  </main>;
+}
+
+function VoiceDraftContent() {
+  const id = useSearchParams().get('proposal');
+  if (id) return <ProposalDraft key={id} id={id} />;
   return <main className="mx-auto max-w-4xl space-y-6 p-5 pt-10 sm:p-10">
     <header className="space-y-2">
       <h1 className="text-2xl font-semibold">声で下書きを直す</h1>
       <p className="leading-7 text-muted-foreground">同じ練習用の文面です。「木曜日の午後を金曜日の午前に変えて」と話してみてください。片方の音声を終了すると、もう片方も試せます。</p>
     </header>
+    <MicrophoneCheck />
     <div className="grid gap-5 md:grid-cols-2"><Sample model="live" /><Sample model="gemini" /></div>
   </main>;
+}
+
+export default function VoiceDraftComparison() {
+  return <Suspense><VoiceDraftContent /></Suspense>;
 }
