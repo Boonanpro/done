@@ -15,7 +15,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.services import conversation_pickup as pickup, inbox, pickup_sources as sources
-from app.services import lifelog_archive
+from app.services import lifelog_archive, user_prefs
 from app.services.owner import resolve_owner_user_id
 
 log = logging.getLogger('conversation-pickup')
@@ -64,7 +64,11 @@ async def process(q, user, home, room_cache):
             room_cache.update(rooms=rooms, until=time.monotonic() + 600)
         rooms, known = room_cache['rooms'], pickup.known_work(user)
         if event['plan'] is None:
-            items = await asyncio.to_thread(pickup.classify, event['id'] + '\n' + event['body'], rooms, known)
+            preferences = None
+            if not event['id'].startswith('会話 '):
+                preferences = [row['text'] for row in user_prefs.items(user, ('連絡', '全般'))]
+            items = await asyncio.to_thread(pickup.classify, event['id'] + '\n' + event['body'], rooms, known,
+                                            notification_preferences=preferences)
             with q.db:
                 q.db.execute('UPDATE event SET plan=? WHERE id=?', (json.dumps(items), event['id']))
         else:

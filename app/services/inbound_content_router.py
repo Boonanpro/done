@@ -1,13 +1,13 @@
 """機械照合で確実に当たらなかった受信を、内容判定(LLM)で振り分ける漏れ拾い層。
 
-email_poller が、強い機械一致(STRONG_REASONS)でなかった受信に対して呼ぶ。
+email_poller が通知や部屋の起動の前に呼ぶ。
 ダンが本文を読んで判断する:
   - existing: 既存のどれかのチャットの件 → そのルームに紐づけて返信案(reply)
   - new:      全くの新規の用件        → ルーム非紐づけの返信案(フォームと同じ扱い)
   - ignore:   メルマガ/自動通知/対応不要 → 提案を作らない(inboxに残るだけ)
 
 弱い機械一致(送信者+直近)があっても、内容判定の結論を優先する（別件の取り違え防止）。
-判定に失敗したら弱一致にフォールバック、それも無ければ何もしない(無視)。
+判定失敗は未処理のまま次回に回す。
 """
 from __future__ import annotations
 
@@ -52,46 +52,37 @@ def _classify(detected_message: dict, rooms: list[dict], weak_room_id: Optional[
     except Exception:
         return None
 
+    from app.services import inbox, prompt_store, user_prefs
+
+    user_id = detected_message["user_id"]
     sender_info = detected_message.get("sender_info") or {}
-    sender = _pick(sender_info.get("from"), sender_info.get("email"), "不明")
-    subject = detected_message.get("subject") or "(件名なし)"
-    body = (detected_message.get("content") or "")[:2000]
-
-    room_lines = []
-    for i, r in enumerate(rooms, 1):
-        name = r.get("name") or "(無題)"
-        prev = (r.get("last_message_preview") or "").replace("\n", " ")[:60]
-        room_lines.append(f"{i}. {name} — {prev}")
-    rooms_text = "\n".join(room_lines) if room_lines else "(既存チャットなし)"
-
-    weak_hint = ""
-    if weak_room_id:
-        for i, r in enumerate(rooms, 1):
-            if r.get("id") == weak_room_id:
-                weak_hint = f"\n参考: 送信者アドレスだけなら候補{i}が近いが、内容で正しく判断すること。\n"
-                break
-
-    prompt = (
-        "あなたは運用担当者のアシスタントです。受信メールを読み、運用担当者に"
-        "どう扱うべきかを判断してください。\n"
-        "次のJSONだけを出力（前後に文章を付けない）:\n"
-        '{"decision":"existing|new|notify|ignore","room_index":<番号 or null>,"reason":"<短く>"}\n'
-        "- existing: 既存チャットのどれかの件への返信/続きで、人間が返信すべき → room_index にその番号\n"
-        "- new: 既存のどれとも無関係な新規の用件で、人間が返信すべき（新規の問い合わせ・営業・依頼など）\n"
-        "- notify: 返信は不要だが、運用担当者に知らせるべき重要な情報。例: 予約/日程の確定・変更、"
-        "支払い/入金/請求、配送・発送、契約・ドメイン・サブスクの期限/更新/停止の警告、"
-        "本人宛の重要な事務連絡、面談調整完了など。\n"
-        "- ignore: メルマガ・広告・キャンペーン・ポイント通知・定型マーケティングなど、知らせる価値が低いもの\n"
-        "迷ったら notify（取りこぼすより知らせる）。ただし明らかな宣伝/メルマガは ignore。\n"
-        f"{weak_hint}\n"
-        f"--- 受信メール ---\n差出人: {sender}\n件名: {subject}\n本文:\n{body}\n\n"
-        f"--- 既存チャット一覧 ---\n{rooms_text}\n"
-    )
+    watches = inbox._mail_watches(user_id)
+    # A sender alone may also send unrelated bulk announcements.
+    watch = inbox.watch_hit(detected_message, watches)
+    context = {
+        "preferences": [row["text"] for row in user_prefs.items(user_id, ("連絡", "全般"))],
+        "watch": watch,
+        "rooms": [dict(index=i, name=r.get("name"), preview=(r.get("last_message_preview") or "")[:60])
+                  for i, r in enumerate(rooms, 1)],
+        "related_room_index": next((i for i, room in enumerate(rooms, 1) if room["id"] == weak_room_id), None),
+        "message": {"from": _pick(sender_info.get("from"), sender_info.get("email")),
+                    "subject": detected_message.get("subject"), "body": (detected_message.get("content") or "")[:5000]},
+    }
+    prompt = prompt_store.text("work/inbound-notification") + "\n" + json.dumps(context, ensure_ascii=False)
     raw = run_oneshot_cli(prompt, "sonnet", 90)
     data = _parse_json(raw)
-    if not data or data.get("decision") not in ("existing", "new", "notify", "ignore"):
+    if not isinstance(data, dict) or type(data.get("show")) is not bool or type(data.get("reply")) is not bool:
         return None
-    return data
+    index = data.get("room_index")
+    if not data["show"]:
+        decision = "ignore"
+    elif not data["reply"]:
+        decision = "notify"
+    elif type(index) is int and 1 <= index <= len(rooms):
+        decision = "existing"
+    else:
+        decision = "new"
+    return {"decision": decision, "room_index": index, "reason": data.get("reason", "")}
 
 
 async def classify_and_route(
@@ -99,7 +90,7 @@ async def classify_and_route(
     svc,
     weak_match=None,
 ) -> Optional[dict[str, Any]]:
-    """内容判定して提案を作る。提案を作ったら dict、無視/失敗なら None。"""
+    """Return the routing outcome, or None for an ignored item. Classification errors are retried by the poller."""
     import asyncio
 
     channel = str(detected_message.get("source") or "").lower()
@@ -108,21 +99,25 @@ async def classify_and_route(
 
     sb = svc.supabase
     weak_room_id = weak_match.route["origin_room_id"] if weak_match else None
+    from app.services.inbound_wakeup import docs_comment_file, take_docs_comment_notice
+    if docs_comment_file(detected_message):
+        if await asyncio.to_thread(take_docs_comment_notice, detected_message, weak_room_id):
+            return None  # The document handles its own comments.
     rooms = await asyncio.to_thread(_recent_rooms, detected_message["user_id"])
 
     data = await asyncio.to_thread(_classify, detected_message, rooms, weak_room_id)
 
     if data is None:
-        # 判定失敗 → 弱一致があればそれを採用、無ければ何もしない
-        if weak_match:
-            logger.info("[content-route] LLM判定失敗、弱一致にフォールバック")
-            return await svc.apply_match(detected_message, weak_match)
-        return None
+        raise RuntimeError("Inbound notification decision unavailable")
 
     decision = data["decision"]
     if decision == "ignore":
         logger.info("[content-route] ignore: %s", data.get("reason"))
         return None
+
+    from app.services.external_message_routing import STRONG_REASONS
+    if weak_match and weak_match.reason in STRONG_REASONS and decision in ("new", "existing"):
+        return await svc.apply_match(detected_message, weak_match)
 
     # 既存ルーム解決
     room_id = None

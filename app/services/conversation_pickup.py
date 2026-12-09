@@ -15,11 +15,13 @@ def known_work(user):
         return {r['id']: dict(r) for r in rows}
 
 
-def classify(body, rooms, known, model='gpt-6-astra'):
+def classify(body, rooms, known, model='gpt-6-astra', *, notification_preferences=None):
     from app.agent.cli_runner import run_oneshot_cli
     lines = body.splitlines()
     data = {'rooms': rooms, 'work': list(known.values()),
             'body': list(enumerate(lines, 1))}
+    if notification_preferences is not None:
+        data['notification_preferences'] = notification_preferences
     reply = run_oneshot_cli(prompt_store.text('work/conversation-pickup') + '\n' +
                             json.dumps(data, ensure_ascii=False), model, 110, reasoning_effort="low")
     if not reply:

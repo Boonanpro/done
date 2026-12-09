@@ -1145,6 +1145,22 @@
    "kind": "probability"
   },
   {
+   "id": "work/inbox-notification",
+   "title": "受信箱に届いた連絡を本人に知らせるか決める",
+   "place": "work",
+   "reader": "メールや外部窓口の連絡を読むダン",
+   "when": "本人の受信箱に届いた時",
+   "source": "app/services/inbox.py"
+  },
+  {
+   "id": "work/inbound-notification",
+   "title": "届いたメールを本人に知らせるか決める",
+   "place": "work",
+   "reader": "受信メールを読むダン",
+   "when": "メールを各部屋に届ける前",
+   "source": "app/services/inbound_content_router.py"
+  },
+  {
    "id": "work/conversation-pickup",
    "title": "会話・受信から宿題を拾う",
    "place": "work",
