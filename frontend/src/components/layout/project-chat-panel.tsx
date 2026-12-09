@@ -959,33 +959,37 @@ function ChatInput({
   useEffect(() => () => {
     if (useClipMentionStore.getState().picking === projectId) stopMention();
   }, [projectId, stopMention]);
+  const mentionCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    const caret = mentionCaret.current;
+    if (el && caret !== null) {
+      mentionCaret.current = null;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    }
+  }, [message]);
   const beginMention = () => {
     startMention(projectId, (m: ClipMention) => {
-      const at = textareaRef.current?.selectionStart;
+      const el = textareaRef.current;
+      if (!el) return;
+      const cur = el.value;
+      const pos = el.selectionStart;
       mentionsRef.current.set(m.label, m.detail);
-      setMessage((cur) => {
-        const pos = at == null || at > cur.length ? cur.length : at;
-        const before = cur.slice(0, pos);
-        const after = cur.slice(pos);
-        // 行の頭なら「@…」の後で改行して、次の行に指示を書けるようにする。文の途中なら空白を挟む。
-        // 前に @… を入れて指示を書いた後（行の終わり）で押したら、1行空けて次のまとまりにする
-        //   @A / 〇〇しろ / （空行）/ @B / もっと大きくして
-        const atLineEnd = after === '' || after.startsWith('\n');
-        const prevMention = [...mentionsRef.current.keys()].some((l) => before.includes(l));
-        const newBlock = atLineEnd && prevMention && before.trim() !== '' && !before.endsWith('\n');
-        const lineStart = newBlock || before === '' || before.endsWith('\n');
-        const lead = newBlock ? '\n\n' : lineStart ? '' : before.endsWith(' ') ? '' : ' ';
-        const tail = lineStart ? (after.startsWith('\n') ? '' : '\n') : (after.startsWith(' ') || after.startsWith('\n') ? '' : ' ');
-        const insert = `${lead}${m.label}${tail}`;
-        const caret = pos + insert.length;
-        requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (!el) return;
-          el.focus();
-          el.setSelectionRange(caret, caret);
-        });
-        return before + insert + after;
-      });
+      const before = cur.slice(0, pos);
+      const after = cur.slice(pos);
+      // 行の頭なら「@…」の後で改行して、次の行に指示を書けるようにする。文の途中なら空白を挟む。
+      // 前に @… を入れて指示を書いた後（行の終わり）で押したら、1行空けて次のまとまりにする
+      //   @A / 〇〇しろ / （空行）/ @B / もっと大きくして
+      const atLineEnd = after === '' || after.startsWith('\n');
+      const prevMention = [...mentionsRef.current.keys()].some((l) => before.includes(l));
+      const newBlock = atLineEnd && prevMention && before.trim() !== '' && !before.endsWith('\n');
+      const lineStart = newBlock || before === '' || before.endsWith('\n');
+      const lead = newBlock ? '\n\n' : lineStart ? '' : before.endsWith(' ') ? '' : ' ';
+      const tail = lineStart ? (after.startsWith('\n') ? '' : '\n') : (after.startsWith(' ') || after.startsWith('\n') ? '' : ' ');
+      const insert = `${lead}${m.label}${tail}`;
+      mentionCaret.current = pos + insert.length;
+      setMessage(before + insert + after);
     });
   };
   useEffect(() => {

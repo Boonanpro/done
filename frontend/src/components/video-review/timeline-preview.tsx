@@ -1785,12 +1785,11 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
       if (!d) return null;
       const m = motionAt(vc.clip, currentTime - vc.clip.timeline_start);
       const P = pictureRect(vc.clip, m, d.w, d.h, dims.w, dims.h);
-      return { vc, kind: 'transform' as const, tf: m as Motion,
-        rect: { x: P.x / dims.w, y: P.y / dims.h, width: P.w / dims.w, height: P.h / dims.h } };
+      return { x: P.x / dims.w, y: P.y / dims.h, width: P.w / dims.w, height: P.h / dims.h };
     }
     const p = vc.position;
     if (p && usesPositionBox(vc)) {
-      return { vc, kind: 'position' as const, rect: p };
+      return p;
     }
     const url = srcByAssetId.get(String(vc.clip.asset_id || ''));
     const fs = url ? framesRef.current.get(url) : null;
@@ -1804,10 +1803,7 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
     const destH = vh * cover * tf.scale;
     const destX = (w - destW) / 2 + tf.x * w;
     const destY = (h - destH) / 2 + tf.y * h;
-    return {
-      vc, kind: 'transform' as const, tf,
-      rect: { x: destX / w, y: destY / h, width: destW / w, height: destH / h },
-    };
+    return { x: destX / w, y: destY / h, width: destW / w, height: destH / h };
   };
   // 選んだテロップの枠: 描かれたテロップの文字の箱を測って、映像と同じ青い枠を出す
   const [capBox, setCapBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -1983,12 +1979,12 @@ export function TimelinePreview({ sequence, assets, blurRegionsAt, currentTime, 
     return () => observer.disconnect();
   }, [sequence, selectedClipIds, currentTime, contentRect, playing]);
   const selection = new Set(groupIds.length ? groupIds : selectedClipId ? [selectedClipId] : []);
-  const pictures = visualClips.filter(vc => selection.has(vc.clip.id));
+  const pictures = selection.size ? visualClips.filter(vc => selection.has(vc.clip.id)) : [];
   const captions = groupIds.length ? renderCaptions.filter(c => c.id && selection.has(c.id)) : [];
   const group = pictures.length + captions.length > 1;
-  const pictureBoxes = playing ? [] : pictures.flatMap(vc => {
-    const box = selectionBoxFor(vc);
-    return box ? [box] : [];
+  const pictureBoxes = playing && group ? [] : pictures.flatMap(vc => {
+    const rect = selectionBoxFor(vc);
+    return rect ? [{ vc, rect }] : [];
   });
 
   // Only the handles at the playhead are visible. The drag snapshot also contains the
