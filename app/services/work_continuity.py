@@ -206,6 +206,8 @@ def turn_prompt(row):
             '終了前に次のコマンドへJSONを標準入力で渡してチェックポイントを残す。'
             '全作業の確認済み=done、今も進められる残り=ready、返事や承認待ち=waiting、'
             '失敗で進めない=blocked、本人が中止=cancelled。何もしなくてよい受信なら理由を記録してdone。\n'
+            # 12/9 本人「それなら言ってくんな」: 本人がすることの無い受信を「することはありません」と報告していた。
+            '本人がすることも知らせる理由も無かった時は、チャットの返事を正確に「WATCH_NO_CHANGE」とだけ書く（本人には何も出ない）。\n'
             f"{command()} --room {shlex.quote(row['room_id'])}\n"
             + json.dumps({'action':'checkpoint','id':row['id'],'token':row['token'],
                           'status':'選ぶ','evidence':'実際に確かめた成果・場所・結果、または待つ理由',

@@ -95,7 +95,9 @@ def personal(q):
                     break
                 row = json.loads(line)
                 if row['at'] >= q.value('start') and row['talk'] not in (q.value('crm:line_group') or []):
-                    q.add('個人LINE ' + str(row['id']), row['talk'] + ' / ' + row['sender'] + '\n' + row['text'])
+                    # 12/9 グループの中で他のメンバーが運営に頼んだ投稿を本人あてと取り違えた。グループかどうかを読む側に渡す。
+                    talk = f"グループトーク「{row['talk']}」" if row.get('group') else '1対1のトーク'
+                    q.add('個人LINE ' + str(row['id']), talk + ' / ' + row['sender'] + '\n' + row['text'])
                 q.put('line:' + path.name, f.tell())
 
 
