@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -273,7 +275,9 @@ class OutboundMessageService:
 
     def revise_draft(self, proposal_id: str, user_id: str, *, body: Optional[str] = None,
                      subject: Optional[str] = None, to: Optional[str] = None, to_name: Optional[str] = None,
-                     intent: Optional[str] = None, attachments: Optional[list] = None) -> dict:
+                     intent: Optional[str] = None, attachments: Optional[list] = None,
+                     append_text: str = '', expected_body: Optional[str] = None,
+                     add_attachments: bool = False, edit_job: str | None = None) -> dict:
         """ダン自身の直し（通話で「もっと短く」と言われて書き直した版など）。本文を新しい版に置き換え、
         revision を進める。ユーザーの手編集の印（user_edited）は、本人の声の頼みで直した結果なので外す。
         update_draft（カードのオートセーブ＝ユーザーの編集）とは別の入口（2026-10-27 通話の画面から）。"""
@@ -285,11 +289,30 @@ class OutboundMessageService:
         if row["status"] != "pending":
             raise ValueError("この送信案は既に確定しています")
         ad = dict(row.get("action_data") or {})
+        if edit_job:
+            values = [edit_job, body, expected_body, append_text, subject, to, to_name, attachments]
+            signature = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+            applied = ad.get('job_edit_receipts') or []
+            if signature in applied:
+                return row
+        if expected_body is not None and row['content'] != expected_body:
+            raise ValueError('本文が別の画面で変更されました。最新の本文を読み直してください')
+        if append_text:
+            if body is not None:
+                raise ValueError('追記と本文全体の差し替えを同時には指定できません')
+            body = row['content'].rstrip() + '\n' + append_text.strip()
+        if body is not None and (not body.strip() or len(body) > 32000):
+            raise ValueError('本文の長さを確認してください')
+        if edit_job:
+            ad['job_edit_receipts'] = (applied + [signature])[-64:]
         now = _now()
         upd: dict[str, Any] = {"updated_at": now}
         if attachments is not None:
             collab_id = (ad.get('reply_to') or {}).get('collab_room_id') or (ad.get('target') or {}).get('collab_room_id')
-            ad['attachments'] = self._stage_attachments(ad.get('channel'), collab_id, attachments)
+            added = self._stage_attachments(ad.get('channel'), collab_id, attachments)
+            ad['attachments'] = (ad.get('attachments') or []) + added if add_attachments else added
+            if sum(int(f.get('size') or 0) for f in ad['attachments']) > 20 * 1024 * 1024:
+                raise ValueError('添付の合計は20MB以内です')
         if body is not None and body.strip():
             upd["content"] = body
             ad["original_body"] = body
@@ -298,8 +321,8 @@ class OutboundMessageService:
             ad["pending_update"] = None
         if subject is not None:
             ad["subject"] = subject.strip() or None
-        if to is not None and to.strip():
-            ad["to"] = to.strip()
+        if to is not None and to.strip() and to.strip() != ad.get('to'):
+            ad.update(to=to.strip(), to_name=None, reply_to=None, in_reply_to=None, target=None)
         if to_name is not None:
             ad["to_name"] = to_name.strip() or None
         if intent is not None and intent.strip():
@@ -312,7 +335,7 @@ class OutboundMessageService:
         upd["title"] = title[:255]
         upd["action_data"] = ad
         r = (self.sb.table("dan_proposals").update(upd).eq("id", proposal_id)
-             .eq("user_id", user_id).eq("status", "pending").execute())
+             .eq("user_id", user_id).eq("status", "pending").eq("updated_at", row["updated_at"]).execute())
         if not r.data:
             raise ValueError("送信案が更新できませんでした（送信中か確定済み）")
         return r.data[0]

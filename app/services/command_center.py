@@ -106,7 +106,7 @@ async def _approves(user_id, room_id, job_id, spoken):
     return bool(decision.get('available')) and answer.get('choice') == 'approve' and (answer.get('probabilities') or {}).get('approve', 0) >= .85
 
 
-async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_message_id: str | None = None, voice_handoff: bool = False, internal_check: bool = False) -> dict:
+async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_message_id: str | None = None, voice_handoff: bool = False, internal_check: bool = False, draft_context: dict | None = None) -> dict:
     """Never accept user identity from model arguments; validate both room ends."""
     if not user_id or not room_id:
         raise ValueError("利用者と会話の部屋が必要です")
@@ -297,6 +297,8 @@ async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_
         extra = {'model': str(params['model'])[:60]}
     if internal_check:
         extra['internal_check'] = True
+    if draft_context and voice_handoff:
+        extra['draft_context'] = draft_context
     if voice_handoff:
         extra['from_call'] = True   # no 【作業の依頼】 copy in the work's room (command_job_runner.relay_request)
     from app.core.generations import read as generation_read
@@ -306,6 +308,11 @@ async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_
         **extra,
         **({'replay':{'id':str(params['replay'].get('id'))[:40],'values':{str(k)[:60]:str(v)[:200] for k,v in (params['replay'].get('values') or {}).items()}}}
            if engine=='api' and isinstance(params.get('replay'),dict) else {}))
+    if draft_context and voice_handoff:
+        from app.services import draft_voice_history
+        await asyncio.to_thread(draft_voice_history.save, user_id, draft_context.get('proposal'),
+            draft_context['provider'], draft_context['session'], job_id, 'work',
+            {'text': draft_context['instruction'], 'job': job_id})
     try:
         await _wake_job(job_id)
     except Exception:

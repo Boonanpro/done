@@ -48,15 +48,14 @@
  ],
  "prompts": [
   {
-   "id": "call/draft-work",
-   "title": "声で頼まれた送信案の資料を準備する",
-   "place": "voice",
-   "reader": "送信案の資料を準備するダン",
-   "when": "音声で資料や予定の確認を頼まれた時",
+   "id": "work/open-draft",
+   "title": "開いている送信案をダンに渡す",
+   "place": "work",
+   "reader": "部屋で作業を引き受けたダン",
+   "when": "本人が送信案を表示して仕事を頼んだ時",
    "source": "app/services/draft_voice_work.py",
-   "why": "手で直した本文と確認できた資料から送信案を仕上げるため。",
-   "kind": "sections",
-   "keys": ["document", "research", "edit"]
+   "why": "調べもの、添付、文面の編集に、普段の道具と同じ送信案を使うため。",
+   "kind": "text"
   },
   {
    "id": "call/draft-editor",

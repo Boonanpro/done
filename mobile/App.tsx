@@ -4751,6 +4751,7 @@ function AppMain() {
               Alert.alert(ui("Audio device","音声機器を選ぶ"), ui("Start a voice conversation in this room.","この部屋で会話を始めます。"), [
                 {text:ui("Phone / headphones","スマホ・イヤホン"),onPress:()=>voice.start(call)},
                 {text:ui("Pin","ピン"),onPress:()=>voice.start({...call,audioEndpoint:'pin'})},
+                {text:'Gemini 4 Live',onPress:()=>openSignedInView('/voice-draft?room='+encodeURIComponent(call.roomId)+'&model=gemini',ui('Room call','この部屋で通話'))},
               ], {cancelable: true});
             }}
             accessibilityLabel={voice.roomId ? ui("Open call","通話画面を開く") : ui("Start call","通話を始める")} accessibilityRole="button"

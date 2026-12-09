@@ -11,32 +11,11 @@ from app.services.editor_live import parse_session_response
 from app.services.voice_settings import snapshot
 
 TOOLS = [
-    dict(name="prepare_draft", description="資料作成・ファイル添付・宛先や件名の変更・調べて本文を直す頼みを、会話を続けながらダンに渡す。",
-         parameters={"type": "object", "properties": {
-             "instruction": {"type": "string", "description": "本人の頼みと必要な直前の文脈"},
-             "operation": {"type": "string", "enum": ["document", "attach", "update", "research", "combined"],
-                           "description": "新規作成して添付は document。既にある資料だけを探して添付は attach。宛先・件名は update。予定・メールを読んで本文を直す時は research。独立した複数の依頼は combined。"},
-             "sources": {"type": "array", "items": {"type": "string", "enum": ["files", "calendar", "mail"]}},
-             "keyword": {"type": "string", "description": "過去のメールの差出人"},
-             "start_date": {"type": "string", "description": "予定を読む初日 YYYY-MM-DD、省略時は今日"}},
-             "required": ["instruction", "operation"]}),
-    dict(name="read_draft", description="画面にある現在の本文を読む。",
-         parameters={"type": "object", "properties": {}}),
-    dict(name="replace_text", description="画面の本文で一か所だけ一致する原文を置き換える。",
-         parameters={"type": "object", "properties": {
-             "before": {"type": "string", "description": "置き換える範囲の原文"},
-             "after": {"type": "string", "description": "差し替える文章"}},
-             "required": ["before", "after"]}),
+    dict(name='prepare_draft', description='本人が頼んだ仕事をこの部屋のダンに渡す。',
+         parameters={'type':'object','properties':{'instruction':{'type':'string'}},'required':['instruction']}),
+    dict(name='read_draft', description='今開いている送信案の内容を読む。',
+         parameters={'type':'object','properties':{}}),
 ]
-# The speaker selects the concrete file operation; creating and attaching one document is one request.
-for name, description in [
-        ('prepare_document', '新しい文書・リスト・資料を作って下書きに添付する。文書作成とその添付をまとめて頼まれた時。'),
-        ('attach_file', 'すでにある資料や成果物を探して送信案に添付する。')]:
-    common = TOOLS[0]['parameters']['properties']
-    TOOLS.append(dict(name=name, description=description, parameters={
-        'type': 'object', 'properties': {k: v for k, v in common.items() if k != 'operation'},
-        'required': ['instruction']}))
-
 
 
 async def create(provider, sdp):
@@ -55,7 +34,7 @@ async def create(provider, sdp):
                 'uses': 1, 'new_session_expire_time': now + timedelta(minutes=1),
                 'expire_time': now + timedelta(minutes=20),
                 'live_connect_constraints': {'model': model, 'config': {
-                    'response_modalities': ['AUDIO'], 'system_instruction': instructions,
+                    'response_modalities': ['AUDIO'], 'input_audio_transcription': {}, 'output_audio_transcription': {}, 'system_instruction': instructions,
                     'realtime_input_config': {'automatic_activity_detection': {'disabled': True}},
                     'tools': [{'function_declarations': TOOLS}]}}})
             return {'model': model, 'token': token.name}

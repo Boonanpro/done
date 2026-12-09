@@ -906,7 +906,7 @@ function ChatInput({
   onAddComment?: () => void;
   onEditPendingComment?: (id: string) => void;
   voiceOpen: boolean;
-  onVoice: (open: boolean) => void;
+  onVoice: (open: boolean, provider?: 'gemini') => void;
 }) {
   const inspectorElement = usePreviewStore((s) => s.selectedElement);
   const inspectorElements = usePreviewStore((s) => s.selectedElements);
@@ -2387,6 +2387,8 @@ function ChatInput({
                 onClick={() => { setPlusOpen(false); void openTimelineMenu(); }}>
                 <Clapperboard className="h-4 w-4 text-primary" />タイムライン
               </button>
+              {!voiceOpen && <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm hover:bg-muted"
+                onClick={() => { setPlusOpen(false); onVoice(true, 'gemini'); }}><Phone className="h-4 w-4" />Gemini 4 Live で通話</button>}
             </div>
           )}
         </div>
@@ -3810,7 +3812,8 @@ export function ProjectChatPanel({ projectId, commandCenter = false, editorChat 
       {project?.room_id && workspaceMode === 'chat' ? (
         <ChatInput
           dropRef={chatDropRef}
-          voiceOpen={!!call.room} onVoice={open => (open ? (project.room_id ? call.start(project.room_id, { chatTitle: project?.title || undefined, stageWidthClass: editorChat ? 'w-[396px]' : 'w-[520px]' }) : undefined) : call.end())}
+          voiceOpen={!!call.room} onVoice={(open, provider) => provider === 'gemini' && project.room_id
+            ? window.location.assign('/voice-draft?room=' + encodeURIComponent(project.room_id) + '&model=gemini') : (open ? (project.room_id ? call.start(project.room_id, { chatTitle: project?.title || undefined, stageWidthClass: editorChat ? 'w-[396px]' : 'w-[520px]' }) : undefined) : call.end())}
           projectId={projectId}
           roomId={project.room_id}
           isSessionActive={isActiveExecution}

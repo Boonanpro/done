@@ -1,9 +1,9 @@
 import type { DraftVoice } from './draft-voice-tools';
 import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
-import { PCMPlayer } from '@/lib/audio-playback';
+
 
 type Tool = (name: string, args: Record<string, unknown>) => Record<string, unknown>;
-type Hooks = { signal: AbortSignal; tool: Tool; ready: (notify: (message: string) => void) => void; failed: (message: string) => void };
+type Hooks = { transcript: (role: string, words: string) => void; signal: AbortSignal; tool: Tool; ready: (notify: (message: string) => void) => void; failed: (message: string) => void };
 
 // Hold a completion until the owner and the ongoing answer have finished.
 function completeWhenQuiet(signal: AbortSignal, busy: () => boolean, deliver: () => void) {
@@ -39,14 +39,26 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   const ctx = new AudioContext({ sampleRate: 48000 });
   cleanup(() => { void ctx.close(); });
   await ctx.resume();
+  await ctx.audioWorklet.addModule('/draft-audio.js');
+  signal.throwIfAborted();
+  const playout = new AudioWorkletNode(ctx, 'draft-reply');
+  const gate = new AudioWorkletNode(ctx, 'draft-microphone', { numberOfInputs: 2 });
+  const uplink = ctx.createMediaStreamDestination();
+  const mic = ctx.createMediaStreamSource(stream);
+  mic.connect(gate);
+  playout.connect(gate, 0, 1);
+  gate.connect(uplink);
+  playout.connect(ctx.destination);
+  let audible = false;
+  let quietSince = performance.now();
+  playout.port.onmessage = ({ data }) => { audible = data === true; quietSince = performance.now(); };
+  const playing = () => audible || performance.now() - quietSince < 350;
+  cleanup(() => { playout.port.close(); playout.disconnect(); gate.disconnect(); mic.disconnect();
+    uplink.stream.getTracks().forEach(track => track.stop()); });
   if (provider === 'live') {
-    await ctx.audioWorklet.addModule('/voice-turn-playout.js');
-    signal.throwIfAborted();
-    const playout = new AudioWorkletNode(ctx, 'voice-turn-playout');
-    playout.connect(ctx.destination);
     const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
-    cleanup(() => { turn.close(); playout.port.close(); playout.disconnect(); });
-    cleanup(await observeMicrophone(ctx, stream, packet => turn.push(packet)));
+    cleanup(() => { turn.close(); });
+    cleanup(await observeMicrophone(ctx, uplink.stream, packet => turn.push(packet)));
     signal.throwIfAborted();
     const peer = new RTCPeerConnection();
     const audio = new Audio();
@@ -57,7 +69,7 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
       audio.pause();
       audio.srcObject = null;
     });
-    for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
+    for (const track of uplink.stream.getAudioTracks()) peer.addTrack(track, stream);
     peer.ontrack = event => {
       if (signal.aborted) return;
       const remote = new MediaStream([event.track]);
@@ -71,12 +83,19 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     const completed = new Set<string>();
     const revisions = new Map<string, number>();
     let speechAt = 0;
+    let responsePending = false;
+    const busy = () => turn.held || playing() || Date.now() - speechAt < 650;
     channel.onmessage = async ({ data }) => {
       if (signal.aborted) return;
       const message = JSON.parse(data);
-      if (message.type === 'session.output_audio.delta') speechAt = Date.now();
+      if (message.type === 'session.output_transcript.delta' || message.type === 'session.input_transcript.delta') {
+        const role = message.type === 'session.input_transcript.delta' ? 'user' : 'assistant';
+        hooks.transcript(role, message.delta || '');
+        if (role === 'user' && message.delta?.trim()) playout.port.postMessage('confirmed');
+        if (role === 'assistant') speechAt = Date.now();
+      }
       if (message.type === 'session.started') hooks.ready(content => completeWhenQuiet(signal,
-        () => turn.held || Date.now() - speechAt < 900, () => {
+        () => busy() || responsePending, () => {
         if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'session.commentary.append',
           delegation_id: null, event_id: crypto.randomUUID(), content }));
       }));
@@ -111,7 +130,14 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
         channel.send(JSON.stringify({ type: 'response.item.create', event_id: crypto.randomUUID(),
           item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify(result) } }));
       }
-      if (calls.length) channel.send(JSON.stringify({ type: 'response.create', event_id: crypto.randomUUID() }));
+      if (calls.length && !responsePending) {
+        responsePending = true;
+        completeWhenQuiet(signal, busy, () => {
+          speechAt = Date.now() + 900;
+          responsePending = false;
+          if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'response.create', event_id: crypto.randomUUID() }));
+        });
+      }
     };
     channel.onclose = () => { if (!signal.aborted) hooks.failed('Live の接続が終了しました'); };
     await peer.setLocalDescription(await peer.createOffer());
@@ -130,9 +156,9 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     return;
   }
 
-  const player = new PCMPlayer();
-  player.init();
-  cleanup(() => player.destroy());
+  let scheduledUntil = 0;
+  const sources = new Set<AudioBufferSourceNode>();
+  let interruptedSources: AudioBufferSourceNode[] = [];
   const [{ GoogleGenAI }, info] = await Promise.all([
     import('@google/genai'), credentials(provider, signal),
   ]);
@@ -141,8 +167,9 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   let listen = false;
   const turn = new SpeechTurn(classifySpeech, state => {
     if (!listen || signal.aborted) return;
+    playout.port.postMessage(state);
     if (state === 'start') {
-      if (player.playing) player.stop();
+      interruptedSources = [...sources];
       session.sendRealtimeInput({ activityStart: {} });
       for (const packet of preroll) sendPCM(packet);
     } else if (state === 'release') {
@@ -163,16 +190,34 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
         if (signal.aborted) return;
         if (message.setupComplete) {
           listen = true;
-          hooks.ready(text => completeWhenQuiet(signal, () => turn.held || (speaking && Date.now() - lastAudio < 3000),
+          hooks.ready(text => completeWhenQuiet(signal, () => turn.held || playing() || scheduledUntil > ctx.currentTime || (speaking && Date.now() - lastAudio < 3000),
             () => session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true })));
         }
         const content = message.serverContent;
         if (content?.modelTurn) { speaking = true; lastAudio = Date.now(); }
         if (content?.turnComplete || content?.interrupted) speaking = false;
-        if (content?.interrupted) player.stop();
+        if (content?.inputTranscription?.text?.trim() && turn.held) {
+          playout.port.postMessage('confirmed');
+          for (const source of interruptedSources) if (sources.has(source)) source.stop();
+          if (interruptedSources.length) scheduledUntil = ctx.currentTime;
+          interruptedSources = [];
+        }
+        hooks.transcript('user', content?.inputTranscription?.text || '');
+        hooks.transcript('assistant', content?.outputTranscription?.text || '');
         for (const part of content?.modelTurn?.parts || []) {
-          if (!turn.held && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
-            player.play(Uint8Array.from(atob(part.inlineData.data), c => c.charCodeAt(0)).buffer);
+          if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
+            const pcm = new Int16Array(Uint8Array.from(atob(part.inlineData.data), c => c.charCodeAt(0)).buffer);
+            const buffer = ctx.createBuffer(1, pcm.length, 24000);
+            const channel = buffer.getChannelData(0);
+            for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(playout);
+            scheduledUntil = Math.max(scheduledUntil, ctx.currentTime);
+            source.start(scheduledUntil);
+            scheduledUntil += buffer.duration;
+            sources.add(source);
+            source.onended = () => { sources.delete(source); source.disconnect(); };
           }
         }
         for (const id of message.toolCallCancellation?.ids || []) cancelled.add(id);
@@ -199,7 +244,7 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     session.sendRealtimeInput({ audio: { mimeType: 'audio/pcm;rate=16000',
       data: btoa(String.fromCharCode(...bytes)) } });
   }
-  cleanup(await observeMicrophone(ctx, stream, packet => {
+  cleanup(await observeMicrophone(ctx, uplink.stream, packet => {
     if (!listen || signal.aborted) return;
     turn.push(packet);
     if (turn.held) sendPCM(packet);

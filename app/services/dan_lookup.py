@@ -17,12 +17,13 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from pathlib import Path
 
-SOURCES = ('messages', 'mail', 'message_cards', 'artifacts', 'watches', 'inquiries', 'addresses', 'chatwork', 'line', 'contacts')
+SOURCES = ('voice_drafts', 'messages', 'mail', 'message_cards', 'artifacts', 'watches', 'inquiries', 'addresses', 'chatwork', 'line', 'contacts')
 
 LOOKUP_TOOL = {
     'name': 'lookup',
     'description': (
         'ダン自身が持っているデータを読む（読み取り専用）。Pythonを書いてDBやIMAPに直接つなぐ代わりに使う。'
+        'voice_drafts=声で下書きを直した時の発言・頼み・作業結果と本文変更（queryで検索、idで会話を指定）／'
         'source: messages=会話の履歴（room_id省略時はこの部屋。queryで全履歴をキーワード検索、無ければ新しい順。since/untilで期間）／'
         'mail=受信箱・送信済みのメール（mailbox: gmail, gmail2, icloud など。folder: inbox/sent。query, from_, to, since）／'
         'message_cards=外部宛メッセージの送信案カードと送信結果（status: pending/sent/discarded 等）／'
@@ -354,9 +355,16 @@ async def _contacts(p, user_id, room_id):
     return {'success': True, 'output': text, 'read_ms': ms}
 
 
+async def _voice_drafts(p, user_id, room_id):
+    from app.services import draft_voice_history
+    rows = await asyncio.to_thread(draft_voice_history.search, user_id, p.get('query', ''), p.get('id', ''),
+                                   min(100, max(1, p.get('limit', 30))))
+    return _result('声で下書きを直した履歴', [json.dumps(r, ensure_ascii=False) for r in rows])
+
+
 async def lookup(params, user_id, room_id):
     source = params.get('source')
-    handler = {'messages': _messages, 'mail': _mail, 'message_cards': _message_cards, 'artifacts': _artifacts,
+    handler = {'voice_drafts': _voice_drafts, 'messages': _messages, 'mail': _mail, 'message_cards': _message_cards, 'artifacts': _artifacts,
                'watches': _watches, 'inquiries': _inquiries, 'addresses': _addresses, 'chatwork': _chatwork, 'line': _line, 'contacts': _contacts}.get(source)
     if not handler:
         return {'success': False, 'error': 'source は '+' / '.join(SOURCES)+' のいずれか'}

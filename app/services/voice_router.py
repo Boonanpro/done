@@ -489,7 +489,9 @@ class Router:
         if route == 'reply':
             return await self.replied(words, delegation_id, created)
         self.last_words = words
-        if route in ('contact', 'document', 'message', 'rooms', 'other'):
+        if route in ('message', 'document', 'lookup', 'make', 'other'):
+            return await self.to_chat_dan(words, route, delegation_id, created)
+        if route in ('contact', 'rooms'):
             return await self.luna(delegation_id, created, route=route)
         route = await self.look_at_screen(route, target, span, words)
         if route == 'calendar' and span in ('today', 'tomorrow', 'week'):
@@ -643,7 +645,14 @@ class Router:
             title = await asyncio.to_thread(room_title, target)
             if title: label = f'{label}（{title}で）'
         with prompt_store.observed_reads() as reads:
-            out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried)
+            draft = None
+            if route in ('message', 'document', 'lookup', 'make', 'other'):
+                from app.services.draft_voice_work import room_context
+                draft = await asyncio.to_thread(room_context, self.user_id, target,
+                    (self.stage.card or {}).get('proposal_id') if self.stage and target == self.room_id else None,
+                    str(self.session_id))
+            out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
+                                       **({'draft_context': draft} if draft else {}))
         if not out.get('accepted'):
             self.record('route_job_refused', route=route)
             return await self.reply(delegation_id, created, f'「{label}」を始められなかった。{out.get("error") or ""}')
@@ -1026,11 +1035,14 @@ async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=Fal
     return task, editor, frames
 
 
-async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, internal_check=False):
+async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, internal_check=False, draft_context=None):
     from app.services import voice_editor
     from app.services.command_center import execute
     target = work_room(dialogue, room_id)   # the room on his screen when he said it; the call's room is where it reports
     task, editor, frames = await prepare_chat_task(target, dialogue, words, carried)
+    if draft_context:
+        from app.services import draft_voice_work
+        draft_context = {**draft_context, 'instruction': words}
     if frames:   # drawn after the work has started: the work takes some seconds to start and reads them then
         loop = asyncio.get_running_loop()
         for moment, dest in frames:
@@ -1038,7 +1050,7 @@ async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, inter
     try:
         return await execute({'action': 'work', 'task': task, 'engine': 'make',
                               **({'target_room_id': target} if target != room_id else {})},
-                             room_id, user_id, voice_handoff=True, internal_check=internal_check)
+                             room_id, user_id, voice_handoff=True, internal_check=internal_check, **({'draft_context': draft_context} if draft_context else {}))
     except Exception as exc:
         return {'accepted': False, 'error': type(exc).__name__}
 

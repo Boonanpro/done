@@ -30,6 +30,9 @@ async def note_request(row):
     asked = words(s['task'])
     from app.services.voice_router import TRANSCRIPT
     said = asked.split(TRANSCRIPT)[0].strip()
+    if s.get('draft_context'):
+        from app.services.draft_voice_work import context_note
+        asked += '\n\n' + context_note(s['draft_context'])
     return state.change(job_id, lambda x: x.update(voice_noted=True, origin_note=_PROMPTS['ORIGIN_NOTE'](), task=asked,
                                                    title=x.get('title') or said[:58]))
 

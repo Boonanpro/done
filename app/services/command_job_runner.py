@@ -186,6 +186,8 @@ async def run(row):
             mcp = {n.strip('"'): {'enabled':False} for n in names}
             mcp['dan_job'] = {'command':sys.executable, 'args':[str(Path(__file__).resolve().parents[2]/'app/mcp_server.py')],
                 'tool_timeout_sec':3600, 'default_tools_approval_mode':'approve',
+                'env_vars': ['SUPABASE_URL', 'SUPABASE_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'ENCRYPTION_KEY',
+                             'DAN_DRAFT_HISTORY_DIR', 'DAN_PROMPTS_DIR'],
                 'env': {'DAN_USER_ID':row['user_id'], 'DAN_SESSION_ID':row['room_id'],
                     'DAN_BROWSER_ROOM':state.browser_room(job_id), 'DAN_COMMAND_JOB_ID':job_id,
                     'DAN_COMMAND_JOB_ROOT':str(state.ROOT),

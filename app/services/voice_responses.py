@@ -119,8 +119,6 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string', 'description': '下書きの id（draft_message_on_stage の返事にある。省略時は画面の下書き）'},
                                                      'body': {'type': 'string', 'description': '直した後の本文全体'}, 'subject': {'type': 'string'}, 'to': {'type': 'string'}, 'to_name': {'type': 'string'}},
                     'additionalProperties': False}},
-    {'type': 'function', 'name': 'send_message_on_stage', 'description': '通話画面の下書きを送る。本人が「送って」と言った時に呼ぶ。まだ読み上げと本人の承認の言葉が無ければ送らず、読み上げる文（read_back）を返す。本人が「いいよ」「送って」と答えた後にもう一度呼ぶと送る（送るかどうかはサーバーが本人の最後の言葉で決める）。',
-     'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string', 'description': '下書きの id（省略時は画面の下書き）'}}, 'additionalProperties': False}},
     {'type': 'function', 'name': 'discard_message_on_stage', 'description': '通話画面の下書きを取り下げる（本人が「やめて」「送らないで」と言った時）。',
      'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string'}}, 'additionalProperties': False}},
     {'type': 'function', 'name': 'draft_document_on_stage', 'description': 'ダンの成果物の中の文書（X運用室の記事や投稿、台本室の台本）を作り、その成果物の本物の画面を本人の通話画面に開く（本人が「X運用室で○○の記事を書いて」「台本を書いて」と頼んだ時）。編集アシスタントのある成果物（X運用室・台本室）は、request の頼みからアシスタントが本文を書く。投稿はしない。',
@@ -618,6 +616,10 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         from app.services import voice_tools, voice_stage, voice_external_screen
         tool = str(args.get('name') or '')
         arguments = dict(args.get('arguments') or {})
+        if tool == 'compose_message':
+            if arguments.get('action') in ('send', 'mark_sent', 'release'):
+                return {'sent': False, 'note': '送信案カードの送信ボタンから確定してください'}
+            arguments['approved'] = False
         return await voice_external_screen.execute(
             voice_tools.host(user_id, room_id), voice_stage.for_room(room_id), tool, arguments)
 
