@@ -74,7 +74,10 @@ SKIP_DIRS = {'node_modules', '.git', '.next', '__pycache__', '.venv', 'venv', '.
 SKIP_TOP = {'releases', 'mac_mini', 'tools', 'vlf-tools', 'dan-venv'}
 IGNORED_OK = re.compile(r'^(frontend/node_modules|frontend/\.next|mobile/node_modules|node_modules|\.venv|venv|\.data|\.env|\.tmp|uploads|'
                         r'frontend/src/app/artifacts|frontend/src/app/artifact-sources\.css|frontend/public/artifacts|frontend/tsconfig\.tsbuildinfo|.*__pycache__/?|\.pytest_cache|'
-                        r'.*\.pyc|frontend/next-env\.d\.ts|\.claude/settings\.local\.json|mobile/android/(app/)?build|mobile/\.expo)')
+                        r'.*\.pyc|frontend/next-env\.d\.ts|\.claude/settings\.local\.json|mobile/\.expo|'
+                        # 2026-12-09: 作り直せる物だけが残って直し終わった作業場所が20個・48GB残っていた。
+                        # mobile/android は expo prebuild が毎回作る（署名の debug.keystore もどこでも同じ型の物）。
+                        r'mobile/android(/|$)|app/static/vendor(/|$)|logs(/|$)|[^/]*\.log(\.\d+)?$)')
 
 DEFAULT_CLIENTS = {
     '_読み方': 'dan-workspace の中のフォルダ → NAS の personal_folder/案件/<名前>/。ここに無いフォルダの元映像・納品物はNASへ写さず、Macの物も消さない。',
@@ -272,6 +275,39 @@ def plan_browser_caches(plan: Plan, ps: str | None = None):
                 b = size_of(c)
                 if b >= BROWSER_CACHE_MIN:
                     plan.add('browser-cache', c, 'ブラウザの表示の控え（ログインは残る）', bytes_=b)
+        # エディターが素材を手元に写した控え（local-media.ts の Origin Private File System）。元の素材は Mac にあるので、
+        # Mac のダンのブラウザに写すと同じ物を二重に持つだけになる（2026-12-09 閉じたブラウザに合わせて14GB）。
+        # ダンの画面（dan.paina.info・手元の試し）だけが使っている時に限って消す。ほかのサイトの保存物は触らない。
+        fs = prof / 'Default/File System'
+        if fs.is_dir() and not fs.is_symlink() and _only_dan_origins(fs):
+            b = size_of(fs)
+            if b >= BROWSER_CACHE_MIN:
+                plan.add('browser-cache', fs, 'エディターが写した素材の控え（元は Mac にある）', bytes_=b)
+
+
+DAN_ORIGIN = re.compile(r'^https?_(dan\.paina\.info|localhost|127\.0\.0\.1)_\d+$')
+
+
+def _only_dan_origins(fs: Path) -> bool:
+    found = set()
+    for f in (fs / 'Origins').glob('*') if (fs / 'Origins').is_dir() else []:
+        try:
+            found |= {m.decode() for m in re.findall(rb'ORIGIN:([A-Za-z0-9_.\-]+)', f.read_bytes()[:1_000_000])}
+        except OSError:
+            return False
+    return bool(found) and all(DAN_ORIGIN.match(o) for o in found)
+
+
+def plan_export_parts(plan: Plan, opened: set[str]):
+    """書き出しが途中で止まった時に残る区切りファイル（jobs/<job>/<job>_parts）。仕上がれば書き出しが自分で消す。"""
+    if not ASSETS.is_dir():
+        return
+    for dp in sorted(ASSETS.glob('*/jobs/*/*_parts')):
+        if not dp.is_dir() or dp.is_symlink() or is_open(dp, opened):
+            continue
+        if now() - newest_mtime(dp, 2) < SCRATCH_AGE:
+            continue
+        plan.add('scratch', dp, '途中で止まった書き出しの区切りファイル')
 
 
 # --- worktrees ---------------------------------------------------------------------------------------------------------------
@@ -614,6 +650,7 @@ def make_plan() -> Plan:
     plan_releases(plan, opened)
     plan_worktrees(plan, opened)
     plan_browser_caches(plan)
+    plan_export_parts(plan, opened)
     plan_media(plan, opened, prot, load_clients(), ledger_archived())
     return plan
 
