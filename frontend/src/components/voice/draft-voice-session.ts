@@ -3,7 +3,17 @@ import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
 import { PCMPlayer } from '@/lib/audio-playback';
 
 type Tool = (name: string, args: Record<string, unknown>) => Record<string, unknown>;
-type Hooks = { signal: AbortSignal; tool: Tool; ready: () => void; failed: (message: string) => void };
+type Hooks = { signal: AbortSignal; tool: Tool; ready: (notify: (message: string) => void) => void; failed: (message: string) => void };
+
+// Hold a completion until the owner and the ongoing answer have finished.
+function completeWhenQuiet(signal: AbortSignal, busy: () => boolean, deliver: () => void) {
+  const check = () => {
+    if (signal.aborted) return;
+    if (busy()) setTimeout(check, 150);
+    else deliver();
+  };
+  setTimeout(check, 450);
+}
 
 async function credentials(provider: DraftVoice, signal: AbortSignal, sdp?: string) {
   const token = localStorage.getItem('done-token');
@@ -60,10 +70,16 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     const pending = new Map<string, Map<string, Call>>();
     const completed = new Set<string>();
     const revisions = new Map<string, number>();
+    let speechAt = 0;
     channel.onmessage = async ({ data }) => {
       if (signal.aborted) return;
       const message = JSON.parse(data);
-      if (message.type === 'session.started') hooks.ready();
+      if (message.type === 'session.output_audio.delta') speechAt = Date.now();
+      if (message.type === 'session.started') hooks.ready(content => completeWhenQuiet(signal,
+        () => turn.held || Date.now() - speechAt < 900, () => {
+        if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'session.commentary.append',
+          delegation_id: null, event_id: crypto.randomUUID(), content }));
+      }));
       if (message.type === 'error' || message.type === 'session.closed') hooks.failed('Live の接続が終了しました');
       const event = message.event;
       if (message.type !== 'response.event' || !event) return;
@@ -133,27 +149,44 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
       session.sendRealtimeInput({ activityEnd: {} });
     }
   });
+  let speaking = false;
+  let lastAudio = 0;
+  const answered = new Set<string>();
+  const cancelled = new Set<string>();
   const preroll: Int16Array[] = [];
   cleanup(() => turn.close());
   const session = await client.live.connect({
     model: info.model,
     config: { realtimeInputConfig: { automaticActivityDetection: { disabled: true } } },
     callbacks: {
-      onmessage: message => {
+      onmessage: async message => {
         if (signal.aborted) return;
-        if (message.setupComplete) { listen = true; hooks.ready(); }
+        if (message.setupComplete) {
+          listen = true;
+          hooks.ready(text => completeWhenQuiet(signal, () => turn.held || (speaking && Date.now() - lastAudio < 3000),
+            () => session.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true })));
+        }
         const content = message.serverContent;
+        if (content?.modelTurn) { speaking = true; lastAudio = Date.now(); }
+        if (content?.turnComplete || content?.interrupted) speaking = false;
         if (content?.interrupted) player.stop();
         for (const part of content?.modelTurn?.parts || []) {
           if (!turn.held && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
             player.play(Uint8Array.from(atob(part.inlineData.data), c => c.charCodeAt(0)).buffer);
           }
         }
-        const calls = message.toolCall?.functionCalls || [];
-        if (calls.length) session.sendToolResponse({ functionResponses: calls.map(call => ({
-          id: call.id, name: call.name, response: turn.held
+        for (const id of message.toolCallCancellation?.ids || []) cancelled.add(id);
+        const calls = (message.toolCall?.functionCalls || []).filter(call => !call.id || !answered.has(call.id));
+        if (!calls.length) return;
+        for (const call of calls) if (call.id) answered.add(call.id);
+        const revision = turn.revision;
+        const finished = await turn.whenFinished(true);
+        if (signal.aborted) return;
+        const responses = calls.filter(c => !c.id || !cancelled.has(c.id)).map(call => ({
+          id: call.id, name: call.name, response: !finished || turn.revision !== revision
             ? { error: '本人が話を続けています' } : hooks.tool(call.name || '', call.args || {}),
-        })) });
+        }));
+        if (responses.length) session.sendToolResponse({ functionResponses: responses });
       },
       onerror: () => { if (!signal.aborted) hooks.failed('Gemini との通信に失敗しました'); },
       onclose: () => { if (!signal.aborted) hooks.failed('Gemini の接続が終了しました'); },

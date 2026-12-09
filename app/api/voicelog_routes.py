@@ -62,6 +62,30 @@ async def draft_voice_session(request: Request, body: DraftVoiceSession):
     return JSONResponse(await create(body.provider, body.sdp), headers={'Cache-Control': 'no-store'})
 
 
+from uuid import UUID
+from app.services import draft_voice_work
+
+
+async def _draft_worker_owner(request):
+    import asyncio
+    from app.services.owner import resolve_owner_user_id
+    user = _get_user(request).user_id
+    if user != await asyncio.to_thread(resolve_owner_user_id):
+        raise HTTPException(403, '本人のアカウントで開いてください')
+    return user
+
+
+@router.post('/draft-voice/work', status_code=202)
+async def start_draft_work(request: Request, body: draft_voice_work.Request):
+    return draft_voice_work.start(body, await _draft_worker_owner(request))
+
+
+@router.get('/draft-voice/work/{job}')
+async def read_draft_work(request: Request, job: UUID):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(draft_voice_work.poll(job, await _draft_worker_owner(request)), headers={'Cache-Control': 'no-store'})
+
+
 @router.post('/speech/endpoint')
 async def speech_endpoint(request: Request):
     import asyncio

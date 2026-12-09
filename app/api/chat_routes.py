@@ -4293,6 +4293,8 @@ class InstructRequest(BaseModel):
 # 誰が送っても部屋の履歴とダンの記憶に同じ形で残る。
 
 class OutboundDraftUpdateRequest(BaseModel):
+    expected_body: Optional[str] = None
+    expected_subject: Optional[str] = None
     body: Optional[str] = None
     subject: Optional[str] = None
     to: Optional[str] = None
@@ -4316,6 +4318,7 @@ async def update_outbound_draft(
             OutboundMessageService().update_draft, proposal_id, current_user.user_id,
             body=request.body, subject=request.subject, to=request.to,
             sender=request.sender, apply_update=bool(request.apply_update),
+            expected_body=request.expected_body, expected_subject=request.expected_subject,
         )
         proposal = await service.get_proposal(proposal_id, current_user.user_id)
         return ProposalResponse(**proposal)

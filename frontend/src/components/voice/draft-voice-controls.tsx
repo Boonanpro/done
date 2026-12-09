@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { mergeWork, prepareDraft, type WorkContext } from './draft-work';
 import { useCall } from './call-provider';
 import { draftVoiceNames, editDraft, type DraftVoice } from './draft-voice-tools';
 import { connectDraftVoice } from './draft-voice-session';
@@ -65,18 +66,53 @@ export function MicrophoneCheck() {
   </div>;
 }
 
-export function DraftVoiceControls({ body, onEdit, model, disabled = false }: {
-  body: string; onEdit: (body: string) => void; model?: DraftVoice; disabled?: boolean;
+export function DraftVoiceControls({ body, onEdit, model, work, disabled = false }: {
+  body: string; onEdit: (body: string) => void; model?: DraftVoice; work?: WorkContext; disabled?: boolean;
 }) {
   const [active, setActive] = useState<DraftVoice | null>(null);
   const [notice, setNotice] = useState('');
   const [lastEdit, setLastEdit] = useState<{ before: string; after: string } | null>(null);
-  const current = useRef({ body, onEdit, disabled });
-  current.current = { body, onEdit, disabled };
+  const current = useRef({ body, onEdit, disabled, work });
+  current.current = { body, onEdit, disabled, work };
   const controller = useRef<AbortController | null>(null);
+  const [workNotice, setWorkNotice] = useState('');
+  const task = useRef<AbortController | null>(null);
+  const notify = useRef<((result: string) => void) | null>(null);
+  useEffect(() => () => { task.current?.abort(); }, []);
+
+  function delegate(args: Record<string, unknown>) {
+    const { body: base, work: context } = current.current;
+    if (!context || typeof args.instruction !== 'string') return { error: '頼みの内容を確認してください' };
+    if (task.current) return { error: '先に頼まれた資料を準備中です' };
+    const job = new AbortController();
+    task.current = job;
+    context.onWorking?.(true);
+    setWorkNotice('準備中　' + args.instruction);
+    const report = (message: string) => {
+      setWorkNotice(message);
+      notify.current?.('送信案の作業結果を本人に一言伝えてください。' + message);
+    };
+    void prepareDraft(args, base, context, job.signal).then(result => {
+      if (job.signal.aborted) return;
+      const latest = current.current.body;
+      const merged = mergeWork(latest, result.before, result.after);
+      const body = result.saved && (latest === base || latest === result.saved.content) ? result.saved.content : merged ?? latest;
+      current.current.body = body;
+      current.current.work?.finished(result, body, base);
+      setLastEdit(null);
+      const changed = [result.attachments.length ? '資料を添付しました' : '',
+        result.subject !== null ? '件名を直しました' : '', result.to !== null ? '宛先を直しました' : '',
+        result.before || result.after ? (merged === null ? '同じ箇所の手直しを残しました' : '本文に反映しました') : ''];
+      report(changed.filter(Boolean).join('。'));
+    }).catch(error => {
+      if (!job.signal.aborted) report(error instanceof Error ? error.message : '準備できませんでした');
+    }).finally(() => { task.current = null; context.onWorking?.(false); });
+    return { accepted: true, state: '準備中' };
+  }
   const call = useCall();
 
   function stop(message = '') {
+    notify.current = null;
     controller.current?.abort();
     if (microphoneOwner === controller.current) microphoneOwner = null;
     controller.current = null;
@@ -103,10 +139,15 @@ export function DraftVoiceControls({ body, onEdit, model, disabled = false }: {
     try {
       await connectDraftVoice(provider, {
         signal: owner.signal,
-        ready: () => { clearTimeout(timer); setNotice('話してください'); },
+        ready: result => { notify.current = result; clearTimeout(timer); setNotice('話してください'); },
         failed: fail,
         tool: (name, args) => {
           if (owner.signal.aborted || current.current.disabled) return { error: '編集を終了しました' };
+          if (name === 'prepare_document') return delegate({ ...args, operation: 'document' });
+          if (name === 'attach_file') return delegate({ ...args, operation: 'attach' });
+          if (name === 'prepare_draft') return delegate(args);
+          if (name === 'read_draft') return { body: current.current.body, to: current.current.work?.to,
+            subject: current.current.work?.subject, working: !!task.current };
           return editDraft(name, args, current.current.body, value => {
             setLastEdit({ before: current.current.body, after: value });
             current.current.body = value;
@@ -137,6 +178,7 @@ export function DraftVoiceControls({ body, onEdit, model, disabled = false }: {
         setNotice('直前の変更を戻しました');
       }}>変更を戻す</button>}
     <span className="text-sm text-muted-foreground" role="status">{notice}</span>
+    {workNotice && <span aria-live="polite" className="w-full text-sm" data-draft-work>{workNotice}</span>}
     {notice.includes('ログイン') && <a className="text-sm underline"
       href={'/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search)}>ログイン</a>}
   </div>;

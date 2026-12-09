@@ -228,7 +228,8 @@ class OutboundMessageService:
     # ------------------------------------------------------------------
     def update_draft(self, proposal_id: str, user_id: str, *, body: Optional[str] = None,
                      subject: Optional[str] = None, to: Optional[str] = None,
-                     sender: Optional[str] = None, apply_update: bool = False) -> dict:
+                     sender: Optional[str] = None, apply_update: bool = False,
+                     expected_body: Optional[str] = None, expected_subject: Optional[str] = None) -> dict:
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
@@ -237,6 +238,9 @@ class OutboundMessageService:
         if row["status"] != "pending":
             raise ValueError("この送信案は既に確定しています")
         ad = dict(row.get("action_data") or {})
+        if ((expected_body is not None and row["content"] not in (expected_body, body))
+                or (expected_subject is not None and (ad.get("subject") or "") not in (expected_subject, subject))):
+            raise ValueError("別の編集と重なりました。手元の入力は残っています。")
         upd: dict[str, Any] = {"updated_at": _now()}
         if body is not None:
             upd["content"] = body

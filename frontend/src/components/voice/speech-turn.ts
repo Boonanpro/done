@@ -22,9 +22,9 @@ export class SpeechTurn {
     this.waiters.splice(0).forEach(resolve => resolve(valid));
   }
 
-  whenFinished() {
+  whenFinished(waitForPause = false) {
     if (this.closed || !this.held) return Promise.resolve(!this.closed);
-    if (this.speaking || this.quiet < 4) return Promise.resolve(false);
+    if (!waitForPause && (this.speaking || this.quiet < 4)) return Promise.resolve(false);
     return new Promise<boolean>(resolve => this.waiters.push(resolve));
   }
 

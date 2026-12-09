@@ -68,10 +68,12 @@ function fmtTime(iso?: string | null): string {
 export function OutboundMessageCard({ proposalId, foldCollab = false }: { proposalId: string; foldCollab?: boolean }) {
   const queryClient = useQueryClient();
   const queryKey = ['outbound-proposal', proposalId];
+  const [preparing, setPreparing] = useState(false);
   const { data: proposal, isLoading, isError } = useQuery({
     queryKey,
     queryFn: () => api.proposals.get(proposalId),
-    staleTime: 15_000,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: (q) => q.state.data?.status === 'sending' ? 3_000 : false,
   });
 
@@ -157,9 +159,10 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
       try {
         setSaving(true);
         const updated = await api.proposals.updateDraft(proposalId, {
-          body,
+          body, expected_body: lastServer.current?.body, expected_subject: showSubject ? lastServer.current?.subject : undefined,
           ...(showSubject ? { subject } : {}),
         });
+        if (edit !== editNumber.current) return;
         queryClient.setQueryData(queryKey, updated);
         lastServer.current = { body, subject };
         if (edit === editNumber.current) setDirty(false);
@@ -177,7 +180,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
   const flush = useCallback(async () => {
     if (!dirty) return proposal;
     const updated = await api.proposals.updateDraft(proposalId, {
-      body,
+      body, expected_body: lastServer.current?.body, expected_subject: showSubject ? lastServer.current?.subject : undefined,
       ...(showSubject ? { subject } : {}),
     });
     queryClient.setQueryData(queryKey, updated);
@@ -449,6 +452,17 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
       {pending && <details className="border-t px-3 py-2 text-sm" onToggle={event => setVoiceOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer">声で直す</summary>
         {voiceOpen && <div className="pt-2"><DraftVoiceControls body={body} disabled={busy}
+          work={{ proposal: proposalId, storedBody: proposal.content, to: ad.to, subject, onWorking: setPreparing, finished: (result, text) => {
+            if (!result.saved) return;
+            const savedSubject = String(result.saved.action_data?.subject || '');
+            editNumber.current++;
+            const nextSubject = result.subject ?? subject;
+            lastServer.current = { body: result.saved.content, subject: savedSubject };
+            setBody(text);
+            setSubject(nextSubject);
+            setDirty(text !== result.saved.content || nextSubject !== savedSubject);
+            queryClient.setQueryData(queryKey, result.saved);
+          } }}
           onEdit={text => { editNumber.current++; setBody(text); setDirty(true); }} /></div>}
       </details>}
 
@@ -457,7 +471,7 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2">
           <button
             type="button"
-            disabled={busy || saving || !body.trim()}
+            disabled={busy || preparing || saving || !body.trim()}
             onClick={() => sendMutation.mutate()}
             className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
           >
