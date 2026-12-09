@@ -438,6 +438,7 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
     follower = Follower(stage, user_id, room_id, connected_at) if stage else None
     seen = {}
     result_arrivals = {}
+    displayed_cards = {}
     while True:
         await asyncio.sleep(FEED_SECONDS)
         try: jobs = await asyncio.to_thread(list_owned, user_id, room_id)
@@ -461,6 +462,15 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
             fresh = [e for e in events if e.get('seq', 0) > (previous or 0)]
             if previous is None and old: fresh = fresh[-1:]
             if not fresh: continue
+            draft = job.get('proposal_change')
+            if stage and draft and not old and draft != displayed_cards.get(job['id']):
+                from app.services.outbound_message_service import OutboundMessageService
+                saved = await asyncio.to_thread(OutboundMessageService().get, draft['proposal'], user_id)
+                if saved and saved['source_room_id'] == room_id and saved['status'] == 'pending':
+                    stage._put_card(saved)
+                    displayed_cards[job['id']] = draft
+            if dialogue is not None and time.monotonic() < getattr(dialogue, 'speaking_until', 0):
+                continue
             if routed and session_id not in ENDING:
                 if dialogue is not None and time.monotonic() < getattr(dialogue, 'routing_until', 0):
                     continue   # a delegation is being answered: anything given now would cancel its acknowledgement
@@ -896,6 +906,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                     if stop_control is not None:
                         stop_control.heard(event.get('delta') or '', event.get('start_ms'), event.get('end_ms'))
                 elif kind == 'session.output_transcript.delta':
+                    dialogue.speaking_until = time.monotonic() + 1.2
                     dialogue.add('assistant', event.get('delta') or '')
                     # Dan's words, not his audio: output audio arrives without pause (silence too), so a quiet Dan was never
                     # seen and every hang-up waited the full MAX_GOODBYE_S (2026-11-03, voice_goal_call.py).

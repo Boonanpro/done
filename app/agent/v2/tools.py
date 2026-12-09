@@ -709,7 +709,7 @@ COMPOSE_MESSAGE_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["propose", "send", "mark_sent", "release", "discard", "list"], "description": "propose=文面を出す / send=送る（手動チャネルはロック＋本文取得）/ mark_sent=自力送信を確定 / release=ロック解除 / discard=取り下げ / list=一覧"},
+            "action": {"type": "string", "enum": ["propose", "revise", "send", "mark_sent", "release", "discard", "list"], "description": "propose=文面を出す / revise=指定した部屋の既存の下書きに追記・変更・ファイル追加する / send=送る（手動チャネルはロック＋本文取得）/ mark_sent=自力送信を確定 / release=ロック解除 / discard=取り下げ / list=一覧"},
             "channel": {"type": "string", "description": "propose時必須。email / instagram_dm / line / sms / web_form / chatwork / slack / x_dm など（自由記述可。小文字スネークケース）"},
             "to": {"type": "string", "description": "propose時必須。宛先（メールアドレス / IGユーザーネーム / 電話番号 / フォームなら会社名など）"},
             "to_name": {"type": "string", "description": "相手の表示名（例: 山田様、株式会社◯◯ 田中様）"},
@@ -723,6 +723,8 @@ COMPOSE_MESSAGE_TOOL = {
             "reply_to_post_url": {"type": "string", "description": "コメント返信用: 投稿URL"},
             "reply_to_comment_id": {"type": "string", "description": "コメント返信用: 返信先コメントのID"},
             "collab_room_id": {"type": "string", "description": "channel=\"collab\" 用: 送信先コラボルームのID（collab_thread の結果や受信通知にある）"},
+            "expected_body": {"type":"string","description":"revise で本文全体を変える時、直前に読んだ全文"},
+            "append_text": {"type":"string","description":"revise で本文に追加する、相手に伝える完成した文"},
             "attachments": {"type": "array", "items": {"type": "string"}, "description": "email: 添付するファイルのローカルパスまたは /api/v1/files/ URL（合計20MBまで）。collab: 相手に届ける画像・動画・ファイルのローカルパスまたは配信URL。x_post: 投稿に添付する画像・動画の /api/v1/files/<名前> URL。動画をtarget_noteに書くだけでは添付されない。確認画面と送信時に同じ添付を使う。"},
             "sender": {"type": "string", "enum": ["dan", "owner"], "description": "collab用: 名義。dan=ダンとして届く（既定）/ owner=ユーザー本人として届く"},
             "owner_reply": {"type": "string", "description": "propose時必須。本人から一緒に聞かれた質問への回答全文。本人の会話にだけ保存する。質問が無いか回答済みなら空文字。"},
@@ -4956,6 +4958,31 @@ async def _execute_compose_message(
         }
 
     try:
+        from app.services import command_job_state
+        job_id = os.environ.get('DAN_COMMAND_JOB_ID')
+        job = command_job_state.read(job_id) if job_id else None
+        context = (job or {}).get('draft_context')
+        if (job or {}).get('from_call') and (action in ('send', 'release', 'mark_sent') or params.get('approved')):
+            return {"success": False, "error": "送信は本人が送信案カードで確定してください"}
+        if context and context.get('proposal') and action == 'propose':
+            return {"success": False, "error": "開いている送信案を revise で更新してください。"}
+        if action == "revise":
+            pid = str(params.get('proposal_id') or '')
+            original = await _aio.to_thread(svc.get, pid, user_id)
+            if not original or original['source_room_id'] != room_id or (context and context.get('proposal') not in (None,pid)):
+                raise ValueError('この部屋の対象の下書きを確認できませんでした')
+            if params.get('body') is not None and params.get('expected_body') is None:
+                raise ValueError('全文を置き換える時は、読み取った本文を expected_body に指定してください')
+            if not any(params.get(k) for k in ('body','append_text','attachments','subject','to')):
+                raise ValueError('変更する本文・件名・宛先・添付を指定してください')
+            row = await _aio.to_thread(svc.revise_draft, pid, user_id, body=params.get('body'),
+                subject=params.get('subject'), to=params.get('to'), expected_body=params.get('expected_body'),
+                append_text=params.get('append_text') or '', attachments=params.get('attachments'), add_attachments=True,
+                edit_job=job_id if context else None)
+            if context:
+                from app.services.draft_voice_work import note_change
+                await _aio.to_thread(note_change, job, original, row)
+            return {'success': True, 'draft': _brief(row)}
         if action == "propose":
             if "owner_reply" not in params:
                 return {"success": False, "error": "owner_reply に本人への回答を入れてください。質問が無いか回答済みなら空文字です。"}
@@ -4999,6 +5026,9 @@ async def _execute_compose_message(
                 show_card=not bool(params.get("approved")),
                 owner_reply=params.get("owner_reply"),
             )
+            if context:
+                from app.services.draft_voice_work import note_change
+                await _aio.to_thread(note_change, job, {'content': '', 'action_data': {}}, row)
             channel = (row.get("action_data") or {}).get("channel") or channel
             sendable = channel in SERVER_SENDABLE
             revised = row.get("_revised")

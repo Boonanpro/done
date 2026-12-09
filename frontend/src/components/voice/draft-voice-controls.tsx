@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { mergeWork, prepareDraft, type WorkContext } from './draft-work';
 import { useCall } from './call-provider';
-import { draftVoiceNames, editDraft, type DraftVoice } from './draft-voice-tools';
+import { draftVoiceNames, type DraftVoice } from './draft-voice-tools';
 import { connectDraftVoice } from './draft-voice-session';
+
+import { readHistory, transcriptWriter, type HistoryRow } from './draft-history';
 
 let microphoneOwner: AbortController | null = null;
 
@@ -75,6 +77,9 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
   const current = useRef({ body, onEdit, disabled, work });
   current.current = { body, onEdit, disabled, work };
   const controller = useRef<AbortController | null>(null);
+  const [rows, setRows] = useState<HistoryRow[]>([]);
+  const [historyError, setHistoryError] = useState('');
+  const identity = useRef<{session: string; provider: DraftVoice} | null>(null);
   const [workNotice, setWorkNotice] = useState('');
   const task = useRef<AbortController | null>(null);
   const notify = useRef<((result: string) => void) | null>(null);
@@ -87,23 +92,23 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
     const job = new AbortController();
     task.current = job;
     context.onWorking?.(true);
-    setWorkNotice('準備中　' + args.instruction);
+    setWorkNotice('作業中　' + args.instruction);
     const report = (message: string) => {
       setWorkNotice(message);
       notify.current?.('送信案の作業結果を本人に一言伝えてください。' + message);
     };
-    void prepareDraft(args, base, context, job.signal).then(result => {
+    void prepareDraft(args, base, context, job.signal, identity.current).then(result => {
       if (job.signal.aborted) return;
       const latest = current.current.body;
       const merged = mergeWork(latest, result.before, result.after);
       const body = result.saved && (latest === base || latest === result.saved.content) ? result.saved.content : merged ?? latest;
       current.current.body = body;
       current.current.work?.finished(result, body, base);
-      setLastEdit(null);
+      setLastEdit(body !== base && latest === base ? {before: base, after: body} : null);
       const changed = [result.attachments.length ? '資料を添付しました' : '',
         result.subject !== null ? '件名を直しました' : '', result.to !== null ? '宛先を直しました' : '',
         result.before || result.after ? (merged === null ? '同じ箇所の手直しを残しました' : '本文に反映しました') : ''];
-      report(changed.filter(Boolean).join('。'));
+      report(changed.filter(Boolean).join('。') || result.message || '作業を終えました');
     }).catch(error => {
       if (!job.signal.aborted) report(error instanceof Error ? error.message : '準備できませんでした');
     }).finally(() => { task.current = null; context.onWorking?.(false); });
@@ -137,23 +142,28 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
     const timer = setTimeout(() => fail('接続がタイムアウトしました'), 45000);
     owner.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     try {
+      const history = transcriptWriter(provider, current.current.work?.proposal, current.current.work?.room);
+      identity.current = { session: history.session, provider };
+      owner.signal.addEventListener('abort', () => { void history.flush(); }, { once: true });
+      let request = '', heardAt = 0, assistantSpoke = false;
       await connectDraftVoice(provider, {
+        transcript: (role, words) => {
+          history.append(role, words);
+          if (role === 'user') {
+            if (performance.now() - heardAt > 1900 || assistantSpoke) request = '';
+            request = (request + words).slice(-3000);
+            heardAt = performance.now(); assistantSpoke = false;
+          } else if (words.trim()) assistantSpoke = true;
+        },
         signal: owner.signal,
         ready: result => { notify.current = result; clearTimeout(timer); setNotice('話してください'); },
         failed: fail,
         tool: (name, args) => {
           if (owner.signal.aborted || current.current.disabled) return { error: '編集を終了しました' };
-          if (name === 'prepare_document') return delegate({ ...args, operation: 'document' });
-          if (name === 'attach_file') return delegate({ ...args, operation: 'attach' });
-          if (name === 'prepare_draft') return delegate(args);
           if (name === 'read_draft') return { body: current.current.body, to: current.current.work?.to,
             subject: current.current.work?.subject, working: !!task.current };
-          return editDraft(name, args, current.current.body, value => {
-            setLastEdit({ before: current.current.body, after: value });
-            current.current.body = value;
-            current.current.onEdit(value);
-            setNotice('本文を直しました');
-          });
+          if (name === 'prepare_draft') return delegate({ instruction: request.trim() || args.instruction });
+          return { error: 'この操作は使えません' };
         },
       });
     } catch (error) {
@@ -179,6 +189,20 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
       }}>変更を戻す</button>}
     <span className="text-sm text-muted-foreground" role="status">{notice}</span>
     {workNotice && <span aria-live="polite" className="w-full text-sm" data-draft-work>{workNotice}</span>}
+    <details className="w-full text-sm" onToggle={event => {
+      if (event.currentTarget.open) void readHistory(work?.proposal, model, work?.room).then(value => {
+        setHistoryError(''); setRows(value);
+      }).catch(() => setHistoryError('会話履歴を読めませんでした'));
+    }}>
+      <summary className="cursor-pointer">会話履歴</summary>
+      {historyError || (rows.length ? rows.map((row, i) => <div className="my-2 whitespace-pre-wrap break-words" key={i}>
+        <time>{new Date(row.at * 1000).toLocaleTimeString('ja-JP')}</time>　{({user:'みきさん', assistant:'ダン', work:'頼んだ作業', result:'作業結果', edit:'本文の変更'} as Record<string,string>)[row.kind]}　
+        {row.text || row.message}
+        {row.before !== undefined && row.before !== row.after && <details><summary>変更前の本文</summary>{row.before}</details>}
+        {row.after !== undefined && row.before !== row.after && <details><summary>変更後の本文</summary>{row.after}</details>}
+        {row.attachments?.map(f => <a className="block underline" key={f.url} href={f.url}>{f.name}</a>)}
+      </div>) : '記録はまだありません')}
+    </details>
     {notice.includes('ログイン') && <a className="text-sm underline"
       href={'/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search)}>ログイン</a>}
   </div>;

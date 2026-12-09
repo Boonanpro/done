@@ -220,6 +220,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
     let failed: (error: Error) => void = () => {};
     const opened = new Promise<void>((resolve, reject) => { ready = resolve; failed = reject; });
     void opened.catch(() => {});
+    let confirmSpeech: (() => void) | undefined;
     const handleLiveEvent = (msg: RtEvent) => {
       if (!live()) return;
       if (msg.type === 'session.started') {
@@ -241,6 +242,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       } else if (msg.type === 'session.input_transcript.delta' || msg.type === 'session.output_transcript.delta') {
         waiting.speech(performance.now());
         const role = msg.type === 'session.input_transcript.delta' ? 'user' : 'assistant';
+        if (role === 'user' && String(msg.delta || '').trim()) confirmSpeech?.();
         const delta = String(msg.delta || '');
         if (!delta) return;
         let row = transcripts[role];
@@ -301,12 +303,15 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       waitingAudioRef.current = new WaitingAudio(audioCtx, audioCtx.destination);
       if (!live()) { cleanupLocal(); return; }
 
-      await audioCtx.audioWorklet.addModule('/voice-turn-playout.js');
+      await audioCtx.audioWorklet.addModule('/draft-audio.js');
       if (!live()) { cleanupLocal(); return; }
-      const playout = new AudioWorkletNode(audioCtx, 'voice-turn-playout');
+      const playout = new AudioWorkletNode(audioCtx, 'draft-reply');
       const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
+      const filter = new AudioWorkletNode(audioCtx, 'draft-microphone', {numberOfInputs: 2});
+      playout.connect(filter, 0, 1);
+      confirmSpeech = () => playout.port.postMessage('confirmed');
       let stopMic: (() => void) | undefined;
-      stopTurn = () => { turn.close(); stopMic?.(); playout.disconnect(); playout.port.close(); };
+      stopTurn = () => { turn.close(); stopMic?.(); filter.disconnect(); playout.disconnect(); playout.port.close(); };
       stopTurnRef.current = stopTurn;
       pc.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
@@ -349,7 +354,10 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         return;
       }
       // What Live hears. Muting and stopping still act on the raw mic tracks.
-      const uplink = await liftQuietSpeech(audioCtx, mic);
+      const lifted = await liftQuietSpeech(audioCtx, mic);
+      const destination = audioCtx.createMediaStreamDestination();
+      audioCtx.createMediaStreamSource(lifted).connect(filter).connect(destination);
+      const uplink = destination.stream;
       stopMic = await observeMicrophone(audioCtx, uplink, packet => turn.push(packet));
       if (!live()) { cleanupLocal(); return; }
       for (const track of uplink.getAudioTracks()) pc.addTrack(track, uplink);

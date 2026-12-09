@@ -75,15 +75,49 @@ async def _draft_worker_owner(request):
     return user
 
 
+class TranscriptEntry(BaseModel):
+    room: UUID | None = None
+    at: float | None = Field(default=None, ge=0, le=253402300799)
+    session: UUID
+    event: UUID
+    provider: Literal['live', 'gemini']
+    proposal: UUID | None = None
+    role: Literal['user', 'assistant', 'edit']
+    text: str = Field(min_length=1, max_length=16000)
+    version: int = Field(ge=1)
+    before: str | None = Field(default=None, max_length=32000)
+    after: str | None = Field(default=None, max_length=32000)
+
+
+@router.post('/draft-voice/history')
+async def save_draft_transcript(request: Request, body: TranscriptEntry):
+    import asyncio
+    from app.services import draft_voice_history
+    user = await _draft_worker_owner(request)
+    await asyncio.to_thread(draft_voice_history.save, user, body.proposal, body.provider, body.session,
+                            body.event, body.role, body.model_dump(mode='json', include={'room','text','before','after'}, exclude_none=True), body.version, at=body.at)
+    return {'saved': True}
+
+
+@router.get('/draft-voice/history')
+async def read_draft_history(request: Request, proposal: UUID | None = None, provider: Literal['live','gemini'] | None = None, room: UUID | None = None):
+    import asyncio
+    from fastapi.responses import JSONResponse
+    from app.services import draft_voice_history
+    rows = await asyncio.to_thread(draft_voice_history.recent, await _draft_worker_owner(request), proposal, provider, room)
+    return JSONResponse(rows, headers={'Cache-Control': 'no-store'})
+
+
 @router.post('/draft-voice/work', status_code=202)
 async def start_draft_work(request: Request, body: draft_voice_work.Request):
-    return draft_voice_work.start(body, await _draft_worker_owner(request))
+    return await draft_voice_work.start(body, await _draft_worker_owner(request))
 
 
 @router.get('/draft-voice/work/{job}')
 async def read_draft_work(request: Request, job: UUID):
     from fastapi.responses import JSONResponse
-    return JSONResponse(draft_voice_work.poll(job, await _draft_worker_owner(request)), headers={'Cache-Control': 'no-store'})
+    import asyncio
+    return JSONResponse(await asyncio.to_thread(draft_voice_work.poll, job, await _draft_worker_owner(request)), headers={'Cache-Control': 'no-store'})
 
 
 @router.post('/speech/endpoint')
@@ -581,4 +615,10 @@ async def add_voice_transcript(room_id: str, request: Request, body: TranscriptR
             ai_context={"voice_session_id": body.session_id, "audio_endpoint": body.audio_endpoint} if body.session_id else None)
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    if body.session_id and message.get('id'):
+        import asyncio
+        from app.services import draft_voice_history
+        await asyncio.to_thread(draft_voice_history.save, user.user_id, None, 'live', body.session_id,
+                                message['id'], body.role, {'text': text, 'room': room_id},
+                                at=body.created_at.timestamp() if body.created_at else None)
     return {"ok": True, "id": message.get("id")}

@@ -487,10 +487,7 @@ async def test_board_reports_the_inputs_and_decision_before_and_after_edit(monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route, words", [
     ("contact", "中村さんから連絡は来てる？"),
-    ("message", "返事の下書きを作って"),
-    ("document", "台本の書き出しを直して"),
     ("rooms", "制作の部屋はどうなってる？"),
-    ("other", "この企画、どう思う？"),
 ])
 async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, route, words):
     release = asyncio.Event()
@@ -531,37 +528,17 @@ async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, ro
 
 
 @pytest.mark.asyncio
-async def test_followup_revision_reads_the_new_draft_after_both_requests_release(monkeypatch):
-    finish_draft = asyncio.Event()
+@pytest.mark.parametrize('route', ['message','lookup','document','make','other'])
+async def test_room_receives_spoken_request_with_card_context(monkeypatch, route):
     requests = []
-    stage = SimpleNamespace(scenes=[])
-    async def backend(**kwargs):
-        request = kwargs["input"][0]["content"]
-        requests.append(request)
-        if len(requests) == 1:
-            await finish_draft.wait()
-            stage.scenes.append({"card": {"proposal_id": "draft-id", "body": "元の下書き本文"}})
-        return SimpleNamespace(id="resp", output=[], output_text="できました。")
-    monkeypatch.setattr(voice_lookup, "_client", lambda _: SimpleNamespace(responses=SimpleNamespace(create=backend)))
-    r, sent, _ = router(monkeypatch, Judge(), backend={"model": "stub"}, said=["返事を書いて"])
-    r.stage = stage
-    async def start(turn):
-        task = asyncio.create_task(r.run("message", "", "", turn, time.monotonic() - 2))
-        async def accepted():
-            while not any(e["delegation_id"] == turn for e in sent):
-                await asyncio.sleep(.005)
-        await asyncio.wait_for(accepted(), 1)
-        return task
-    try:
-        first = await start("first")
-        r.dialogue.add("assistant", "うん")
-        r.dialogue.add("user", "最後を短くして")
-        second = await start("second")
-        assert len(requests) == 1
-        finish_draft.set()
-        await asyncio.gather(first, second)
-        assert len(requests) == 2
-        assert "最後を短くして" in requests[1] and "元の下書き本文" in requests[1]
-    finally:
-        finish_draft.set()
-        await r.close()
+    async def submit(user, room, conversation, words, carried='', *, draft_context):
+        requests.append((room, words, draft_context['proposal']))
+        return {'accepted':True,'receipt':{'id':'job'}}
+    monkeypatch.setattr(voice_router, 'start_chat_dan', submit)
+    monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args:{'proposal':'selected'})
+    words = '三脚の販売ページと価格を本文に入れて'
+    r, sent, _ = router(monkeypatch, Judge({'route':answer(route,.99)}), said=[words])
+    await r.run(route, '', '', 'first', time.monotonic())
+    assert requests == [(r.room_id, words, 'selected')]
+    assert sent[-1]['type'] == 'session.thinking.append'
+    await r.close()

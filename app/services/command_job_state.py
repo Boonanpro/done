@@ -87,7 +87,14 @@ def event(state, kind, text, label=None, *, activity=None, ms=None, prompt=None)
 def publish(job_id, kind, text, label=None, **fields):
     def update(s):
         s.update(fields); event(s, kind, text, label)
-    return change(job_id, update)
+    saved = change(job_id, update)
+    context = saved.get('draft_context')
+    if context and fields.get('state') in TERMINAL:
+        from app.services import draft_voice_history
+        proposal = (saved.get('proposal_change') or {}).get('proposal') or context.get('proposal')
+        draft_voice_history.save(saved['user_id'], proposal, context['provider'], context['session'],
+                                 job_id, 'result', {'state': saved['state'], 'message': text, 'job': job_id})
+    return saved
 
 def create(job_id, **fields):
     def init(s):

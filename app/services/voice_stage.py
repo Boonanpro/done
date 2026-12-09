@@ -593,7 +593,7 @@ class Stage:
             self.user_pending = True
             self._owner_asked = True
             wait = USER_S
-            if self._live(): self._schedule_flow()
+            if self._live() in ('doc','media'): self._schedule_flow()
         if not self.listening: return
         self._schedule(wait)
 
@@ -979,61 +979,7 @@ class Stage:
         live = self._live()
         if live == 'doc': return await self.doc_flow()
         if live == 'media': return await self.media_flow()
-        card = self.card
-        if not card or card.get('status') != 'pending' or self.dialogue is None: return None
-        history = self.dialogue.history
-        since = words_since(history, self._flow_mark or self._card_mark)
-        owner_words = ' '.join(t['text'] for t in since if t['role'] == 'user').strip()
-        if not owner_words: return None
-        self._flow_mark = transcript_mark(history)
-        dan_words = ' '.join(t['text'] for t in since if t['role'] == 'assistant')
-        started = time.monotonic()
-        try:
-            data, usage = await asyncio.wait_for(self.ask(FLOW_INSTRUCTIONS, flow_input(card, dan_words, owner_words)), MODEL_TIMEOUT_S)
-        except Exception as exc:
-            self.record('stage_flow_failed', error_type=type(exc).__name__, detail=str(exc)[:160])
-            return None
-        intent = str(data.get('intent') or 'other')
-        elapsed = round((time.monotonic() - started) * 1000)
-        if self.card is not card or card.get('status') != 'pending': return None   # changed meanwhile (the backend acted)
-        if intent == 'revise':
-            body = str(data.get('body') or '').strip()
-            subject, to_name = data.get('subject'), data.get('to_name')
-            if not body and not subject and not to_name:
-                self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='empty', **usage); return None
-            out = await self.revise_message(card['proposal_id'], body=body or None, subject=str(subject).strip() if subject else None, to_name=str(to_name).strip() if to_name else None)
-            self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='revised' if out.get('revised') else 'failed', **usage)
-            return out
-        if intent in ('send', 'approve'):
-            ok, why = approval_heard(history, self._card_mark, card, self._card_refused)
-            if ok:
-                self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='send', **usage)
-                return await self.send_message(card['proposal_id'], speak=self.speak or _silent)
-            # not approved yet: the message is read back (unless Dan already did, since the owner's words), then the
-            # owner's next words decide
-            if any(t['role'] == 'assistant' and mention_of(card, t['text']) for t in words_since(history, self._flow_mark)) or mention_of(card, dan_words):
-                self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='read_back_by_dan', detail=why[:80], **usage)
-                return 'read_back'
-            # the server reads back at once (about 2 s after the owner's words; the backend's own read-back came 8 s
-            # later in test call 7 and collided with the owner's next words). A backend call meanwhile is told it was
-            # read already (send_message), so the owner does not hear it twice (test call 6).
-            text = spoken_summary(card)
-            self._read_back_at = time.monotonic()
-            self.dialogue.add('assistant', text)   # the read-back counts even when the commentary is not transcribed
-            if self.speak is not None:
-                try: await self.speak(text)
-                except Exception as exc: self.record('stage_flow_failed', error_type=type(exc).__name__, detail=str(exc)[:160])
-            self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='read_back', detail=why[:80], **usage)
-            return 'read_back'
-        if intent == 'stop':
-            self._card_refused = transcript_mark(history)   # the next answer is judged alone
-            self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='held', **usage)
-            return 'held'
-        if intent == 'discard':
-            out = await self.discard_message(card['proposal_id'])
-            self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='discarded' if out.get('discarded') else 'failed', **usage)
-            return out
-        self.record('stage_flow', intent=intent, elapsed_ms=elapsed, result='none', **usage)
+        # Message edits are performed once, by the room's Dan after the spoken request has settled.
         return None
 
     # -- a message on the stage: drafted, revised and sent by voice ------------------------------------------------
@@ -1063,7 +1009,7 @@ class Stage:
         self.record('stage_draft', elapsed_ms=round((time.monotonic() - started) * 1000), version=self.version, channel=card['channel'])
         return {'shown': True, 'proposal_id': card['proposal_id'], 'channel': card['channel'], 'to': card['to'], 'to_name': card['to_name'],
                 'subject': card['subject'], 'body': card['body'], 'sendable_now': card['sendable'],
-                'note': '本人の通話画面と部屋に下書きが出た。本文は読み上げず、誰宛てに何の件かを一言。直しの頼みは revise_message_on_stage、「送って」は send_message_on_stage（読み上げて承認の言葉を聞いてから）。'}
+                'note': '本人の通話画面と部屋に下書きが出た。本文は読み上げず、誰宛てに何の件かを一言。直しの頼みは revise_message_on_stage、送信は本人が送信案カードの送信を押す。'}
 
     async def revise_message(self, proposal_id='', body=None, subject=None, to=None, to_name=None):
         """The draft revised by voice (「もっと短く」): the newest text replaces the card's, in place on the stage."""
@@ -1082,57 +1028,7 @@ class Stage:
                 'note': '画面の文面が新しい版になった。「直しました」とだけ。'}
 
     async def send_message(self, proposal_id='', speak=None):
-        """Send the draft on the stage, only when the transcript shows Dan read it back and the owner's latest words
-        approve (approval_heard). The model's own belief that it heard 「いいよ」 is not enough (2026-10-27).
-        With `speak` (the call's spoken commentary) the delivery runs in the background and its result is spoken when
-        it arrives: an SMTP send took 7 s in the first test call, during which the call answered nothing."""
-        started = time.monotonic()
-        pid = str(proposal_id or (self.card or {}).get('proposal_id') or '').strip()
-        card = self.card if self.card and self.card.get('proposal_id') == pid else None
-        if not card: return {'sent': False, 'reason': 'その下書きは画面に無い。先に draft_message_on_stage で出す。'}
-        if card.get('status') == 'sending': return {'sent': 'sending', 'reason': '今送っている。結果は声で届く。'}
-        if card.get('status') != 'pending': return {'sent': False, 'reason': 'この下書きはもう送ったか取り下げた。'}
-        if not card.get('sendable'):
-            self.record('stage_send_refused', reason='manual_channel', channel=card.get('channel'))
-            return {'sent': False, 'reason': f'{CARD_CHANNELS_SPOKEN.get(card.get("channel"), card.get("channel"))} は通話中には送れない（ダンがブラウザで送る手段）。下書きは部屋に残っているので、通話の後にチャットから送る。'}
-        history = self.dialogue.history if self.dialogue is not None else []
-        ok, why = approval_heard(history, self._card_mark, card, self._card_refused)
-        if not ok:
-            self._card_refused = transcript_mark(history)   # these words were judged; the next answer is judged alone
-            self.record('stage_send_refused', reason=why[:80])
-            if time.monotonic() - self._read_back_at < READ_BACK_FRESH_S:
-                return {'sent': False, 'reason': why, 'read_back_done': True,
-                        'note': '送っていない。宛先と要点はもう声で読み上げて本人の返事を待っている。返事は空にする（重ねて読み上げない）。本人が「いいよ」「送って」のように答えたら、もう一度 send_message_on_stage。'}
-            return {'sent': False, 'reason': why, 'read_back': spoken_summary(card),
-                    'note': '送っていない。まず read_back の内容を声で言って本人の返事を待つ。本人が「いいよ」「送って」のように答えたら、もう一度 send_message_on_stage。'}
-        self.card = dict(card, status='sending')   # no second send while this one is on its way
-        if speak is not None:
-            task = asyncio.ensure_future(self._deliver(pid, why, started, speak))
-            self._tasks.add(task); task.add_done_callback(self._tasks.discard)
-            return {'sent': 'sending', 'proposal_id': pid, 'to': card['to'], 'to_name': card['to_name'],
-                    'note': '承認を確かめて送信を始めた。「送ります」とだけ言う。送れたかどうかは数秒後に声で本人に届くので、自分では言わない。'}
-        return await self._deliver(pid, why, started, None)
-
-    async def _deliver(self, pid, why, started, speak):
-        try:
-            svc = _message_service()
-            row = await svc.send(pid, self.user_id, sent_by='dan')
-        except Exception as exc:
-            self.record('stage_send_failed', error_type=type(exc).__name__, detail=str(exc)[:160], elapsed_ms=round((time.monotonic() - started) * 1000))
-            if self.card and self.card.get('proposal_id') == pid: self.card['status'] = 'pending'
-            if speak is not None: await speak('送れませんでした。下書きは部屋に残っています。')
-            return {'sent': False, 'reason': f'送れなかった: {str(exc)[:120]}'}
-        if str(row.get('status')) != 'sent':   # a channel Dan sends by hand got locked: not sent here
-            try: await asyncio.to_thread(svc.release, pid, self.user_id)
-            except Exception: pass
-            if self.card and self.card.get('proposal_id') == pid: self.card['status'] = 'pending'
-            self.record('stage_send_refused', reason='not_sent', status=str(row.get('status')))
-            if speak is not None: await speak('この手段は通話中には送れませんでした。下書きは部屋に残っています。')
-            return {'sent': False, 'reason': 'この手段は通話中には送れない。下書きは部屋に残っている。'}
-        card = self._put_card(row, caption=self.caption)
-        self.record('stage_sent', elapsed_ms=round((time.monotonic() - started) * 1000), version=self.version, channel=card['channel'], approved_by=why[:40])
-        if speak is not None: await speak('送りました。')
-        return {'sent': True, 'proposal_id': pid, 'to': card['to'], 'to_name': card['to_name'], 'note': '送った。「送りました」とだけ。'}
+        return {'sent': False, 'reason': '送信は本人が送信案カードの送信ボタンで確定してください。'}
 
     async def discard_message(self, proposal_id=''):
         """The owner gave the message up (「やめて」「送らないで」): the draft is withdrawn and the card leaves the stage."""

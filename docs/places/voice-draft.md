@@ -2,44 +2,46 @@
 place: voice-draft
 name: 声で下書きを直す画面
 open: /voice-draft
-ready: 'textarea[aria-label$="の練習用下書き"]'
+ready: 'main h1'
 reach: チャットの「声で下書きを直す」のリンク、または送信案カードの「声で直す」。スマホのアプリではアプリの中で開く
 watches:
   - frontend/src/app/voice-draft/page.tsx
   - frontend/src/components/voice/draft-voice-controls.tsx
-  - frontend/src/components/voice/draft-voice-tools.ts
+  - frontend/src/components/voice/stage-message-editor.tsx
 speak: |
-  - 同じ練習用の文面を、Live 1.1 と Gemini 4 Live のどちらでも声で直せる。スマホでは上下に並び、画面ごと下までスクロールできる。
-  - 送信案から開くと、その送信案の本文を声で直す。直した本文は下書きに残るだけで、送るのは本人が送信を押した時。
-fingerprint: a67a07b2b2fbaa0b
-described: 30c14c71c7096b02
+  - 「声で下書きを直す」には未送信の送信案が並ぶ。送信案カードの「声で直す」から開くと、そのカードの本文と添付が出る。
+  - 「Live 1.1 で話す」「Gemini 4 Live で話す」で、部屋のダンに調査・資料・編集を頼める。「会話履歴」で発言と作業結果を読む。送信は本人がカードで確定する。
+fingerprint: 946908349f314158
+described: fc37e4ea7db88e1a
+last_review: "2026-12-10 説明は変えない: 履歴には変更前後の本文も表示する。開く場所は同じ。"
 ---
 # 声で下書きを直す画面
 
-みきさんが文面を声で直す画面。練習用の文面で2つの音声モデルを比べるか、送信案の本文をそのまま声で直す。
+送信案を選ぶと、本文を手で編集したり、声で部屋のダンに作業を頼んだりできる。
 
 ## 中にある物
 
-- 「マイクを確認」：声がマイクに届くかを先に確かめる。
-- 「Live 1.1」と「Gemini 4 Live」の2つの枠：練習用の文面と「〜で話す」ボタン。片方の音声を終えると、もう片方も試せる。
-- 送信案から開いた時（?proposal=…）は、その送信案の本文の欄だけが出る。
+- 「マイクを確認」で、声が届くか確かめる。
+- 「本文を編集」には今の送信案が入る。添付を押すと資料が開く。
+- 「Live 1.1 で話す」「Gemini 4 Live で話す」で通話を始める。
+- 「会話履歴」にこの送信案についての発言・頼み・変更・結果が時刻付きで並ぶ。
 
-## 行き方（みきさんから見て）
+## 行き方
 
-チャットに出る「声で下書きを直す」のリンクを押す。送信案カードの「声で直す」からも開く。
+送信案カードの「声で直す」か「声で下書きを直す」のリンクを開く。チャットの電話ボタンで通常の通話を始められる。Gemini で部屋に頼むときは、チャットの「＋」から「Gemini 4 Live で通話」を選ぶ。Android アプリでは電話ボタンを長押しして選ぶ。
 
 ## 道具で動かす
 
-- 前提: テスト用アカウントで /voice-draft を開く。
-- 下までスクロールする → 「Gemini 4 Live で話す」が見える。
+自分の未送信のカードを選び、通話で頼んだ後、同じカードの本文と添付を読み返す。
 
 <!-- place_map:auto:start -->
 ## コードから（自動）
 
 `python scripts/place_map.py stamp voice-draft` が書き直す。手で直さない。
 
-- 見張るファイル: `frontend/src/app/voice-draft/page.tsx`, `frontend/src/components/voice/draft-voice-controls.tsx`, `frontend/src/components/voice/draft-voice-tools.ts`
-- 見出し: 「声で下書きを直す」
+- 見張るファイル: `frontend/src/app/voice-draft/page.tsx`, `frontend/src/components/voice/draft-voice-controls.tsx`, `frontend/src/components/voice/stage-message-editor.tsx`
+- ラベル: 「送信案の本文」
+- 見出し: 「声で下書きを直す」、「この部屋で通話」
 
-<!-- place_map:files {"frontend/src/app/voice-draft/page.tsx": "e2e6adc3c1", "frontend/src/components/voice/draft-voice-controls.tsx": "1b682b3ee3", "frontend/src/components/voice/draft-voice-tools.ts": "82e6ffac20"} -->
+<!-- place_map:files {"frontend/src/app/voice-draft/page.tsx": "c91ee96487", "frontend/src/components/voice/draft-voice-controls.tsx": "afe26724dc", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f"} -->
 <!-- place_map:auto:end -->

@@ -106,21 +106,6 @@ TOOLS = [
                                                     'labels': {'type': 'array', 'items': {'type': 'string'}, 'description': '画面で各ページに付ける短い名前（例: R630、R490）'},
                                                     'focus': {'type': 'string', 'description': '比べる所の言葉（例: 仕様 価格）'}},
                     'required': ['urls'], 'additionalProperties': False}},
-    {'type': 'function', 'name': 'draft_message_on_stage', 'description': '外の相手へのメッセージの下書き（送信案）を作り、本人の通話画面と部屋に出す（本人が「○○さんにメッセージ送って」「メールして」と頼んだ時）。本文はあなたが書く。送信はしない。',
-     'parameters': {'type': 'object', 'properties': {'channel': {'type': 'string', 'enum': ['email', 'instagram_dm', 'collab', 'line', 'sms', 'chatwork', 'slack', 'x_dm', 'web_form', 'other'], 'description': '手段'},
-                                                     'to': {'type': 'string', 'description': '宛先（メールアドレス・Instagram のユーザー名・電話番号など）'},
-                                                     'to_name': {'type': 'string', 'description': '相手の呼び名（例: 田中様）'},
-                                                     'subject': {'type': 'string', 'description': '件名（メールの新規送信だけ）'},
-                                                     'body': {'type': 'string', 'description': '本文の完成形（挨拶から署名まで）'},
-                                                     'intent': {'type': 'string', 'description': '何の連絡か一言（例: 打ち合わせの日程変更）'},
-                                                     'from_account': {'type': 'string', 'description': 'SNS の送信元アカウント（分かる時だけ）'}},
-                    'required': ['channel', 'to', 'body'], 'additionalProperties': False}},
-    {'type': 'function', 'name': 'revise_message_on_stage', 'description': '通話画面に出ている下書きを直す（本人の「もっと短く」「最後に日程を足して」などを反映した本文全体を渡す）。画面の文面がその場で替わる。',
-     'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string', 'description': '下書きの id（draft_message_on_stage の返事にある。省略時は画面の下書き）'},
-                                                     'body': {'type': 'string', 'description': '直した後の本文全体'}, 'subject': {'type': 'string'}, 'to': {'type': 'string'}, 'to_name': {'type': 'string'}},
-                    'additionalProperties': False}},
-    {'type': 'function', 'name': 'send_message_on_stage', 'description': '通話画面の下書きを送る。本人が「送って」と言った時に呼ぶ。まだ読み上げと本人の承認の言葉が無ければ送らず、読み上げる文（read_back）を返す。本人が「いいよ」「送って」と答えた後にもう一度呼ぶと送る（送るかどうかはサーバーが本人の最後の言葉で決める）。',
-     'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string', 'description': '下書きの id（省略時は画面の下書き）'}}, 'additionalProperties': False}},
     {'type': 'function', 'name': 'discard_message_on_stage', 'description': '通話画面の下書きを取り下げる（本人が「やめて」「送らないで」と言った時）。',
      'parameters': {'type': 'object', 'properties': {'proposal_id': {'type': 'string'}}, 'additionalProperties': False}},
     {'type': 'function', 'name': 'draft_document_on_stage', 'description': 'ダンの成果物の中の文書（X運用室の記事や投稿、台本室の台本）を作り、その成果物の本物の画面を本人の通話画面に開く（本人が「X運用室で○○の記事を書いて」「台本を書いて」と頼んだ時）。編集アシスタントのある成果物（X運用室・台本室）は、request の頼みからアシスタントが本文を書く。投稿はしない。',
@@ -438,8 +423,14 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
             # the whole request the router handed (Router.run), not only the owner's last turn
             words = (str(getattr(dialogue, 'request_words', '') or '').strip()
                      or next((t.get('text') for t in reversed(turns) if t.get('role') == 'user' and t.get('text')), ''))
+            from app.services import draft_voice_work, voice_stage
+            from uuid import uuid4
+            stage = voice_stage.for_room(room_id)
+            card = (getattr(stage, 'card', None) or {}).get('proposal_id')
+            context = await asyncio.to_thread(draft_voice_work.room_context, user_id, room_id, card,
+                                              str(getattr(dialogue, 'session_id', None) or uuid4()))
             out = await voice_router.start_chat_dan(user_id, room_id, dialogue, words or str(args.get('task') or ''),
-                                                    internal_check=internal_check)
+                                                    internal_check=internal_check, draft_context=context)
             if not out.get('accepted'):
                 return {'accepted': False, 'error': '作業を開始できませんでした。', 'note': '実行中とは言わない。'}
             return {'accepted': True, 'job_id': (out.get('receipt') or {}).get('id'),
@@ -569,11 +560,8 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         from app.services import voice_stage
         stage = voice_stage.for_room(room_id)
         if stage is None: return {'shown': False, 'sent': False, 'reason': 'この通話に画面はついていない（スマホのアプリか PC の通話画面で見える）。下書きはチャットの送信案で。'}
-        if name == 'draft_message_on_stage':
-            return await stage.draft_message(str(args.get('channel') or ''), str(args.get('to') or ''), str(args.get('body') or ''), str(args.get('subject') or ''),
-                                             str(args.get('to_name') or ''), str(args.get('intent') or ''), str(args.get('from_account') or ''))
-        if name == 'revise_message_on_stage':
-            return await stage.revise_message(str(args.get('proposal_id') or ''), body=args.get('body'), subject=args.get('subject'), to=args.get('to'), to_name=args.get('to_name'))
+        if name in ('draft_message_on_stage', 'revise_message_on_stage'):
+            return await run_function('start_work', {}, user_id, room_id, dialogue, speak, internal_check=internal_check)
         if name == 'send_message_on_stage':
             return await stage.send_message(str(args.get('proposal_id') or ''), speak=speak)
         return await stage.discard_message(str(args.get('proposal_id') or ''))
@@ -618,6 +606,12 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         from app.services import voice_tools, voice_stage, voice_external_screen
         tool = str(args.get('name') or '')
         arguments = dict(args.get('arguments') or {})
+        if tool == 'compose_message':
+            if arguments.get('action') in ('send', 'mark_sent', 'release'):
+                return {'sent': False, 'note': '送信案カードの送信ボタンから確定してください'}
+            if arguments.get('action') in ('propose', 'revise'):
+                return await run_function('start_work', {}, user_id, room_id, dialogue, speak, internal_check=internal_check)
+            arguments['approved'] = False
         return await voice_external_screen.execute(
             voice_tools.host(user_id, room_id), voice_stage.for_room(room_id), tool, arguments)
 
