@@ -230,6 +230,7 @@ def test_stalled_export_parts_go_running_ones_stay(dt):
     old = _file(jobs / 'a_export/a_export_parts/v000.mp4')
     fresh = _file(jobs / 'b_export/b_export_parts/v000.mp4', mtime=time.time())
     final = _file(jobs / 'c_export/c_export_sequence.mp4')
+    os.utime(old.parent, (OLD, OLD))
     plan = m.Plan()
     m.plan_export_parts(plan, set())
     assert [it['path'] for it in plan.items] == [str(old.parent)]
