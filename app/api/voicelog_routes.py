@@ -62,6 +62,26 @@ async def draft_voice_session(request: Request, body: DraftVoiceSession):
     return JSONResponse(await create(body.provider, body.sdp), headers={'Cache-Control': 'no-store'})
 
 
+@router.post('/speech/endpoint')
+async def speech_endpoint(request: Request):
+    import asyncio
+    from app.services.owner import resolve_owner_user_id
+    from app.services.voice_endpoint import SAMPLE_LIMIT, finished_probability
+    user = _get_user(request)
+    if user.user_id != await asyncio.to_thread(resolve_owner_user_id):
+        raise HTTPException(403, '本人のアカウントで開いてください')
+    if request.headers.get('content-type') != 'application/octet-stream':
+        raise HTTPException(415, '16 kHz の音声が必要です')
+    pcm = bytearray()
+    async for chunk in request.stream():
+        if len(pcm) + len(chunk) > 2 * SAMPLE_LIMIT:
+            raise HTTPException(413, '音声が長すぎます')
+        pcm.extend(chunk)
+    if len(pcm) < 640 or len(pcm) % 2:
+        raise HTTPException(422, '音声が短いか、形式が正しくありません')
+    return {'probability': await asyncio.to_thread(finished_probability, bytes(pcm))}
+
+
 @router.get('/stage/{room_id}')
 async def call_stage(room_id: str, request: Request, after: int = 0, wait: float = 25):
     """What the owner's screen shows during a call (voice_stage): the caption and the current scene. Long poll: answers

@@ -1,5 +1,7 @@
 package app.done.dan.voice
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import android.content.Context
 import android.media.AudioManager
 import android.media.AudioDeviceInfo
@@ -20,6 +22,53 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 object DanWebRtcAudio {
   val endpoint = DanExternalAudio()
   private val quietSpeech = DanQuietSpeechProcessing()
+  private val playout = DanSpeechTurn.Playout()
+  private var turnRequest: okhttp3.Call? = null
+  private val classifyHttp = okhttp3.OkHttpClient.Builder()
+    .followRedirects(false).followSslRedirects(false)
+    .callTimeout(2, java.util.concurrent.TimeUnit.SECONDS).build()
+
+  private fun stopTurns() {
+    quietSpeech.turn?.mute(true)
+    quietSpeech.turn = null
+    playout.turn = null
+    turnRequest?.cancel()
+    turnRequest = null
+  }
+
+  fun enableTurns(pcId: Int, apiBase: String, token: String, muted: Boolean) {
+    DanWebRtcAccess.execute {
+      if (ownerPc != pcId || activeRoute != "phone" || token.isBlank()) return@execute
+      stopTurns()
+      lateinit var turn: DanSpeechTurn
+      turn = DanSpeechTurn { revision, pcm ->
+        DanWebRtcAccess.execute check@{
+          if (quietSpeech.turn !== turn || !turn.current(revision)) return@check
+          turnRequest?.cancel()
+          val request = okhttp3.Request.Builder().url(apiBase.trimEnd('/') + "/api/v1/voicelog/speech/endpoint")
+            .header("Authorization", "Bearer " + token)
+            .post(pcm.toRequestBody("application/octet-stream".toMediaType())).build()
+          turnRequest = classifyHttp.newCall(request).also { call ->
+            call.enqueue(object : okhttp3.Callback {
+              override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+              override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                  if (it.isSuccessful) {
+                    val score = runCatching { org.json.JSONObject(it.body?.string() ?: "").getDouble("probability") }.getOrNull()
+                    if (score != null) turn.finished(revision, score >= .92)
+                  }
+                }
+              }
+            })
+          }
+        }
+      }
+      turn.mute(muted)
+      playout.turn = turn
+      quietSpeech.turn = turn
+    }
+  }
+  fun waitingForSpeaker() = quietSpeech.turn?.waiting() == true
   private var processingFactory: ExternalAudioProcessingFactory? = null // kept for the peer factory's lifetime
   private var deviceModule: JavaAudioDeviceModule? = null
   // Only access track ownership on the WebRTC executor.
@@ -64,7 +113,13 @@ object DanWebRtcAudio {
   }
 
   fun mute(pcId: Int, value: Boolean) {
-    DanWebRtcAccess.execute { if (ownerPc == pcId) endpoint.setMuted(value) }
+    DanWebRtcAccess.execute {
+      if (ownerPc == pcId) {
+        endpoint.setMuted(value)
+        quietSpeech.turn?.mute(value)
+        if (value) turnRequest?.cancel()
+      }
+    }
   }
 
   /** Attach the Dan pin to an existing phone-owned call: its microphone, and its speaker when the firmware can stream. */
@@ -79,6 +134,7 @@ object DanWebRtcAudio {
         DanWebRtcAccess.execute {
           if (candidate == null) { promise.reject("VOICE_PIN_CONNECT", "pin_not_found"); return@execute }
           if (ownerPc != pcId || pin != null) { promise.reject("VOICE_PIN_OWNER", "call ended while connecting"); return@execute }
+          stopTurns()
           pin = candidate
           val generation = endpoint.setExternal(true)
           deviceModule?.setAudioRecordEnabled(false)
@@ -205,6 +261,7 @@ object DanWebRtcAudio {
   fun unbind(pcId: Int) {
     DanWebRtcAccess.execute {
       if (ownerPc != pcId) return@execute
+      stopTurns()
       stopQuietSpeechObserver?.invoke(); stopQuietSpeechObserver = null
       val previousPin = pin
       pin = null
@@ -234,7 +291,7 @@ object DanWebRtcAudio {
     options.audioDeviceModule = module
     // Built when RN WebRTC creates its peer factory: the native library is not loaded yet in Application.onCreate.
     options.audioProcessingFactory = AudioProcessingFactory { environment ->
-      ExternalAudioProcessingFactory().also { it.setCapturePostProcessing(quietSpeech); processingFactory = it }.createNative(environment)
+      ExternalAudioProcessingFactory().also { it.setCapturePostProcessing(quietSpeech); it.setRenderPreProcessing(playout); processingFactory = it }.createNative(environment)
     }
     deviceModule = module
     // WebRTCModule takes/releases its native reference when constructing the factory.

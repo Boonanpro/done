@@ -32,7 +32,7 @@ import { appendLive } from '../frontend/src/components/voice/live-backend';
 import { fetch } from 'expo/fetch';
 import { LiveJobs, type LiveJob } from '../frontend/src/components/voice/live-jobs';
 import { voiceQuality, voiceTransport } from './voice-quality';
-import { startVoiceBackground, stopVoiceBackground, onVoiceEnd, onVoiceTick, markVoiceConnected, playVoiceCue, playPinVoiceCue, setWorkWaiting, bindRemoteAudio, unbindRemoteAudio, audioEndpointStats, muteExternalAudio, connectPinAudio, quietSpeechInput } from './voice-background';
+import { startVoiceBackground, stopVoiceBackground, onVoiceEnd, onVoiceTick, markVoiceConnected, playVoiceCue, playPinVoiceCue, setWorkWaiting, bindRemoteAudio, unbindRemoteAudio, audioEndpointStats, muteExternalAudio, connectPinAudio, quietSpeechInput, enableTurnWait } from './voice-background';
 import { WorkWaiting, isWorking } from '../frontend/src/components/voice/work-waiting';
 
 type RtEvent = { type: string; [key: string]: unknown };
@@ -347,6 +347,7 @@ export function VoiceOverlay({ visible, onClose, roomId, chatTitle, apiBase, tok
           if (!live()) unbindRemoteAudio(peerId);
           else {
             console.info('DanVoice remote_audio_bound', bound);
+            if (bound && !external && token) enableTurnWait(peerId, apiBase, token, mutedRef.current);
             if (audioEndpoint === 'pin' && !externalAttached) {
               externalAttached = true;
               if (!bound) throw new Error(ui("Could not prepare the pin audio.","ピンの音声処理を準備できませんでした"));

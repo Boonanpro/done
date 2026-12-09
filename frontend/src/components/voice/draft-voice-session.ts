@@ -1,4 +1,5 @@
 import type { DraftVoice } from './draft-voice-tools';
+import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
 import { PCMPlayer } from '@/lib/audio-playback';
 
 type Tool = (name: string, args: Record<string, unknown>) => Record<string, unknown>;
@@ -25,7 +26,18 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   cleanup(() => stream.getTracks().forEach(track => track.stop()));
   signal.throwIfAborted();
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  cleanup(() => { void ctx.close(); });
+  await ctx.resume();
   if (provider === 'live') {
+    await ctx.audioWorklet.addModule('/voice-turn-playout.js');
+    signal.throwIfAborted();
+    const playout = new AudioWorkletNode(ctx, 'voice-turn-playout');
+    playout.connect(ctx.destination);
+    const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
+    cleanup(() => { turn.close(); playout.port.close(); playout.disconnect(); });
+    cleanup(await observeMicrophone(ctx, stream, packet => turn.push(packet)));
+    signal.throwIfAborted();
     const peer = new RTCPeerConnection();
     const audio = new Audio();
     const channel = peer.createDataChannel('oai-events');
@@ -37,13 +49,18 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     });
     for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
     peer.ontrack = event => {
-      audio.srcObject = new MediaStream([event.track]);
+      if (signal.aborted) return;
+      const remote = new MediaStream([event.track]);
+      audio.muted = true;
+      audio.srcObject = remote;
+      ctx.createMediaStreamSource(remote).connect(playout);
       void audio.play().catch(() => hooks.failed('音声を再生できません。もう一度開始してください'));
     };
     type Call = { type: string; name: string; call_id: string; arguments: string };
     const pending = new Map<string, Map<string, Call>>();
     const completed = new Set<string>();
-    channel.onmessage = ({ data }) => {
+    const revisions = new Map<string, number>();
+    channel.onmessage = async ({ data }) => {
       if (signal.aborted) return;
       const message = JSON.parse(data);
       if (message.type === 'session.started') hooks.ready();
@@ -52,6 +69,7 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
       if (message.type !== 'response.event' || !event) return;
       if (event.type === 'response.failed') { hooks.failed('Live が編集結果を返せませんでした'); return; }
       const key = message.delegation_id || event.response?.id || '';
+      if (!revisions.has(key)) revisions.set(key, turn.revision);
       if (event.type === 'response.output_item.done' && event.item?.type === 'function_call') {
         const items = pending.get(key) || new Map<string, Call>();
         items.set(event.item.call_id, event.item);
@@ -64,10 +82,15 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
         if (item.type === 'function_call') items.set(item.call_id, item);
       }
       const calls = [...items.values()].filter(item => !completed.has(item.call_id));
+      const revision = revisions.get(key);
+      revisions.delete(key);
+      for (const item of calls) completed.add(item.call_id);
+      const current = !calls.length || (await turn.whenFinished() && revision === turn.revision);
+      if (signal.aborted || channel.readyState !== 'open') return;
       for (const item of calls) {
-        completed.add(item.call_id);
         let result;
-        try { result = hooks.tool(item.name, JSON.parse(item.arguments)); }
+        try { result = current ? hooks.tool(item.name, JSON.parse(item.arguments))
+          : { error: '本人が話を続けています。最後まで聞いてください' }; }
         catch { result = { error: '変更内容を読めませんでした' }; }
         channel.send(JSON.stringify({ type: 'response.item.create', event_id: crypto.randomUUID(),
           item: { type: 'function_call_output', call_id: item.call_id, output: JSON.stringify(result) } }));
@@ -91,19 +114,30 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
     return;
   }
 
-  const ctx = new AudioContext({ sampleRate: 48000 });
   const player = new PCMPlayer();
   player.init();
-  cleanup(() => { player.destroy(); void ctx.close(); });
-  await ctx.resume();
+  cleanup(() => player.destroy());
   const [{ GoogleGenAI }, info] = await Promise.all([
-    import('@google/genai'), credentials(provider, signal), ctx.audioWorklet.addModule('/gemini-mic-worklet.js'),
+    import('@google/genai'), credentials(provider, signal),
   ]);
   signal.throwIfAborted();
   const client = new GoogleGenAI({ apiKey: info.token, httpOptions: { apiVersion: 'v1alpha' } });
   let listen = false;
+  const turn = new SpeechTurn(classifySpeech, state => {
+    if (!listen || signal.aborted) return;
+    if (state === 'start') {
+      if (player.playing) player.stop();
+      session.sendRealtimeInput({ activityStart: {} });
+      for (const packet of preroll) sendPCM(packet);
+    } else if (state === 'release') {
+      session.sendRealtimeInput({ activityEnd: {} });
+    }
+  });
+  const preroll: Int16Array[] = [];
+  cleanup(() => turn.close());
   const session = await client.live.connect({
     model: info.model,
+    config: { realtimeInputConfig: { automaticActivityDetection: { disabled: true } } },
     callbacks: {
       onmessage: message => {
         if (signal.aborted) return;
@@ -111,13 +145,14 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
         const content = message.serverContent;
         if (content?.interrupted) player.stop();
         for (const part of content?.modelTurn?.parts || []) {
-          if (part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
+          if (!turn.held && part.inlineData?.mimeType?.startsWith('audio/pcm') && part.inlineData.data) {
             player.play(Uint8Array.from(atob(part.inlineData.data), c => c.charCodeAt(0)).buffer);
           }
         }
         const calls = message.toolCall?.functionCalls || [];
         if (calls.length) session.sendToolResponse({ functionResponses: calls.map(call => ({
-          id: call.id, name: call.name, response: hooks.tool(call.name || '', call.args || {}),
+          id: call.id, name: call.name, response: turn.held
+            ? { error: '本人が話を続けています' } : hooks.tool(call.name || '', call.args || {}),
         })) });
       },
       onerror: () => { if (!signal.aborted) hooks.failed('Gemini との通信に失敗しました'); },
@@ -126,16 +161,16 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   });
   cleanup(() => session.close());
   signal.throwIfAborted();
-  const mic = ctx.createMediaStreamSource(stream);
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = 7600;
-  const worklet = new AudioWorkletNode(ctx, 'gemini-mic');
-  worklet.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-    if (!listen || signal.aborted) return;
+  function sendPCM(packet: Int16Array) {
+    const bytes = new Uint8Array(packet.buffer, packet.byteOffset, packet.byteLength);
     session.sendRealtimeInput({ audio: { mimeType: 'audio/pcm;rate=16000',
-      data: btoa(String.fromCharCode(...new Uint8Array(data))) } });
-  };
-  mic.connect(filter).connect(worklet).connect(ctx.destination);
-  cleanup(() => { worklet.port.close(); });
+      data: btoa(String.fromCharCode(...bytes)) } });
+  }
+  cleanup(await observeMicrophone(ctx, stream, packet => {
+    if (!listen || signal.aborted) return;
+    turn.push(packet);
+    if (turn.held) sendPCM(packet);
+    preroll.push(packet);
+    if (preroll.length > 10) preroll.shift();
+  }));
 }
