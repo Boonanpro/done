@@ -13,6 +13,9 @@ class DanVoiceCallModule(private val context: ReactApplicationContext) : ReactCo
     DanWebRtcAudio.bind(context, pcId, trackId, promise)
   }
   @ReactMethod fun unbindRemoteAudio(pcId: Int) { DanWebRtcAudio.unbind(pcId) }
+  @ReactMethod fun enableTurnWait(pcId: Int, apiBase: String, token: String, muted: Boolean) {
+    DanWebRtcAudio.enableTurns(pcId, apiBase, token, muted)
+  }
   @ReactMethod fun quietSpeechInput(promise: Promise) { DanWebRtcAudio.quietSpeechInput(context, promise) }
   @ReactMethod fun audioEndpointStats(pcId: Int, promise: Promise) { DanWebRtcAudio.stats(pcId, promise) }
   @ReactMethod fun connectPinAudio(pcId: Int, promise: Promise) { DanWebRtcAudio.connectPin(context, pcId, promise) }
@@ -54,7 +57,8 @@ class DanVoiceCallModule(private val context: ReactApplicationContext) : ReactCo
   @ReactMethod fun muteExternalAudio(pcId: Int, value: Boolean) { DanWebRtcAudio.mute(pcId, value) }
   private var waitingPlayer: MediaPlayer? = null
   @ReactMethod fun pinCue(pcId: Int, kind: String, promise: Promise) { DanWebRtcAudio.pinCue(context, pcId, kind, promise) }
-  @ReactMethod fun waiting(active: Boolean) {
+  @ReactMethod fun waiting(requested: Boolean) {
+    val active = requested && !DanWebRtcAudio.waitingForSpeaker()
     // On a pin call the loop plays on the pin. Stopping always clears both, whichever was playing.
     if (DanWebRtcAudio.pinWaiting(context, active) && active) return
     UiThreadUtil.runOnUiThread {

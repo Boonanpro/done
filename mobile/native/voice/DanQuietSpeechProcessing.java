@@ -9,6 +9,7 @@ import org.webrtc.ExternalAudioProcessingFactory;
  */
 final class DanQuietSpeechProcessing implements ExternalAudioProcessingFactory.AudioProcessing {
   private volatile boolean enabled;
+  volatile DanSpeechTurn turn;
   private DanQuietSpeechLift lift; // audio thread only
 
   void setEnabled(boolean value) { enabled = value; }
@@ -21,7 +22,9 @@ final class DanQuietSpeechProcessing implements ExternalAudioProcessingFactory.A
   @Override public void process(int numBands, int numFrames, ByteBuffer buffer) {
     DanQuietSpeechLift current = lift;
     if (current == null) return;
-    if (!enabled) { current.reset(); return; }
-    current.processFloat(buffer, numFrames);
+    if (enabled) current.processFloat(buffer, numFrames);
+    else current.reset();
+    DanSpeechTurn call = turn;
+    if (call != null) call.capture(buffer, numFrames);
   }
 }

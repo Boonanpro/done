@@ -11,6 +11,7 @@ import { VoiceEdgeGlow } from './voice-edge-glow';
 import type { LiveJob } from './live-jobs';
 import { VoiceStage } from './voice-stage';
 import { WorkWaiting, isWorking } from './work-waiting';
+import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
 import { WaitingAudio } from './waiting-audio';
 import { QUIET_SPEECH_MIC, liftQuietSpeech } from './quiet-speech';
 import { playCallEndTone, playCallStartTone, voiceGain } from './call-tones';
@@ -34,6 +35,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
   const [stageShown, setStageShown] = useState(false);   // a scene is on the stage: its card shows bottom-right
   const liveSessionIdRef = useRef('');
   const [callSession, setCallSession] = useState('');   // the connected call, for the parts drawn with it
+  const stopTurnRef = useRef<(() => void) | null>(null);
   const workingJobsRef = useRef(false);
   const waitingAudioRef = useRef<WaitingAudio | null>(null);
   const flushTranscriptsRef = useRef<(() => void) | null>(null);
@@ -147,6 +149,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
   const disconnect = useCallback(() => {
     if (openCallRef.current) { openCallRef.current = false; playCallEndTone(); }
     waitingAudioRef.current?.close(); waitingAudioRef.current = null;
+    stopTurnRef.current?.(); stopTurnRef.current = null;
     workingJobsRef.current = false;
     genRef.current += 1;
     flushTranscriptsRef.current?.(); flushTranscriptsRef.current = null;
@@ -264,7 +267,9 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       }).catch(() => {});
       sessionId = '';
     };
+    let stopTurn: (() => void) | undefined;
     const cleanupLocal = () => {
+      stopTurn?.();
       try {
         pc?.close();
       } catch {
@@ -296,9 +301,16 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       waitingAudioRef.current = new WaitingAudio(audioCtx, audioCtx.destination);
       if (!live()) { cleanupLocal(); return; }
 
+      await audioCtx.audioWorklet.addModule('/voice-turn-playout.js');
+      if (!live()) { cleanupLocal(); return; }
+      const playout = new AudioWorkletNode(audioCtx, 'voice-turn-playout');
+      const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
+      let stopMic: (() => void) | undefined;
+      stopTurn = () => { turn.close(); stopMic?.(); playout.disconnect(); playout.port.close(); };
+      stopTurnRef.current = stopTurn;
       pc.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
-        if (audioEl) { audioEl.srcObject = stream; void audioEl.play().catch(() => {}); }
+        if (audioEl) { audioEl.muted = true; audioEl.srcObject = stream; void audioEl.play().catch(() => {}); }
         // Dan's voice plays louder than GPT-Live sends it, so the PC volume can stay low for other videos (11/22).
         // The element keeps pulling the remote stream (Chrome plays a WebRTC stream into Web Audio only then) but is
         // muted; the voice is heard through gain → limiter. If Web Audio fails, the element plays it as before.
@@ -309,7 +321,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
           const limiter = audioCtx.createDynamicsCompressor();
           limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20;
           limiter.attack.value = 0.002; limiter.release.value = 0.2;
-          voice.connect(gain); gain.connect(limiter); limiter.connect(audioCtx.destination);
+          voice.connect(playout); playout.connect(gain); gain.connect(limiter); limiter.connect(audioCtx.destination);
           void audioCtx.resume().catch(() => {});
           if (audioEl) audioEl.muted = true;
         } catch {
@@ -338,6 +350,8 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       }
       // What Live hears. Muting and stopping still act on the raw mic tracks.
       const uplink = await liftQuietSpeech(audioCtx, mic);
+      stopMic = await observeMicrophone(audioCtx, uplink, packet => turn.push(packet));
+      if (!live()) { cleanupLocal(); return; }
       for (const track of uplink.getAudioTracks()) pc.addTrack(track, uplink);
       // マイク音量 → オーブ全体の揺れ
       try {
@@ -393,7 +407,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         if (rms > .004) { lastOutput = performance.now(); outputPlaying = true; }
         else if (performance.now() - lastOutput > 500) outputPlaying = false;
         waiting.update(performance.now(), isWorking(undefined, workingJobsRef.current),
-          outputPlaying || readLevel(micAnalyserRef.current) > .025, started && !ending);
+          turn.held || outputPlaying || readLevel(micAnalyserRef.current) > .025, started && !ending);
       }, 100);
     } catch (e) {
       cleanupLocal();

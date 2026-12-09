@@ -45,6 +45,9 @@ export async function quietSpeechInput(): Promise<boolean> {
   if (Platform.OS !== 'android' || !NativeModules.DanVoiceCall?.quietSpeechInput) return false;
   return NativeModules.DanVoiceCall.quietSpeechInput();
 }
+export function enableTurnWait(pcId: number, apiBase: string, token: string, muted: boolean) {
+  if (Platform.OS === 'android') NativeModules.DanVoiceCall?.enableTurnWait?.(pcId, apiBase, token, muted);
+}
 export function unbindRemoteAudio(pcId: number) {
   if (Platform.OS === 'android') NativeModules.DanVoiceCall?.unbindRemoteAudio?.(pcId);
 }
