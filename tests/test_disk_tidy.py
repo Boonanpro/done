@@ -194,3 +194,46 @@ def test_generated_build_files_do_not_pin_worktrees(dt):
         assert dt[0].IGNORED_OK.match(rel), rel
     assert not dt[0].IGNORED_OK.match('frontend/src/app/page.tsx')
     assert not dt[0].IGNORED_OK.match('notes.md')
+
+
+def test_rebuildable_leftovers_do_not_pin_worktrees(dt):
+    """直し終わった作業場所が、作り直せる物（アプリの組み立て・記録ファイル・写した vendor）だけで残り続けない。"""
+    for rel in ('mobile/android/', 'mobile/android/app/debug.keystore', 'app/static/vendor/', 'logs/',
+                'cli_runner_debug.log', 'codex_hook_bridge.log', 'dan_latency.log.1'):
+        assert dt[0].IGNORED_OK.match(rel), rel
+    for rel in ('notes.md', 'catalog.py', 'mobile/app.json', 'cleared-check.png', 'app/static/vendor.js'):
+        assert not dt[0].IGNORED_OK.match(rel), rel
+
+
+def test_editor_media_copies_in_idle_dan_browsers(dt, tmp_path, monkeypatch):
+    """閉じたダンのブラウザに残ったエディターの素材の写しは消す。ほかのサイトの保存物・開いているブラウザは触らない。"""
+    m, ws, live, data = dt
+    root = tmp_path / 'ai'
+    monkeypatch.setattr(m, 'BROWSER_ROOT', root)
+    monkeypatch.setattr(m, 'BROWSER_CACHE_MIN', 1)
+    dan, other, busy = (root / f'browser_data--{n}' for n in ('dan', 'other', 'busy'))
+    for prof, origin in ((dan, 'https_dan.paina.info_0'), (other, 'https_web.example.com_0'), (busy, 'https_dan.paina.info_0')):
+        _file(prof / 'Default/File System/000/t/00/x', size=4096)
+        _file(prof / 'Default/File System/Origins/000003.log', text=f'\x00ORIGIN:{origin}\x01000')
+        _file(prof / 'Default/Cookies', size=2048)
+    plan = m.Plan()
+    m.plan_browser_caches(plan, ps=f'Chrome --user-data-dir={busy} --foo')
+    assert [it['path'] for it in plan.items] == [str(dan / 'Default/File System')]
+    m.execute(plan)
+    assert not (dan / 'Default/File System').exists() and (dan / 'Default/Cookies').exists()
+    assert (other / 'Default/File System').exists() and (busy / 'Default/File System').exists()
+
+
+def test_stalled_export_parts_go_running_ones_stay(dt):
+    m, ws, live, data = dt
+    jobs = live / 'uploads/production-assets/room/jobs'
+    old = _file(jobs / 'a_export/a_export_parts/v000.mp4')
+    fresh = _file(jobs / 'b_export/b_export_parts/v000.mp4', mtime=time.time())
+    final = _file(jobs / 'c_export/c_export_sequence.mp4')
+    plan = m.Plan()
+    m.plan_export_parts(plan, set())
+    assert [it['path'] for it in plan.items] == [str(old.parent)]
+    plan = m.Plan()
+    m.plan_export_parts(plan, {str(old)})
+    assert plan.items == []
+    assert final.exists() and fresh.exists()
