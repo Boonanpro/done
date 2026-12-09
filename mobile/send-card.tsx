@@ -42,6 +42,7 @@ export function ConfirmCard({ id, request, onAnswer }: { id: string; request: Re
     if (approve && choices.length > 0 && !choice) { setError('どれにするか選んでください'); return; }
     setBusy(true); setError('');
     try {
+      if (kind === 'voice') { if (mounted.current && activeId.current === id) await onVoiceEdit?.(id); return; }
       const next = await request<Proposal>(`/chat/proposals/${id}/respond`, { method: 'POST', body: JSON.stringify({ action: approve ? 'approve' : 'reject' }) });
       setP({ ...p, status: next.status });
       onAnswer(approve ? `承認: ${p.title}${choice ? `（${choice}）` : ''}` : `やめる: ${p.title}`);
@@ -103,13 +104,13 @@ export function ConfirmCard({ id, request, onAnswer }: { id: string; request: Re
   );
 }
 
-export function SendCard({ id, request }: { id: string; request: Request }) {
+export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Request; onVoiceEdit?: (id: string) => Promise<void> }) {
   const [p, setP] = useState<Proposal | null>(null);
   const [failed, setFailed] = useState(false);
   const [body, setBody] = useState('');
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
-  const [busy, setBusy] = useState<'send' | 'discard' | null>(null);
+  const [busy, setBusy] = useState<'send' | 'discard' | 'voice' | null>(null);
   const [error, setError] = useState('');
   const loaded = useRef('');
   const status = useRef('');
@@ -158,20 +159,20 @@ export function SendCard({ id, request }: { id: string; request: Request }) {
   if (p.status === 'rejected') return null;
   const state = p.status === 'sending' ? '送信中' : '';
 
-  const act = async (kind: 'send' | 'discard') => {
+  const act = async (kind: 'send' | 'discard' | 'voice') => {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     ++loadVersion.current;
     setBusy(kind); setError('');
     try {
-      if (kind === 'send' && (dirty || body !== loaded.current)) {
+      if (kind !== 'discard' && (dirty || body !== loaded.current)) {
         await request(`/chat/proposals/${id}/draft`, { method: 'PATCH', body: JSON.stringify({ body }) });
       }
       const next = await request<Proposal>(`/chat/proposals/${id}/${kind}`, { method: 'POST' });
       if (!mounted.current || activeId.current !== id) return;
       setP(next); status.current = next.status; dirtyRef.current = false; setDirty(false);
     } catch (e) {
-      if (mounted.current && activeId.current === id) setError(kind === 'send' ? '送れませんでした。もう一度押すか、ダンに伝えてください' : '破棄できませんでした');
+      if (mounted.current && activeId.current === id) setError(kind === 'voice' ? '声で直す画面を開けませんでした。' : kind === 'send' ? '送れませんでした。もう一度押すか、ダンに伝えてください' : '破棄できませんでした');
     } finally {
       if (mounted.current && activeId.current === id) {
         actionInFlight.current = false;
@@ -202,6 +203,9 @@ export function SendCard({ id, request }: { id: string; request: Request }) {
       {error ? <Text style={st.error}>{error}</Text> : null}
       {pending ? (
         <View style={st.buttons}>
+          {onVoiceEdit && <Pressable accessibilityRole="button" style={[st.btn, st.ghost]} disabled={!!busy} onPress={() => act('voice')}>
+            <Text style={st.ghostText}>声で直す</Text>
+          </Pressable>}
           <CopyBodyButton body={body} disabled={!!busy} />
           <Pressable style={({ pressed }) => [st.btn, st.ghost, pressed && st.pressed]} disabled={!!busy} onPress={() => act('discard')}>
             <Text style={st.ghostText}>{busy === 'discard' ? '破棄しています…' : '破棄'}</Text>

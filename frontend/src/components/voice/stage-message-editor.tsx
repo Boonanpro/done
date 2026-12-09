@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { DraftVoiceControls } from './draft-voice-controls';
 import type { StageCard } from './voice-stage';
 import { stageHeaders } from './voice-stage';
 
 type Proposal = { id: string; status: string; content: string; action_data?: Record<string, unknown> };
 
 // Read the saved proposal, not the call's snapshot: a manual edit must survive reopening the call screen.
-export function useStageDraft(card: StageCard) {
+export function useStageDraft(card: StageCard, voice = false) {
   const [current, setCurrent] = useState(card);
   const [body, setBody] = useState(card.body);
   const [loaded, setLoaded] = useState(false);
@@ -55,6 +56,13 @@ export function useStageDraft(card: StageCard) {
     return () => { stopped = true; controller.abort(); clearTimeout(timer); };
   }, [url, card.revision, card.status]);
 
+  function edit(value: string) {
+    dirty.current = true;
+    generation.current += 1;
+    setBody(value);
+    setNotice('未保存');
+  }
+
   async function save() {
     if (!dirty.current || busy.current || current.status !== 'pending') return;
     busy.current = true;
@@ -84,7 +92,8 @@ export function useStageDraft(card: StageCard) {
         readOnly={!loaded || saving} rows={12}
         className="w-full resize-y rounded-lg border border-neutral-600 bg-neutral-900 p-3 text-base leading-7 text-white focus:border-blue-400 focus:outline-none"
         style={{ height: 'clamp(140px, 48dvh, 520px)', minHeight: 100 }}
-        onChange={event => { setBody(event.target.value); dirty.current = true; generation.current += 1; setNotice('未保存'); }} />
+        onChange={event => edit(event.target.value)} />
+      {voice && <DraftVoiceControls body={body} onEdit={edit} disabled={!loaded || saving} />}
       <div className="sticky bottom-0 flex items-center gap-3 rounded-lg bg-neutral-950 py-2">
         <button type="button" disabled={!loaded || !dirty.current || saving} onClick={() => void save()}
           className="shrink-0 rounded-lg bg-blue-600 px-5 py-2.5 text-sm text-white disabled:opacity-40">{saving ? '保存中…' : '保存'}</button>

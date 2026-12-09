@@ -167,6 +167,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
     if (DanPhoneLifelog.earbudsYieldedToMedia()) return "スマホで記録中" to "動画や音楽が鳴っている間はスマホのマイクで記録しています。止まると3秒でイヤホンのマイクに戻ります"
     if (DanPhoneLifelog.capturing()) return "スマホで記録中" to "声のある所だけを記録しています。設定「スマホで記録」で止められます"
     if (!DanPhoneLifelog.isEnabled(this)) return null
+    if (DanAudioLease.current("draft") != null) return "声で下書きを編集中" to "編集画面を閉じるとスマホのマイクでの記録に戻ります"
     return when (DanPhoneLifelog.status()) {
       "pin", "call", "test_input" -> null
       "no_permission" -> "記録は止まっています" to "マイクの許可が外れています。許可を戻すと再開します"

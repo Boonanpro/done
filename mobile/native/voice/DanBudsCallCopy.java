@@ -81,7 +81,7 @@ public final class DanBudsCallCopy {
   private synchronized void check() {
     main.removeCallbacks(poll);
     long now = android.os.SystemClock.elapsedRealtime();
-    boolean call = callMode(audio.getMode()) && !DanAudioLease.active();   // Dan's own calls are recorded by Dan
+    boolean call = callMode(audio.getMode()) && (!DanAudioLease.active() || DanAudioLease.current("draft") != null);   // Dan's own calls are recorded by Dan
     if (call && !inCall) { android.util.Log.i(TAG, "call began (mode " + audio.getMode() + ")"); retryAt = 0; }
     if (!call && inCall) { android.util.Log.i(TAG, "call ended (mode " + audio.getMode() + ")"); callEndedAt = now; }
     recordingGap.check(context, call, DanPhoneLifelog.isEnabled(context), now);

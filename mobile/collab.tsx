@@ -120,7 +120,8 @@ const isStamp = (content: string) =>
 // ============================================================
 export { CollabRoomsScreen } from './collab-rooms';
 
-export function CollabChatScreen({ request, apiBase, token, roomId, roomTitle, onBack, topInset, bottomInset }: {
+export function CollabChatScreen({ request, apiBase, token, roomId, roomTitle, onBack, onVoiceEdit, topInset, bottomInset }: {
+  onVoiceEdit: (id: string) => Promise<void>;
   request: RequestFn;
   apiBase: string;
   token: string | null;
@@ -551,7 +552,7 @@ export function CollabChatScreen({ request, apiBase, token, roomId, roomTitle, o
               </View>
             )}
             {proposals.map((p) => (
-              <ProposalCard key={p.id} proposal={p} request={request} apiBase={apiBase} roomId={roomId} />
+              <ProposalCard onVoiceEdit={onVoiceEdit} key={p.id} proposal={p} request={request} apiBase={apiBase} roomId={roomId} />
             ))}
           </View>
         }
@@ -833,7 +834,7 @@ function MessageRow({ msg, threadReplies, showRead, apiBase, myName, onReact, on
 // ============================================================
 // 送信案カード（承認・編集・破棄）
 // ============================================================
-function ProposalCard({ proposal, request, apiBase, roomId }: { proposal: Proposal; request: RequestFn; apiBase: string; roomId: string }) {
+function ProposalCard({ proposal, request, apiBase, roomId, onVoiceEdit }: { onVoiceEdit: (id: string) => Promise<void>; proposal: Proposal; request: RequestFn; apiBase: string; roomId: string }) {
   // カード上でダンに直接聞く／指示する（相手には見えない）
   const [ask, setAsk] = useState('');
   const [asking, setAsking] = useState(false);
@@ -849,7 +850,7 @@ function ProposalCard({ proposal, request, apiBase, roomId }: { proposal: Propos
   const [body, setBody] = useState(proposal.content || '');
   const bodyFocused = useRef(false);
   const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState<'send' | 'discard' | 'sender' | 'apply' | null>(null);
+  const [busy, setBusy] = useState<'send' | 'discard' | 'sender' | 'apply' | 'voice' | null>(null);
   const actionInFlight = useRef(false);
   const [actionError, setActionError] = useState('');
   const [gone, setGone] = useState(false);
@@ -877,21 +878,22 @@ function ProposalCard({ proposal, request, apiBase, roomId }: { proposal: Propos
     .map((f) => ({ url: f.url.startsWith('http') ? f.url : `${apiBase}${f.url}`, kind: fileMediaKind(f)!, name: f.name }));
   const attOthers = (ad.attachments || []).filter((f) => !fileMediaKind(f));
 
-  const act = async (kind: 'send' | 'discard') => {
+  const act = async (kind: 'send' | 'discard' | 'voice') => {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     setBusy(kind); setActionError('');
     try {
-      if (kind === 'send' && body !== proposal.content) {
+      if (kind !== 'discard' && body !== proposal.content) {
         await request(`/chat/proposals/${proposal.id}/draft`, {
           method: 'PATCH',
           body: JSON.stringify({ body }),
         });
       }
+      if (kind === 'voice') { await onVoiceEdit(proposal.id); return; }
       await request(`/chat/proposals/${proposal.id}/${kind === 'send' ? 'send' : 'discard'}`, { method: 'POST' });
       setGone(true);
     } catch {
-      setActionError(kind === 'send' ? ui('Could not send. Your draft is still here.', '送れませんでした。編集した本文は残っています。') : ui('Could not discard.', '破棄できませんでした。'));
+      setActionError(kind === 'voice' ? '声で直す画面を開けませんでした。' : kind === 'send' ? ui('Could not send. Your draft is still here.', '送れませんでした。編集した本文は残っています。') : ui('Could not discard.', '破棄できませんでした。'));
     } finally {
       actionInFlight.current = false;
       setBusy(null);
@@ -973,6 +975,9 @@ function ProposalCard({ proposal, request, apiBase, roomId }: { proposal: Propos
       />
       {actionError ? <Text style={{ color: C.danger, fontSize: 12 }} accessibilityLiveRegion="polite">{actionError}</Text> : null}
       <View style={s.cardBtns}>
+        <Pressable accessibilityRole="button" style={[s.cardBtn, s.cardBtnGhost]} disabled={!!busy} onPress={() => act('voice')}>
+          <Text style={{ color: C.muted }}>声で直す</Text>
+        </Pressable>
         <CopyBodyButton body={body} disabled={!!busy} color={C.muted} borderColor={C.border} />
         <Pressable style={[s.cardBtn, s.cardBtnGhost]} disabled={!!busy} onPress={() => act('discard')}>
           {busy === 'discard' ? <ActivityIndicator size="small" color={C.muted} /> : <Text style={{ color: C.muted, fontSize: 13 }}>{ui("Discard","破棄")}</Text>}

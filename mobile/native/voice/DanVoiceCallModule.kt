@@ -75,6 +75,34 @@ class DanVoiceCallModule(private val context: ReactApplicationContext) : ReactCo
     }
   }
   override fun getName() = "DanVoiceCall"
+  private var draftLease: String? = null
+
+  @Synchronized @ReactMethod fun acquireDraftMicrophone(promise: Promise) {
+    var lease: String? = null
+    try {
+      lease = DanAudioLease.acquire("draft")
+      DanPhoneLifelog.get(context).awaitMicrophoneRelease()
+      draftLease = lease
+      promise.resolve(lease)
+    } catch (e: Exception) {
+      DanAudioLease.release(lease)
+      promise.reject("DRAFT_MICROPHONE", e)
+    }
+  }
+
+  @Synchronized @ReactMethod fun releaseDraftMicrophone(lease: String) {
+    if (draftLease == lease) {
+      DanAudioLease.release(lease)
+      draftLease = null
+    }
+  }
+
+  @Synchronized override fun invalidate() {
+    DanAudioLease.release(draftLease)
+    draftLease = null
+    super.invalidate()
+  }
+
   @ReactMethod fun start(promise: Promise) {
     var lease: String? = null
     try {

@@ -9,7 +9,7 @@ public final class DanAudioLease {
   public static String acquire(String requestedMode) {
     String issued;
     synchronized (DanAudioLease.class) {
-      if (!"phone".equals(requestedMode) && !"relay".equals(requestedMode)) throw new IllegalArgumentException();
+      if (!"phone".equals(requestedMode) && !"relay".equals(requestedMode) && !"draft".equals(requestedMode)) throw new IllegalArgumentException();
       if (token != null) throw new IllegalStateException("Another audio connection is active");
       mode = requestedMode;
       token = UUID.randomUUID().toString();
