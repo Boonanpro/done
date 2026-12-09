@@ -79,5 +79,7 @@ export function DraftVoiceControls({ body, onEdit, model, disabled = false }: {
         setNotice('直前の変更を戻しました');
       }}>変更を戻す</button>}
     <span className="text-sm text-muted-foreground" role="status">{notice}</span>
+    {notice.includes('ログイン') && <a className="text-sm underline"
+      href={'/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search)}>ログイン</a>}
   </div>;
 }
