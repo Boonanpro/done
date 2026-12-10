@@ -49,7 +49,8 @@ def stage_site(frontend: Path, slug: str, dest: Path, content: Path) -> None:
                           if p.is_file() and p.suffix in _SOURCE)
     if re.search(r"""['"`]/(?:login|register)(?:[/?#'"`]|$)""", site_code):
         for route in ("login", "register"):
-            copy("src/app/" + route)
+            if not (source / route / "page.tsx").is_file():
+                copy("src/app/" + route)
     for api in (content / "src/app/api").iterdir():
         if not api.is_dir():
             continue

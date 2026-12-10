@@ -121,6 +121,11 @@ const nextConfig: NextConfig = {
     // 変わらない部品は 304。no-store の間は開き直すたびに約50本・2.5MB を取り直していた
     // （11-21 本人「開発室のページをリフレッシュした時の読み込みが遅すぎる」）。
     return [
+      ...(siteSlug ? [{
+        source: '/',
+        has: [{ type: 'host' as const, value: '(?<canonicalhost>[a-zA-Z0-9.-]+)' }],
+        headers: [{ key: 'Link', value: '<https://:canonicalhost/>; rel="canonical"' }],
+      }] : []),
       ...(process.env.ARTIFACT_ONLY_SLUG ? [{
         source: '/:path*',
         headers: [
