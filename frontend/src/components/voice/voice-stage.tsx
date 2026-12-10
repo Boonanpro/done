@@ -53,7 +53,7 @@ export type StageMedia = {
 export type StageCue = { label: string; value: string; detail: string; choices?: string[] };
 
 export type StageState = {
-  view_id?: string; version: number; caption: string; program: string; html?: string; image?: string; page_url?: string; frame?: string; card?: StageCard | null;
+  results?: {path: string; label: string}[]; view_id?: string; version: number; caption: string; program: string; html?: string; image?: string; page_url?: string; frame?: string; card?: StageCard | null;
   cue?: StageCue | null; doc?: StageDoc | null; media?: StageMedia | null; command?: StageCommand | null;
   at: string | null; active: boolean; scenes?: number; session_id?: string;
 };
@@ -115,6 +115,8 @@ type Scene = {kind:'cue'; cue:StageCue} | { kind: 'program'; program: string } |
 export function stageFramePath(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const s = v.trim();
+  if (/^\/script-listen\?doc=[A-Za-z0-9_-]{1,200}$/.test(s)) return s;
+  if (/^\/api\/v1\/files\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,190}\.(mp4|webm|mov|png|jpg|jpeg|webp|pdf)$/i.test(s)) return s;
   return /^\/preview\/[A-Za-z0-9_-][^\s"'<>\\]{0,1800}$/.test(s) && !s.includes('..') && !s.includes('//') ? s : null;
 }
 
@@ -204,7 +206,16 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
     let pending = false;
     const report = async () => {
       if (pending || document.visibilityState === 'hidden') return;
-      const bounds = viewportRef.current?.getBoundingClientRect();
+      const view = viewportRef.current;
+      const bounds = view?.getBoundingClientRect();
+      const visibleResult = view?.querySelector<HTMLVideoElement>('video[data-call-result]');
+      const picture = view?.querySelector<HTMLImageElement>('img[data-call-result]');
+      const script = view?.querySelector<HTMLIFrameElement>('iframe[data-call-script]');
+      let presented = visibleResult && visibleResult.readyState >= 1 && !visibleResult.error ? visibleResult.dataset.callResult : undefined;
+      if (picture?.complete && picture.naturalWidth) presented = picture.dataset.callResult;
+      try {
+        if (script?.contentDocument?.querySelector('[data-testid="script-editor"] [data-para]')) presented = script.dataset.callScript;
+      } catch { /* A frame which navigated away cannot confirm the script. */ }
       const width = Math.round(bounds?.width || window.innerWidth);
       const height = Math.round(bounds?.height || window.innerHeight);
       if (width < 240 || height < 240) return;
@@ -213,7 +224,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
         await fetch(`/api/v1/voicelog/stage/${encodeURIComponent(roomId)}/viewport`, {
           method: 'POST', headers: {...stageHeaders(), 'Content-Type': 'application/json'},
           body: JSON.stringify({session_id: state.session_id, client_id: clientId,
-            width: Math.min(2560,width), height: Math.min(2560,height)}), signal: controller.signal,
+            width: Math.min(2560,width), height: Math.min(2560,height), presented}), signal: controller.signal,
         });
       } catch { /* A display report must not interrupt the call. */ }
       finally { pending = false; }
@@ -224,12 +235,16 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
     return () => {clearInterval(timer);window.removeEventListener('resize',report);controller.abort();};
   }, [active, roomId, state?.active, state?.session_id]);
   const { scene, key } = shownScene;
-  const drawable = !!scene;
+  const [selection, select] = useState({session: '', key: -1, path: ''});
+  const results = (state?.results || []).filter(item => stageFramePath(item.path) || /^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\//i.test(item.path));
+  const selected = selection.session === shownScene.session && selection.key === key
+    ? results.find(item => item.path === selection.path) : undefined;
+  const drawable = !!scene || results.length > 0;
   const shown = !!state?.active && (drawable || !!state?.caption);
   const onShownRef = useRef(onShown);
   useEffect(() => { onShownRef.current = onShown; }, [onShown]);
   // A page on the stage (an artifact's own screen) is told apart: the phone then gives it the whole screen (no orb).
-  const page = (scene?.kind === 'image' && scene.image.startsWith('/api/v1/voicelog/stage/')) || scene?.kind === 'frame' || (scene?.kind === 'doc' && !!stageFramePath(scene.doc.page));
+  const page = !!selected || (scene?.kind === 'image' && scene.image.startsWith('/api/v1/voicelog/stage/')) || scene?.kind === 'frame' || (scene?.kind === 'doc' && !!stageFramePath(scene.doc.page));
   useEffect(() => { onShownRef.current?.(shown && drawable, shown && drawable && page); }, [shown, drawable, page]);
   const drawing = useMemo(() => (scene?.kind === 'html' ? drawingDocument(scene.html) : ''), [scene]);
   // What the owner presses on a part (a pin, a photo card, a frame) reaches the Dan on the call (2026-11-12)
@@ -250,7 +265,18 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
           <span className="truncate">今の話: {state.caption}</span>
         </div>
       ) : null}
-      {scene ? (
+      {results.some(item => scene?.kind !== 'frame' || item.path !== scene.path) ? (
+        <nav aria-label="通話で届いた資料" className="flex shrink-0 gap-2 overflow-x-auto">
+          {results.map(item => item.path.startsWith('https://') ? (
+            <a key={item.path} href={item.path} target="_blank" rel="noreferrer" className="shrink-0 rounded border px-3 py-2 text-sm underline">{item.label}</a>
+          ) : <button key={item.path} className="shrink-0 rounded border px-3 py-2 text-sm"
+            onClick={() => select({session: shownScene.session, key, path: item.path})}>{item.label}</button>)}
+          {selected && <button className="shrink-0 px-2" onClick={() => select({session:'', key:-1, path:''})}>元の画面</button>}
+        </nav>
+      ) : null}
+      {selected ? (
+        <StageResult path={selected.path} title={selected.label} fill={fill} />
+      ) : scene ? (
         <div key={key} className={`animate-in fade-in slide-in-from-bottom-2 duration-300 fill-mode-both ${pageFill ? 'flex min-h-0 flex-1 flex-col' : ''}`} data-stage-scene data-stage-kind={scene.kind}>
           {scene.kind === 'cue' ? (
             <StageFact cue={scene.cue} />
@@ -266,6 +292,8 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
             </StageFrame>
           ) : scene.kind === 'doc' ? (
             <StageDocument doc={scene.doc} />
+          ) : scene.kind === 'frame' && !scene.path.startsWith('/preview/') ? (
+            <StageResult path={scene.path} title={state?.caption || '資料'} fill={fill} />
           ) : scene.kind === 'frame' ? (
             <StageFrame viewId={state?.view_id || ""} roomId={roomId} sessionId={state?.session_id || ""} path={scene.path} command={state?.command} fill={fill} title={state?.caption || '成果物の画面'} />
           ) : scene.kind === 'media' ? (
@@ -452,6 +480,15 @@ export function StageDocument({ doc }: { doc: StageDoc }) {
       {doc.status === 'published' && doc.url ? <div className="mt-2 truncate text-[11px] text-muted-foreground">{doc.url}</div> : null}
     </div>
   );
+}
+
+function StageResult({path, title, fill}: {path: string; title: string; fill: boolean}) {
+  if (/\.(mp4|webm|mov)$/i.test(path)) return <video data-call-result={path} controls playsInline preload="metadata" src={path} aria-label={title} className="w-full max-h-[75dvh]" />;
+  if (/\.(png|jpg|jpeg|webp)$/i.test(path)) return <img data-call-result={path} src={path} alt={title} className="max-h-[75dvh] object-contain" />;
+  return <div className={fill ? 'flex min-h-0 flex-1 flex-col' : ''}>
+    {/\.pdf$/i.test(path) && <a href={path} target="_blank" rel="noreferrer" className="py-2 underline">{title}を開く</a>}
+    <iframe sandbox={/\.pdf$/i.test(path) ? '' : undefined} data-call-script={path.startsWith('/script-listen?') ? path : undefined} title={title} src={path} className={fill ? 'min-h-0 w-full flex-1 border-0' : 'h-[70vh] w-full border-0'} />
+  </div>;
 }
 
 /** A picture made for the call: while it is being made, its place (or the previous picture, dimmed) with 「作っています」;

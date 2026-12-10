@@ -365,7 +365,7 @@ def test_frame_path_takes_only_this_sites_screens(monkeypatch):
     assert S.frame_path('http://127.0.0.1:3000/artifacts/x-operation') == '/preview/x-operation'
     assert S.frame_path('https://dan.paina.info/preview/script-room?script=1') == '/preview/script-room?script=1'
     assert S.frame_path('/preview/x-operation?article=a') == '/preview/x-operation?article=a'
-    assert S.frame_path('https://example.com/preview/x') == '' and S.frame_path('/api/v1/files/a.png') == '' and S.frame_path('/preview/../api') == ''
+    assert S.frame_path('https://example.com/preview/x') == '' and S.frame_path('/api/v1/files/a.html') == '' and S.frame_path('/preview/../api') == ''
 
 
 @pytest.mark.asyncio

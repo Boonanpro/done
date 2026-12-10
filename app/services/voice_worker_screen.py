@@ -1,6 +1,7 @@
 """Carry a worker's actual browser view into its owner's active call."""
 import asyncio
 import os
+import re
 import time
 
 HOLD_S = 12.0   # a page put on the screen (show_page) stays at least this long before the work's browser comes back
@@ -45,6 +46,18 @@ async def observe(job_id, tool, arguments, result=None):
         pass
 
 
+def result_links(text):
+    """Read named links and attachments in the same formats as the owner's chat."""
+    pattern = re.compile(
+        r'\[([^\]\n]{1,160})\]\(([^\s()]+)\)'
+        r'|\[添付(?:動画|ファイル):\s*([^\]\n(]{1,160})\s*\(([^\s()]+)\)\]'
+        r'|\[添付画像:\s*([^\s\]]+)\]'
+    )
+    for match in pattern.finditer(text or ''):
+        label, url, filename, file_url, image = match.groups()
+        yield (label or filename or '画像').strip(), url or file_url or image
+
+
 class Follower:
     def __init__(self, stage, user_id, room_id, connected_at):
         self.stage = stage
@@ -52,12 +65,46 @@ class Follower:
         self.version = stage.version
         self.seen = None
         self.seen_proposal = None
+        self.delivered = set()
+
+    def collect_results(self, jobs):
+        from app.services.voice_stage import frame_path
+        stage = self.stage
+        added = []
+        for job in reversed(jobs):
+            if (not job.get('from_call') or job.get('state') != 'completed'
+                    or job.get('user_id') != self.user_id or job.get('origin_room_id') != self.room_id
+                    or job.get('created_at', '') < self.connected_at
+                    or (job.get('draft_context') or {}).get('session', stage.session_id) != stage.session_id):
+                continue
+            revision = (job['id'], job.get('updated_at'))
+            if revision in self.delivered:
+                continue
+            self.delivered.add(revision)
+            for label, url in result_links(job.get('result')):
+                path = frame_path(url)
+                if not path and re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?/[^\s"<>\\]*', url):
+                    path = url
+                if path and not any(row['path'] == path for row in stage.results):
+                    row = {'path':path, 'label':label}
+                    stage.results.append(row)
+                    added.append(row)
+        if added:
+            del stage.results[:-60]
+            primary = next((item for item in added if item['path'].startswith('/')), None)
+            if primary and stage._live() in ('', 'external'):
+                stage._apply(primary['label'], frame=primary['path'])
+            else:
+                stage.version += 1
+                stage.write()
+            self.version = stage.version
 
     def update(self, jobs):
         from app.services.voice_stage import safe_image
         stage = self.stage
         if stage.user_id != self.user_id:
             return
+        self.collect_results(jobs)
         routed = not getattr(stage, 'listening', True)
         previews = [j for j in jobs if j.get('user_id') == self.user_id
                     and j.get('origin_room_id') == self.room_id
@@ -84,6 +131,11 @@ class Follower:
                       and (j.get('screen') or {}).get('at', '') >= self.connected_at]
         if not candidates:
             return
+        current_job = getattr(stage, '_external_job_id', None)
+        if current_job:
+            candidates = [job for job in candidates if job['id'] == current_job]
+            if not candidates:
+                return
         job = max(candidates, key=lambda j: j['screen']['at'])
         screen = job['screen']
         key = (job['id'], screen['at'])
@@ -97,7 +149,7 @@ class Follower:
             # With Jev routing the call (voice_router) the work's browser comes back each time the work moves on, so the
             # screen follows chat Dan from page to page (owner, 2026-11-05: 「ポンポン画面を切り替えてほしい」). What the
             # owner is working on (a draft, a document, a picture) and a page shown in the last seconds stay.
-            if stage._live() in ('card', 'doc', 'media') or time.monotonic() - getattr(stage, '_last_replace', -1e9) < HOLD_S:
+            if stage._live() in ('card', 'doc', 'media', 'frame') or time.monotonic() - getattr(stage, '_last_replace', -1e9) < HOLD_S:
                 return
         self.seen = key
         if stage.image != url:

@@ -114,3 +114,34 @@ async def test_failed_compose_or_other_rooms_draft_never_becomes_a_preview(monke
     for result in ({'success':False}, {'success':True, 'proposal_id':'p'}):
         await observe('j', 'compose_message', {'action':'propose'}, result)
         assert 'proposal_preview' not in j
+
+
+def test_delivered_results_stay_available_without_moving_the_script(monkeypatch, tmp_path):
+    from app.services import voice_stage, voice_viewport
+    monkeypatch.setattr(voice_stage, 'ROOT', tmp_path)
+    monkeypatch.setattr(voice_viewport, 'ROOT', tmp_path)
+    stage = voice_stage.Stage('room', 'call', None, lambda *a, **kw: None, user_id='owner')
+    follow = Follower(stage, 'owner', 'room', 'now')
+    script = '/script-listen?doc=proof'
+    video = '/api/v1/files/proof.mp4'
+    def report(id, text):
+        return dict(id=id, from_call=True, user_id='owner', origin_room_id='room',
+                    created_at='now', state='completed', result=text, draft_context={'session':'call'})
+    a = report('a', f'[撮影台本]({script})')
+    b = report('b', f'[添付動画: 編集した録画 ({video})]')
+    follow.update([a])
+    assert stage.frame == script
+    follow.update([b, a])
+    assert stage.frame == script and [r['path'] for r in stage.results] == [script, video]
+    before = stage.version
+    follow.update([b, a])
+    assert stage.version == before
+    c = report('c', '[別の台本](/script-listen?doc=other)')
+    c['draft_context']['session'] = 'other'
+    follow.update([c])
+    assert stage.version == before
+    assert voice_viewport.presented('room', 'call') is None
+    vp = dict(width=360, height=650, session_id='call', client_id='phone', presented=video)
+    assert voice_viewport.accept('room', stage.state(), vp)
+    assert voice_viewport.presented('room', 'call') == video
+    assert not voice_viewport.accept('room', stage.state(), {**vp, 'presented':'/not-a-result'})

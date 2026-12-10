@@ -48,6 +48,16 @@
  ],
  "prompts": [
   {
+   "id": "call/unfinished",
+   "title": "通話で引き受けた仕事と実際の結果を照合する",
+   "place": "voice",
+   "reader": "通話の後に残った頼みを確認する係",
+   "when": "通話を終えた時",
+   "source": "app/services/voice_sideband.py",
+   "why": "引き受けた仕事の中に抜けた成果があれば拾うため。",
+   "kind": "text"
+  },
+  {
    "id": "work/open-draft",
    "title": "開いている送信案をダンに渡す",
    "place": "work",

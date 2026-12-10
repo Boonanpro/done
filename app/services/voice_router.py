@@ -60,8 +60,7 @@ PROMISE_TAIL = 70         # the promise is among the last characters of Dan's tu
 # ear judged the owner's words since the last delegation to be work and nobody handed them, the router hands them itself
 # once the owner has been quiet HEARD_QUIET_S, whatever Dan said.
 HEARD_QUIET_S = 4.0
-WORK_ROUTES = TO_CHAT_DAN + ('change:',)
-REQUEST_CHARS = 4000      # the owner's words of one request: 11/27 23:41 he spoke ~3 min between Dan's 「うん」
+WORK_ROUTES = TO_CHAT_DAN + ('document', 'message', 'lookup', 'change:')
 ANSWER_CHARS = 30         # the owner's words this short, after Dan asked back, answer that question: the earlier request goes with them
 LOOK_ASKED = re.compile(r'画面(?:を|も)?(?:見て|みて|見える|見えて|見ながら|確認して)|(?:これ|ここ)(?:を)?見て')
 NO_LOOK = ('status', 'clock', 'reply', 'end', 'stop:')   # answered from the call's own state: nothing on the screen helps
@@ -307,18 +306,45 @@ class Router:
         task = asyncio.ensure_future(self.answer(delegation_id, created))
         self.tasks.add(task); task.add_done_callback(self.tasks.discard)
 
+    def claim_request(self):
+        # Reserve the exact transcript range before classifying it. The owner can keep
+        # speaking during classification, a slow lookup, or a worker's first receipt.
+        window = copy(self)
+        window.dialogue = copy(self.dialogue)
+        window.dialogue.history = [dict(t) for t in self.dialogue.history]
+        window.dialogue.turns = [dict(t) for t in self.dialogue.turns]
+        if not any(t['role'] == 'user' for t in window.since_mark()):
+            return None
+        history = window.dialogue.history
+        window.claim_end = (len(history) - 1, len(history[-1]['text']))
+        self.mark = window.claim_end
+        self.marked_at = time.monotonic()
+        return window
+
     async def answer(self, delegation_id, created, auto=False):
         try:
             await self._settle(created)
+            window = self.claim_request()
+            if window is None:
+                return await self.reply(delegation_id, created, '', spoken=False)
+            if self.judge is None:
+                from app.services.jev_decisions import Decisions
+                self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=200, retry_transient_after=10)
+            window.judge = self.judge
             with prompt_store.observed_reads() as reads:
-                route, target, span, probability, elapsed = await self.route()
-            self.record('route_chosen', delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=self.look,
+                route, target, span, probability, elapsed = await window.route()
+            self.record('route_chosen', delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=window.look,
                         prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), **({'auto': True} if auto else {}))
             if auto and route in ('status', 'end'):   # nothing to start: the promise was about something else
                 return
+            words = window.request_words()
+            if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
+                self.last_words = words
             if route == 'other' and probability == 0:
-                return await self.luna(delegation_id, created, route=route)
-            await self.run(route, target, span, delegation_id, created)
+                window.dialogue.request_words, window.dialogue.request_from = words, window.mark
+                window.last_words = words
+                return await window.luna(delegation_id, created, route=route)
+            await window.run(route, target, span, delegation_id, created)
         except Exception as exc:
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
             await self.reply(delegation_id, created, '今の頼みはうまく受け取れなかった。もう一度言ってほしい。')
@@ -349,7 +375,7 @@ class Router:
         said = [t['text'].strip() for t in turns if t['role'] == 'user']
         if not said:
             said = [next((t['text'].strip() for t in reversed(self.dialogue.history) if t['role'] == 'user'), '')]
-        words = chr(10).join(said)[-REQUEST_CHARS:]
+        words = chr(10).join(said)
         asked = next((t['text'].strip() for t in reversed(turns) if t['role'] == 'assistant'), '')
         if self.last_words and asked and len(words) <= ANSWER_CHARS and ASKING.search(asked[-60:]):
             return ('頼み: ' + self.last_words[-1200:] + chr(10) + 'ダンの聞き返し: ' + asked[-200:] + chr(10) + '本人の答え: ' + words)
@@ -574,7 +600,10 @@ class Router:
         try: jobs = list_owned(self.user_id, self.room_id)
         except Exception: jobs = []
         began = getattr(self.dialogue, 'began_iso', '')
-        for job in jobs[:4]:
+        for job in jobs:
+            session = (job.get('draft_context') or {}).get('session')
+            if session and session != self.session_id:
+                continue
             if (job.get('created_at') or '') < began and job['state'] in ('completed', 'failed', 'cancelled'):
                 continue
             label = spoken_title(job) or self.jobs.get(job['id']) or job_label(job)
@@ -593,7 +622,7 @@ class Router:
                 lines.append(f'作業「{label}」は本人の承認を待っている: {str((job.get("confirmation") or {}).get("summary") or "")[:200]}')
             elif job['state'] == 'completed':
                 from app.services.voice_plain import plain_text
-                lines.append(f'作業「{label}」は終わった: {plain_text(str(job.get("result") or "")).replace(chr(10), " ")[:1200]}')
+                lines.append(f'作業「{label}」から届いた結果: {plain_text(str(job.get("result") or "")).replace(chr(10), " ")[:1200]}')
             else:
                 lines.append(f'作業「{label}」は{words}: {str(job.get("error") or "")[:120]}')
         for label, began_at in list(self.answering.values()):
@@ -637,15 +666,15 @@ class Router:
             return await self.reply(delegation_id, created, 'この通話には画面がついていないので、出せない。')
         out = await self.stage.show_page(target)
         if out.get('shown'):
-            return await self.reply(delegation_id, created, f'画面に「{out.get("caption") or target}」を出した。')
+            name = out.get('caption') or target
+            if out.get('displayed') is False:
+                return await self.reply(delegation_id, created, f'「{name}」の表示を頼んだ。端末で開いたかは未確認。')
+            return await self.reply(delegation_id, created, f'画面に「{name}」を出した。')
         return await self.luna(delegation_id, created)
 
     async def to_chat_dan(self, words, route, delegation_id, created, carried=''):
         label = label_of(words)
         target = work_room(self.dialogue, self.room_id)
-        if target != self.room_id:   # Dan knows, and can say, which work or room he took it to
-            title = await asyncio.to_thread(room_title, target)
-            if title: label = f'{label}（{title}で）'
         with prompt_store.observed_reads() as reads:
             draft = None
             if route in ('message', 'document', 'lookup', 'make', 'other'):
@@ -655,6 +684,8 @@ class Router:
                     str(self.session_id))
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
                                        **({'draft_context': draft} if draft else {}))
+        if out.get('no_request'):
+            return await self.reply(delegation_id, created, '', spoken=False)
         if not out.get('accepted'):
             self.record('route_job_refused', route=route)
             return await self.reply(delegation_id, created, f'「{label}」を始められなかった。{out.get("error") or ""}')
@@ -826,7 +857,7 @@ class Router:
             place = await asyncio.to_thread(screen_place, dialogue)
             said = (place + chr(10) if place else '') + turns_text(dialogue.history, 16000)
         given = [{'role': 'user', 'content': '通話のここまで（新しいものが下。最後の本人の言葉が今の頼み）:' + chr(10) + said
-                  + self.call_context(others) + extra + chr(10) * 2 + _PROMPTS['LUNA_RULES']()}]
+                  + self.call_context(others) + chr(10) + await asyncio.to_thread(self.status_text) + extra + chr(10) * 2 + _PROMPTS['LUNA_RULES']()}]
         sketch = getattr(dialogue, 'sketch', None)
         if sketch and sketch.frames:
             given[0]['content'] = [{'type': 'input_text', 'text': given[0]['content']}, *sketch.parts()]
@@ -884,6 +915,12 @@ class Router:
         found = [f'- 調べもの「{l.label}」: {l.answer[:400]}' for l in (call.lookups.values() if call else []) if l.answer]
         shown = [f'- {scene.get("caption") or ""}: {scene["page_url"]}' for scene in getattr(self.stage, 'scenes', None) or []
                  if str(scene.get('page_url') or '').startswith('http')]
+        results = getattr(self.stage, 'results', [])
+        if results:
+            from app.services import voice_viewport
+            displayed = voice_viewport.presented(self.room_id, self.session_id)
+            parts.append('この通話の作業が返した資料 ' + json.dumps(results, ensure_ascii=False)
+                         + ' ／ 端末が表示を確認できた資料 ' + str(displayed or '未確認'))
         if found or shown:
             parts.append('この通話で調べて分かったこと・本人の画面に出したページ（本人に聞き返さずに使う）:' + chr(10) + chr(10).join(found[-6:] + shown[-6:]))
         running = [w['label'] for w in self.running()] + list(others)
@@ -1038,6 +1075,8 @@ async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=Fal
 
 
 async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, internal_check=False, draft_context=None):
+    if not words.strip() or re.fullmatch(r'(?:[んうンウンー〜、。,.!！?？\s]|はい|ええ|おっけー|オッケー|なるほど)+', words, re.I):
+        return {'accepted': False, 'no_request': True, 'error': '作業の依頼はありません。'}
     from app.services import voice_editor
     from app.services.command_center import execute
     target = work_room(dialogue, room_id)   # the room on his screen when he said it; the call's room is where it reports

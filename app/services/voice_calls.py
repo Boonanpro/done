@@ -61,6 +61,12 @@ def active(room_id):
     return call if alive else None
 
 
+def is_chat_answer(text, answer_to=None):
+    # PC and mobile confirm cards send the same labelled reply. Other interactive
+    # replies carry an answer_to reference to the message that owns the question.
+    return bool(answer_to or re.match(r'^\s*(?:承認|やめる)[:：]', text or ''))
+
+
 def deliver(room_id, text, kind='chat'):
     """Hand what the owner sent to the call in this room. kind: 'chat' (typed into the room's chat) or 'touch' (pressed
     on the call's screen: a pin of a map, a photo card, a frame; 2026-11-12)."""

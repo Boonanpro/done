@@ -181,6 +181,7 @@ async def call_screen_image(room_id: str, filename: str, request: Request):
 
 
 class StageViewport(BaseModel):
+    presented: str | None = Field(default=None, max_length=2000)
     session_id: str = Field(max_length=100)
     client_id: str = Field(min_length=1, max_length=100)
     width: int = Field(ge=240, le=2560)

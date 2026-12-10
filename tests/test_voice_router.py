@@ -246,6 +246,7 @@ def test_nothing_else_in_the_plain_call_gives_the_speech_model_anything():
 @pytest.mark.asyncio
 async def test_the_time_of_day_is_a_tool_not_given(monkeypatch):
     r, sent = router_for(monkeypatch, 'clock')
+    r.dialogue.add('user', '今は何時？')
     try:
         await r.answer('d1', time.monotonic())
         assert re.search(r'今は\d+月\d+日（.曜日）の\d+時\d+分。', sent[-1]['content']) and sent[-1]['delegation_id'] == 'd1'
@@ -542,3 +543,52 @@ async def test_room_receives_spoken_request_with_card_context(monkeypatch, route
     assert requests == [(r.room_id, words, 'selected')]
     assert sent[-1]['type'] == 'session.thinking.append'
     await r.close()
+
+
+@pytest.mark.asyncio
+async def test_work_received_while_routing_stays_with_its_own_request(monkeypatch):
+    deciding = asyncio.Event()
+    resume = asyncio.Event()
+    requests = []
+    first = '昨日の録画から撮影用台本を作って。関係する映像もカットしてまとめて。'
+    second = '別件の動画の音量を確認して、公開設定を準備して。'
+    third = '合否両方の文面、画像とLPも見せて。'
+
+    class PausedJudge(Judge):
+        async def choose(self, state, questions, **kwargs):
+            if not deciding.is_set():
+                deciding.set()
+                await resume.wait()
+            return {'available': True, 'answers': {'route': answer('make', .99)}, 'elapsed_ms': 1}
+
+    async def submit(user, room, dialogue, words, **kwargs):
+        requests.append((words, dialogue.request_words))
+        return {'accepted': True, 'receipt': {'id': str(len(requests))}}
+
+    monkeypatch.setattr(voice_router, 'start_chat_dan', submit)
+    monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args: {'proposal': None})
+    r, sent, _ = router(monkeypatch, PausedJudge(), said=[first])
+    pending = asyncio.create_task(r.answer('first', time.monotonic()-3))
+    try:
+        await asyncio.wait_for(deciding.wait(), 3)
+        for text in (second, third):
+            r.dialogue.add('assistant', '確認するね。')
+            r.dialogue.add('user', text)
+            await r.answer(text[:2], time.monotonic()-3)
+        resume.set()
+        await pending
+        await r.answer('duplicate', time.monotonic()-3)
+        assert sorted(requests) == sorted((s, s) for s in (first, second, third))
+    finally:
+        resume.set()
+        await pending
+        await r.close()
+
+
+@pytest.mark.asyncio
+async def test_filler_is_not_an_instruction_to_create_work():
+    from app.services import voice_calls
+    assert voice_calls.is_chat_answer('承認: 別画面の予約')
+    assert not voice_calls.is_chat_answer('添付した資料を見て')
+    out = await voice_router.start_chat_dan('fixture', 'fixture', [], 'んうん')
+    assert not out['accepted'] and out['no_request']
