@@ -173,6 +173,19 @@ export function DraftVoiceControls({ body, onEdit, model, work, disabled = false
       fail(message);
     }
   }
+  // The native Home gesture can start one call once this room has mounted.
+  const startRef = useRef(start);
+  startRef.current = start;
+  useEffect(() => {
+    if (model !== 'gemini' || !work?.room || work.proposal || disabled || call.room) return;
+    const host = (window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }).ReactNativeWebView;
+    if (!host) return;
+    const begin = () => { if (!document.hidden) void startRef.current('gemini'); };
+    window.addEventListener('dan-start-gemini', begin, { once: true });
+    host.postMessage('dan-gemini-ready:' + window.location.href);
+    return () => window.removeEventListener('dan-start-gemini', begin);
+  }, [model, work?.room, work?.proposal, disabled, call.room]);
+
   const models: DraftVoice[] = model ? [model] : ['live', 'gemini'];
   return <div className="flex flex-wrap items-center gap-2">
     {models.map(provider => <button type="button" key={provider} disabled={disabled || !!active && active !== provider}

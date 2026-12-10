@@ -1649,7 +1649,7 @@ function AppMain() {
   const [collabRoom, setCollabRoom] = useState<{ id: string; title?: string } | null>(null);
   const [artifacts, setArtifacts] = useState<ChatArtifactResponse[]>([]);
   const [loadingArtifacts, setLoadingArtifacts] = useState(false);
-  const [artifactView, setArtifactView] = useState<{ title: string; url: string; shown?: string; editor?: boolean; fromCollab?: boolean } | null>(null);
+  const [artifactView, setArtifactView] = useState<{ title: string; url: string; shown?: string; editor?: boolean; homeVoice?: boolean; fromCollab?: boolean } | null>(null);
   const [notificationStatus, setNotificationStatus] = useState('Off');
   const [smsForwardingStatus, setSmsForwardingStatus] = useState('Off');
   // SMS も全部ダンに読ませるか（本人が選ぶ。オフが既定）
@@ -3020,7 +3020,7 @@ function AppMain() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'artifact') {
-        setScreen(artifactView?.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects');
+        setScreen(artifactView?.homeVoice ? 'projects' : artifactView?.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects');
         return true;
       }
       if (screen === 'collabChat') {
@@ -3038,7 +3038,7 @@ function AppMain() {
       return true;
     });
     return () => subscription.remove();
-  }, [currentProject, screen, artifactView?.fromCollab]);
+  }, [currentProject, screen, artifactView?.fromCollab, artifactView?.homeVoice]);
 
   async function handleLogin() {
     const cleanEmail = email.trim();
@@ -3979,7 +3979,7 @@ function AppMain() {
   }
 
   // アプリ内の画面にも入館証を渡し、同じアカウントで開く。
-  async function openSignedInView(path: string, title: string, editor = false) {
+  async function openSignedInView(path: string, title: string, mode?: 'editor' | 'home-voice') {
     const shown = `${API_BASE_URL}${path}`;
     let target = shown;
     if (token) {
@@ -3987,12 +3987,28 @@ function AppMain() {
       const refresh = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY).catch(() => null);
       target = (await signedInBrowserUrl(API_BASE_URL, fresh, refresh, path)) || shown;
     }
-    setArtifactView({ title, url: target, shown, editor, fromCollab: screen === 'collabChat' });
+    if (mode === 'home-voice') {
+      if (screenRef.current !== 'projects' || AppState.currentState !== 'active' || voiceRef.current.roomId) return;
+      if (target === shown) {
+        Alert.alert('Gemini 4 Live', ui('Could not open your signed-in call. Try again.', '通話画面にログインできませんでした。もう一度長押ししてください。'));
+        return;
+      }
+    }
+    setArtifactView({ title, url: target, shown, editor: mode === 'editor', homeVoice: mode === 'home-voice', fromCollab: screen === 'collabChat' });
     setScreen('artifact');
   }
 
+  function openGeminiCall(roomId: string, fromHome = false) {
+    if (voice.roomId) {
+      Alert.alert('Gemini 4 Live', ui('Finish the current call first.', '今の通話を終了してから長押ししてください。'));
+      return;
+    }
+    return openSignedInView('/voice-draft?room=' + encodeURIComponent(roomId) + '&model=gemini',
+      'Gemini 4 Live', fromHome ? 'home-voice' : undefined);
+  }
+
   function openEditor(url: string) {
-    return openSignedInView(editorPath(url), ui('Studio', '制作'), true);
+    return openSignedInView(editorPath(url), ui('Studio', '制作'), 'editor');
   }
 
   const openVoiceProposal = (id: string) => openSignedInView(
@@ -4132,7 +4148,8 @@ function AppMain() {
   if (screen === 'projects' || screen === 'collab') {
     const showUpdate = appUpdate.phase !== 'none';
     return <View style={{flex:1}}>{showUpdate ? <View style={{backgroundColor:'#fbfaf7'}}><AppUpdateBanner update={appUpdate} topInset={insets.top}/></View> : null}<DoneDashboard projects={projects} running={streamingProjects} loading={pullRefreshing || (loadingProjects && projects.length === 0)}
-      top={showUpdate ? 0 : insets.top} bottom={insets.bottom} onVoice={startHubVoice} onProject={id=>void handleSelectProject(id)}
+      top={showUpdate ? 0 : insets.top} bottom={insets.bottom} onVoice={startHubVoice}
+      onGeminiVoice={()=>{ if (hub?.room_id && token) void openGeminiCall(hub.room_id, true); }} onProject={id=>void handleSelectProject(id)}
       onNew={()=>void handleNewProject()} onSettings={()=>setScreen('settings')} tab={screen==='collab'?'collab':dashboardTab} onTab={tab=>{setDashboardTab(tab);setScreen('projects')}} collab={<CollabRoomsScreen request={collabRequest} topInset={0} onOpenRoom={room=>{setCollabRoom({id:room.id,title:room.title});setScreen('collabChat')}}/>}
       onMenu={item=>{const project=projects.find(x=>x.id===item.id);if(project)handleProjectLongPress(project)}}
       onRefresh={handleRefreshProjectList}
@@ -4318,7 +4335,7 @@ function AppMain() {
         {artifactView.editor ? null : (
         <View style={[styles.appBar, { paddingTop: insets.top + 8 }]}>
           <Pressable
-            onPress={() => setScreen(artifactView.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects')}
+            onPress={() => setScreen(artifactView.homeVoice ? 'projects' : artifactView.fromCollab ? 'collabChat' : currentProject ? 'chat' : 'projects')}
             hitSlop={10}
             style={({ pressed }) => [styles.appBarIconButton, pressed && styles.buttonPressed]}
           >
@@ -4342,7 +4359,7 @@ function AppMain() {
         </View>
         )}
         {artifactView.shown && isVoiceDraftUrl(artifactView.shown) ? (
-          <VoiceDraftView key={artifactView.url} entry={artifactView.url} page={artifactView.shown} />
+          <VoiceDraftView key={artifactView.url} entry={artifactView.url} page={artifactView.shown} startGemini={artifactView.homeVoice} />
         ) : <WebView
           source={{ uri: artifactView.url }}
           startInLoadingState
@@ -4751,7 +4768,7 @@ function AppMain() {
               Alert.alert(ui("Audio device","音声機器を選ぶ"), ui("Start a voice conversation in this room.","この部屋で会話を始めます。"), [
                 {text:ui("Phone / headphones","スマホ・イヤホン"),onPress:()=>voice.start(call)},
                 {text:ui("Pin","ピン"),onPress:()=>voice.start({...call,audioEndpoint:'pin'})},
-                {text:'Gemini 4 Live',onPress:()=>openSignedInView('/voice-draft?room='+encodeURIComponent(call.roomId)+'&model=gemini',ui('Room call','この部屋で通話'))},
+                {text:'Gemini 4 Live',onPress:()=>openGeminiCall(call.roomId)},
               ], {cancelable: true});
             }}
             accessibilityLabel={voice.roomId ? ui("Open call","通話画面を開く") : ui("Start call","通話を始める")} accessibilityRole="button"
