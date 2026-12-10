@@ -127,8 +127,8 @@ export default async function ArtifactsLayout({ children }: { children: React.Re
   // 公開済み編集の反映はここでは行わない。公開時に成果物ディレクトリへ焼き込まれた
   // release.gen.json を各成果物の server page が読み、EditableText が初回 HTML に
   // 描画する（lib/editable-release.ts）。配信ページに DOM 後書き換えは存在しない。
-  const requestHeaders = await headers();
-  const dedicatedArtifactSlug = artifactSlugFromServerHost(requestHeaders.get('host') || '', CUSTOM_DOMAIN_SLUG_MAP, process.env);
+  const dedicatedArtifactSlug = process.env.ARTIFACT_ONLY_SLUG?.trim() ||
+    artifactSlugFromServerHost((await headers()).get('host') || '', CUSTOM_DOMAIN_SLUG_MAP, process.env);
   // 開発サーバー（3001）だけが current.gen.ts を書く。本番ビルド・Vercel では空。
   const liveVersion = process.env.NODE_ENV === 'development' ? readLiveVersion() : '';
   return (

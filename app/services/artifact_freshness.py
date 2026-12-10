@@ -37,7 +37,9 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-ARTIFACTS_ROOT = PROJECT_ROOT / "frontend" / "src" / "app" / "artifacts"
+from app.paths import LIVE_ROOT
+
+ARTIFACTS_ROOT = Path(LIVE_ROOT) / "frontend" / "src" / "app" / "artifacts"
 
 # Not part of what the dedicated site renders: the artifact's own backend
 # (run by Dan Core), caches, and the release snapshot that the deploy itself
@@ -247,8 +249,10 @@ def reconcile_once(now: Optional[float] = None) -> list[str]:
         failed = _failed.get(artifact_id)
         if failed and failed[0] == current[0] and now - failed[1] < FAILURE_BACKOFF:
             continue
-        if row.get("status") == "failed":
-            _failed[artifact_id] = (current[0], now)
+        job = row.get("job_status") or {}
+        if row.get("status") == "failed" and job.get("attempted_fingerprint") == current[0]:
+            continue  # The explicit Publish action can retry an unchanged, failed input.
+        _failed[artifact_id] = (current[0], now)
         logger.info("[artifact-fresh] %s: files differ from the published copy, rebuilding", row["slug"])
         schedule_dedicated_deploy(artifact_id, str(row["created_by"]))
         return [artifact_id]

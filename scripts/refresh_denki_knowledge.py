@@ -457,10 +457,11 @@ def main():
             added_total += len(fresh)
             report.append((s["id"], len(fresh)))
 
-    doc["count"] = len(doc["articles"])
-    doc["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with open(INDEX_PATH, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    if added_total:
+        doc["count"] = len(doc["articles"])
+        doc["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(INDEX_PATH, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
     print(f"[{stamp}] 新着追加: {added_total} 件 / 総数 {doc['count']}")

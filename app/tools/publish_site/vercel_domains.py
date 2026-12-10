@@ -159,6 +159,36 @@ class VercelDomains:
         )
         return result.get("deployments", [])
 
+    @staticmethod
+    async def production_responds(shared_url: str) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.get(shared_url)
+                return response.status_code == 200 and "text/html" in response.headers.get("content-type", "")
+        except httpx.HTTPError:
+            return False
+
+    async def remove_superseded_production(self, project_id: str, previous_id: str, promoted_url: str) -> bool:
+        """Remove only the captured former production once the replacement owns production."""
+        import re
+        from urllib.parse import urlsplit
+
+        if not re.fullmatch(r"dpl_[a-zA-Z0-9]+", previous_id):
+            return False
+        project = await self.get_project(project_id)
+        current = (project.get("targets") or {}).get("production") or {}
+        if (not current.get("id") or current["id"] == previous_id
+                or current.get("url") != urlsplit(promoted_url).hostname):
+            return False
+        previous = await self._request("GET", f"/v13/deployments/{previous_id}", accept_404=True)
+        if not previous or previous.get("projectId") != project_id or previous.get("target") != "production":
+            return False
+        aliases = await self._request("GET", f"/v2/deployments/{previous_id}/aliases")
+        if aliases.get("aliases") != []:
+            return False
+        await self._request("DELETE", f"/v13/deployments/{previous_id}", accept_404=True)
+        return True
+
     async def assign_alias(self, deployment_id: str, alias: str) -> dict[str, Any]:
         """Assign a vercel.app alias to a deployment."""
         return await self._request(
