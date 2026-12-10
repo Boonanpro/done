@@ -192,7 +192,8 @@ async def get_website_id(domain: str) -> Optional[str]:
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
             wid = await _find_website_id(client, domain)
-            _WEBSITE_ID_CACHE[domain] = wid  # None もキャッシュ（未登録の連打防止）
+            if wid:
+                _WEBSITE_ID_CACHE[domain] = wid
             return wid
     except Exception as e:  # noqa: BLE001
         logger.warning("get_website_id error for %s: %s", domain, e)
@@ -238,7 +239,7 @@ async def fetch_stats(domain: str, *, days: int = 28) -> dict[str, Any]:
     start_ms = end_ms - days * 24 * 3600 * 1000
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-            wid = await _find_website_id(client, domain)
+            wid = await get_website_id(domain)
             if not wid:
                 return {
                     "configured": True,

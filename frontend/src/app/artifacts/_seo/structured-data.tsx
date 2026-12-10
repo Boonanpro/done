@@ -24,7 +24,7 @@ async function fetchSiteMeta(origin: string, host: string): Promise<SiteMeta | n
   try {
     const res = await fetch(
       `${origin}/api/v1/publish/site-meta?host=${encodeURIComponent(host)}`,
-      { next: { revalidate: 300 } },
+      process.env.ARTIFACT_ONLY_SLUG ? { cache: 'force-cache' } : { next: { revalidate: 300 } },
     );
     if (!res.ok) return null;
     const json = (await res.json()) as { meta?: SiteMeta | null };
@@ -35,12 +35,12 @@ async function fetchSiteMeta(origin: string, host: string): Promise<SiteMeta | n
 }
 
 export async function ArtifactStructuredData() {
-  const h = await headers();
-  const rawHost = h.get('host') || '';
+  const h = process.env.ARTIFACT_ONLY_SLUG ? null : await headers();
+  const rawHost = h ? h.get('host') || '' : process.env.DAN_SITE_DOMAIN || '';
   const host = rawHost.split(':')[0].toLowerCase();
   if (!isPublicCustomDomainHost(host)) return null;
 
-  const proto = h.get('x-forwarded-proto') || 'https';
+  const proto = h?.get('x-forwarded-proto') || 'https';
   const origin = `${proto}://${rawHost}`;
   const meta = await fetchSiteMeta(origin, host);
 
@@ -57,7 +57,7 @@ export async function ArtifactStructuredData() {
   return (
     <script
       type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
     />
   );
 }

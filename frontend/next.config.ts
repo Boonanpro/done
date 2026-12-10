@@ -24,6 +24,8 @@ const ASSET_VERSION =
     process.env.NEXT_PUBLIC_ASSET_VERSION ||
     `dev`) + `-${Date.now()}`;
 
+const siteSlug = process.env.ARTIFACT_ONLY_SLUG?.trim();
+
 const nextConfig: NextConfig = {
   // 本番ビルド(ダッシュボード, 3000)と開発サーバー(成果物プレビュー, 3001)を同じ
   // リポジトリで同時に動かすため、出力先を分ける。既定 .next は dev 用。
@@ -71,6 +73,8 @@ const nextConfig: NextConfig = {
     proxyClientMaxBodySize: process.env.ARTIFACT_ONLY_SLUG ? '1mb' : '550mb',
   },
   env: {
+    DAN_SITE_DOMAIN: process.env.DAN_SITE_DOMAIN || '',
+    DAN_SITE_DOMAINS: process.env.DAN_SITE_DOMAINS || '',
     NEXT_PUBLIC_ASSET_VERSION: ASSET_VERSION,
     NEXT_PUBLIC_ARTIFACT_ROUTING_DOMAINS: JSON.stringify(publicArtifactRoutingDomains(CUSTOM_DOMAIN_SLUG_MAP, process.env)),
   },
@@ -83,6 +87,13 @@ const nextConfig: NextConfig = {
     ],
     contentSecurityPolicy:
       "default-src 'self'; script-src 'none'; sandbox;",
+  },
+  async redirects() {
+    if (!siteSlug) return [];
+    return [
+      { source: `/artifacts/${siteSlug}`, destination: '/', permanent: true },
+      { source: `/artifacts/${siteSlug}/:path((?!.*\\.[a-zA-Z0-9]+$).+)`, destination: '/:path', permanent: true },
+    ];
   },
   async headers() {
     // ダンが生成するサイトやツール、そのアセット（画像/動画等）すべてを
@@ -279,6 +290,10 @@ const nextConfig: NextConfig = {
         source: '/kikkawa-tokuso/:path*',
         destination: '/artifacts/kittoku/:path*',
       },
+      ...(siteSlug ? [
+        { source: '/', destination: `/artifacts/${siteSlug}` },
+        { source: '/manifest.webmanifest', destination: `/artifacts/${siteSlug}/manifest.webmanifest` },
+      ] : []),
       // 専用配信プロジェクト（1 プロジェクト = 1 成果物）の子ページ。
       //
       // middleware は `/` だけを成果物直下へ rewrite し、サブパスは

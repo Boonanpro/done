@@ -14,12 +14,17 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from app.config import settings
+from app.paths import LIVE_ROOT
+from app.services.file_lock import lock as file_lock
+from app.services.artifact_site_bundle import bundle_digest, stage_site
 from app.services.supabase_client import get_supabase_client
 
 logger = logging.getLogger(__name__)
@@ -243,7 +248,7 @@ class ArtifactPublicationService:
         # ディレクトリ名として安全な slug だけを受け付ける（パストラバーサル防止）。
         if not slug or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
             return None
-        artifact_dir = FRONTEND_ROOT / "src" / "app" / "artifacts" / slug
+        artifact_dir = Path(LIVE_ROOT) / "frontend/src/app/artifacts" / slug
         if not artifact_dir.is_dir():
             return None
         result = (
@@ -283,39 +288,30 @@ class ArtifactPublicationService:
         # threading.Lock を event loop を塞がずに獲得する（デプロイは分単位）。
         await asyncio.to_thread(serial_lock.acquire)
         try:
-            return await self._deploy_dedicated_release_locked(artifact, user_id=user_id)
+            lock_dir = Path(LIVE_ROOT) / ".tmp" / "artifact-publication-locks"
+            lock_dir.mkdir(parents=True, exist_ok=True)
+            from uuid import UUID
+            with (lock_dir / f"{UUID(artifact_id)}.lock").open("a+b") as stream:
+                await asyncio.to_thread(_acquire_publication_lock, stream.fileno())
+                with tempfile.TemporaryDirectory(prefix="dan-site-") as directory:
+                    try:
+                        return await self._deploy_dedicated_release_locked(artifact, Path(directory), user_id=user_id)
+                    except Exception as exc:
+                        row = self.latest(artifact_id)
+                        if row and row.get("status") == "deploying":
+                            self.mark_failed(artifact_id, str(exc))
+                        raise
         finally:
             serial_lock.release()
 
-    async def _deploy_dedicated_release_locked(self, artifact: dict[str, Any], *, user_id: Optional[str] = None) -> dict[str, Any]:
+    async def _deploy_dedicated_release_locked(self, artifact: dict[str, Any], directory: Path, *, user_id: Optional[str] = None) -> dict[str, Any]:
         artifact_id = str(artifact["id"])
         release = await self.provision_dedicated_project(artifact, user_id=user_id)
         project_id = str(release["deployment_project"])
         from app.tools.publish_site.vercel_domains import VercelError, get_vercel
 
         vercel = await get_vercel(user_id)
-        # Every dedicated site must be able to read published revisions without
-        # a tunnel to DAN. These are public Supabase browser credentials; the
-        # database policy exposes only completed releases. Existing projects
-        # receive them lazily on their next deployment as well.
-        for key, value in (
-            ("NEXT_PUBLIC_SUPABASE_URL", settings.SUPABASE_URL),
-            ("NEXT_PUBLIC_SUPABASE_ANON_KEY", settings.SUPABASE_KEY),
-        ):
-            try:
-                await vercel.create_project_environment_variable(project_id, key=key, value=value)
-            except VercelError as exc:
-                if exc.status not in (400, 409) or "ENV_CONFLICT" not in str(exc):
-                    raise
-        # Tools inside a dedicated site talk to DAN through /api/*, which is
-        # rewritten to these addresses when the site is built.  They are
-        # upserted, not created: the quick tunnel hostname changes on every PC
-        # reboot, so a create-only call would pin every published tool to a dead
-        # address until someone noticed by hand.
-        for key, value in public_backend_urls().items():
-            await vercel.create_project_environment_variable(
-                project_id, key=key, value=value, upsert=True
-            )
+        backends = public_backend_urls()
         # Older saved Vercel credentials may contain a token but no team ID.
         # The project itself still belongs to DAN's configured Vercel team, so
         # retain the process-level team fallback instead of overwriting it with
@@ -345,12 +341,54 @@ class ArtifactPublicationService:
                 "NEXT_PUBLIC_SUPABASE_ANON_KEY": settings.SUPABASE_KEY,
             }
         )
-        self.mark_deploying(artifact_id)
-        cmd = [VERCEL, "deploy", "--prod", "--yes", "--force", "--skip-domain"]
+        slug = str(artifact["slug"])
+        domains = await vercel.list_project_domains(project_id)
+        public_domains = sorted(d["name"] for d in domains if not d.get("redirect") and not d["name"].endswith(".vercel.app"))
+        primary = str(artifact.get("custom_domain") or "")
+        if primary not in public_domains:
+            primary = min(public_domains, key=lambda host: (host.startswith("www."), len(host), host), default="")
+        await asyncio.to_thread(stage_site, FRONTEND_ROOT, slug, directory, Path(LIVE_ROOT) / "frontend")
+        config = {"domain": primary, "domains": public_domains, "backends": backends,
+                  "supabase_url": settings.SUPABASE_URL, "supabase_anon": settings.SUPABASE_KEY}
+        digest = await asyncio.to_thread(bundle_digest, directory, json.dumps(config, sort_keys=True))
+        job = release.get("job_status") or {}
+        if release.get("status") in {"shared", "live"} and release.get("shared_url") and job.get("bundle_digest") == digest:
+            if built_from and job.get("source_fingerprint") != built_from[0]:
+                self.supabase.table(self.table).update({"job_status": {**job, "source_fingerprint": built_from[0]}}).eq("id", release["id"]).execute()
+            return release
+        # Every dedicated site must be able to read published revisions without
+        # a tunnel to DAN. These are public Supabase browser credentials; the
+        # database policy exposes only completed releases. Existing projects
+        # receive them lazily on their next deployment as well.
+        for key, value in (
+            ("NEXT_PUBLIC_SUPABASE_URL", settings.SUPABASE_URL),
+            ("NEXT_PUBLIC_SUPABASE_ANON_KEY", settings.SUPABASE_KEY),
+        ):
+            try:
+                await vercel.create_project_environment_variable(project_id, key=key, value=value)
+            except VercelError as exc:
+                if exc.status not in (400, 409) or "ENV_CONFLICT" not in str(exc):
+                    raise
+        # Tools inside a dedicated site talk to DAN through /api/*, which is
+        # rewritten to these addresses when the site is built.  They are
+        # upserted, not created: the quick tunnel hostname changes on every PC
+        # reboot, so a create-only call would pin every published tool to a dead
+        # address until someone noticed by hand.
+        for key, value in backends.items():
+            await vercel.create_project_environment_variable(
+                project_id, key=key, value=value, upsert=True
+            )
+        self.mark_deploying(artifact_id, built_from[0] if built_from else None)
+        project_before = await vercel.get_project(project_id)
+        previous_id = ((project_before.get("targets") or {}).get("production") or {}).get("id")
+        cmd = [VERCEL, "deploy", "--prod", "--yes", "--skip-domain",
+               "--build-env", f"ARTIFACT_ONLY_SLUG={slug}"]
+        if primary:
+            cmd += ["--build-env", f"DAN_SITE_DOMAIN={primary}", "--build-env", "DAN_SITE_DOMAINS=" + ",".join(public_domains)]
         proc = await asyncio.to_thread(
             subprocess.run,
             cmd,
-            cwd=str(FRONTEND_ROOT),
+            cwd=str(directory),
             env=env,
             text=True,
             encoding="utf-8",
@@ -374,7 +412,7 @@ class ArtifactPublicationService:
         promote = await asyncio.to_thread(
             subprocess.run,
             [VERCEL, "promote", deployment_url, "--yes"],
-            cwd=str(FRONTEND_ROOT),
+            cwd=str(directory),
             env=env,
             text=True,
             encoding="utf-8",
@@ -431,6 +469,7 @@ class ArtifactPublicationService:
                     "last_error": None,
                     "job_status": {
                         "phase": "promoted",
+                        "bundle_digest": digest,
                         "deployment_url": deployment_url,
                         "promoted_at": now,
                         **({"source_fingerprint": built_from[0]} if built_from else {}),
@@ -440,6 +479,11 @@ class ArtifactPublicationService:
             .eq("id", release["id"])
             .execute()
         )
+        if previous_id and result.data and await vercel.production_responds(shared_url):
+            try:
+                await vercel.remove_superseded_production(project_id, previous_id, deployment_url)
+            except Exception as exc:
+                logger.warning("could not retire prior deployment for %s: %s", slug, exc)
         return result.data[0] if result.data else {**release, "shared_url": shared_url}
 
     def mark_shared(self, artifact_id: str, shared_url: str) -> Optional[dict[str, Any]]:
@@ -461,7 +505,7 @@ class ArtifactPublicationService:
         )
         return result.data[0] if result.data else None
 
-    def mark_deploying(self, artifact_id: str) -> Optional[dict[str, Any]]:
+    def mark_deploying(self, artifact_id: str, fingerprint: Optional[str] = None) -> Optional[dict[str, Any]]:
         release = self.ensure_draft_release(artifact_id)
         now = datetime.now(timezone.utc).isoformat()
         result = (
@@ -470,7 +514,8 @@ class ArtifactPublicationService:
                 {
                     "status": "deploying",
                     "last_error": None,
-                    "job_status": {"phase": "deploying", "started_at": now},
+                    "job_status": {**(release.get("job_status") or {}), "phase": "deploying", "started_at": now,
+                                   "attempted_fingerprint": fingerprint},
                 }
             )
             .eq("id", release["id"])
@@ -487,7 +532,7 @@ class ArtifactPublicationService:
                 {
                     "status": "failed",
                     "last_error": message[-1500:],
-                    "job_status": {"phase": "failed", "failed_at": now},
+                    "job_status": {**(release.get("job_status") or {}), "phase": "failed", "failed_at": now},
                 }
             )
             .eq("id", release["id"])
@@ -508,6 +553,18 @@ _DEPLOY_COALESCE: dict[str, dict[str, bool]] = {}
 # でも並走すると衝突して exit 1 になる。同じ artifact の並走（古いビルドが新しい
 # ビルドの後に promote される競合）も、この 1 本で同時に防ぐ。
 _DEPLOY_SERIAL_LOCK = threading.Lock()
+
+
+def _acquire_publication_lock(fd: int) -> None:
+    deadline = time.monotonic() + 2100
+    while True:
+        try:
+            file_lock(fd, True)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Another publication is still running")
+            time.sleep(1)
 
 
 def _deploy_serial_lock(artifact_id: str) -> threading.Lock:
