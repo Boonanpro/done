@@ -2445,7 +2445,9 @@ async def send_dan_message_stream(
             # Dan is one person: while the owner is on a call with Dan in this room, what they send here goes to the Dan on
             # the call (voice_calls), and no chat Dan starts beside it (owner, 2026-10-01).
             _voice_call = None
-            if request.session_id:
+            # Card responses belong to the chat workflow which issued the card.
+            from app.services.voice_calls import is_chat_answer
+            if request.session_id and not is_chat_answer(request.content, request.answer_to):
                 try:
                     from app.services import voice_calls
                     _voice_call = voice_calls.active(request.session_id)

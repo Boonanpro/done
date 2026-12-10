@@ -91,7 +91,7 @@ def job_said(kind, title, text):
     (「作業「はい、押したよ」」 was the owner's reply used as a name, 11/7)."""
     body = plain_text(text)
     named = f'「{title}」' if title else '頼まれた作業'
-    head = {'result': f'{named}が終わった。', 'error': f'{named}で問題が起きた。',
+    head = {'result': f'「{title}」の結果。' if title else '作業結果。', 'error': f'{named}で問題が起きた。',
             'confirmation': f'{named}から確認したいことがある。'}[kind]
     first = ''.join(re.split(r'(?<=[。！？!?])', body.replace(chr(10), ' '), maxsplit=2)[:2])
     return {'result': 'result', 'error': 'problem', 'confirmation': 'question'}[kind], head + first[:COMMENTARY_CHARS - len(head)]

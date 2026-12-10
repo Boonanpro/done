@@ -184,15 +184,21 @@ def test_summary_retains_early_decisions_after_recent_context_rotates():
     assert d.history[0]['text'] == '32GBでお願い'
 
 
-def test_session_configuration_contains_both_consultation_rules(monkeypatch):
+@pytest.mark.parametrize("routed", [False, True])
+def test_session_configuration_uses_the_current_voice_and_delegation_rules(monkeypatch, routed):
     from app.services import voice_live as L
     monkeypatch.setattr(R, 'catalog', lambda: '')
     monkeypatch.setattr(R, 'remembered', lambda: '')
     monkeypatch.setattr(R, 'tools', lambda: [])
+    monkeypatch.setenv('DAN_VOICE_ROUTER', '1' if routed else '0')
+    monkeypatch.setenv('DAN_VOICE_BACKGROUND', '1')
     config = L.session_config()
-    assert 'その一点だけ' in config['instructions']
-    assert 'その一点だけ' in config['delegation']['responses']['instructions']
-    assert config['delegation']['type'] == 'responses'
+    from app.services import voice_plain, voice_router
+    assert voice_plain.instructions() in config['instructions']
+    backend = config['_backend'] if routed else config['delegation']['responses']
+    assert R.instructions_text() in backend['instructions']
+    if routed:
+        assert config['delegation'] == voice_router.session_delegation()
 
 
 @pytest.mark.asyncio
@@ -455,7 +461,7 @@ async def test_bad_extraction_preserves_original_and_never_manufactures_approval
     monkeypatch.setattr(command_center,'execute',execute)
     await S.after_call('u','r',[{'role':'user','text':'予算は20万円まで。まだ買わないで。'}],'now')
     assert len(calls)==1 and calls[0]['action']=='work'
-    assert set(calls[0])=={'action','task','engine','model'} and calls[0]['engine']=='make'   # chat Dan on the room's model
+    assert set(calls[0])=={'action','task','engine'} and calls[0]['engine']=='make'   # chat Dan on the room's model
     assert '未完了の依頼があれば' in calls[0]['task']
     state=json.loads(next(tmp_path.rglob('*.json')).read_text())
     assert state['turns'][0]['text'].endswith('まだ買わないで。')
@@ -472,7 +478,7 @@ async def test_left_over_goes_to_the_calls_running_work(monkeypatch,tmp_path):
     monkeypatch.setattr(inbox,'_env',lambda:None)
     class Model:
         def start(self,*a): pass
-        async def step(self): return {'text':json.dumps({'left':[{'task':'振込の状況を確認して報告する'}],'decisions':[]})}
+        async def step(self): return {'text':json.dumps({'target_job_id':'j1','left':[{'task':'振込の状況を確認して報告する'}]})}
     monkeypatch.setattr(api_job_providers,'make',lambda *a:Model())
     updates, created = [], []
     monkeypatch.setattr(command_job_state,'control',lambda job,user,room,action,text='':updates.append((job,action,text)))

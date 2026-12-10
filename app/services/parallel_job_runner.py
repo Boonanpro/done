@@ -189,6 +189,12 @@ async def deliver(job_id, text):
             await inbox.say(s['user_id'], s['room_id'], str(text).strip())
         return None
     if voice_calls.active(s['room_id']):
+        if s.get('from_call') and text.strip() and not is_silent_reply(text):
+            from app.services.chat_service import ChatService
+            from uuid import NAMESPACE_URL, uuid5
+            message_id = str(uuid5(NAMESPACE_URL, f"dan:call-result:{job_id}:{s.get('applied_revision', 0)}"))
+            await ChatService().send_message(s['room_id'], s['user_id'], text, sender_type='ai', message_id=message_id)
+            state.change(job_id, lambda x: x.update(delivered_revision=revision, report_message_id=message_id))
         return None
     await ensure_named(job_id)
     s = state.read(job_id)

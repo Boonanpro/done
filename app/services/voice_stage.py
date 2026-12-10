@@ -535,6 +535,7 @@ class Stage:
         self._media_mark = None
         self._read_back_at = -1e9   # when the server itself last read the draft back
         self.scenes = []
+        self.results = []  # delivered links available for the duration of this call
         self.pending_chars, self.user_pending = 0, False
         self._fresh = []             # (role, words) since the last decision: what the model judges on
         self._owner_asked = False    # the owner spoke since the last scene: a new scene is a real change of topic, not a flip
@@ -554,7 +555,7 @@ class Stage:
         return {'room_id': self.room_id, 'session_id': self.session_id, 'version': self.version, 'caption': self.caption,
                 'program': self.program, 'html': self.html, 'image': self.image, 'page_url': self.page_url, 'frame': self.frame, 'card': self.card,
                 'doc': self.doc, 'media': self.media, 'cue': self.cue, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
-                'active': active, 'scenes': len(self.scenes)}
+                'active': active, 'scenes': len(self.scenes), 'results': self.results}
 
     def write(self, active=True):
         try:
@@ -785,10 +786,14 @@ class Stage:
         caption = (str(note or '').strip() or title or target)[:40]
         own = frame_path(target)
         if own:
-            self._apply(caption, frame=own)
+            if self.frame != own:
+                self._apply(caption, frame=own)
             self._last_replace = time.monotonic()
             self.record('stage_page', elapsed_ms=round((time.monotonic() - started) * 1000), version=self.version, live=True)
-            return {'shown': True, 'caption': caption, 'url': own, 'note': '本人の通話画面にその画面そのものが開いた（本人が押して操作もできる）。「出しました」とだけ。'}
+            from app.services import voice_screen, voice_viewport
+            confirmed = voice_viewport.presented(self.room_id, self.session_id) == own or bool(voice_screen.current(self))
+            return {'shown': True, 'caption': caption, 'url': own,
+                    'displayed': confirmed}
         refused = getattr(self, '_refused', {})
         key = target + chr(10) + ' '.join(str(conditions or '').split())   # the owner may change the conditions: then it is judged again
         if key in refused:
@@ -1525,9 +1530,14 @@ def frame_path(target):
     from urllib.parse import urlparse
     parsed = urlparse(str(target or ''))
     hosts = {urlparse(screens_base()).netloc, urlparse(os.environ.get('DAN_PUBLIC_ORIGIN') or 'https://dan.paina.info').netloc}
+    if parsed.scheme and (not parsed.netloc or parsed.scheme not in ('https', 'http')): return ''
     if parsed.netloc and parsed.netloc not in hosts: return ''
     path = parsed.path or ''
     if path.startswith('/artifacts/'): path = '/preview/' + path[len('/artifacts/'):]
+    if path == '/script-listen' and re.fullmatch(r'doc=[A-Za-z0-9_-]{1,200}', parsed.query):
+        return path + '?' + parsed.query
+    if re.fullmatch(r'/api/v1/files/[A-Za-z0-9_-][A-Za-z0-9._-]{0,190}\.(?:mp4|webm|mov|png|jpg|jpeg|webp|pdf)', path, re.I):
+        return path
     if not path.startswith(FRAME_PREFIXES) or '..' in path: return ''
     return path + (('?' + parsed.query) if parsed.query else '')
 
