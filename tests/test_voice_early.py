@@ -184,16 +184,21 @@ def test_summary_retains_early_decisions_after_recent_context_rotates():
     assert d.history[0]['text'] == '32GBでお願い'
 
 
-def test_session_configuration_uses_the_current_voice_and_delegation_rules(monkeypatch):
+@pytest.mark.parametrize("routed", [False, True])
+def test_session_configuration_uses_the_current_voice_and_delegation_rules(monkeypatch, routed):
     from app.services import voice_live as L
     monkeypatch.setattr(R, 'catalog', lambda: '')
     monkeypatch.setattr(R, 'remembered', lambda: '')
     monkeypatch.setattr(R, 'tools', lambda: [])
+    monkeypatch.setenv('DAN_VOICE_ROUTER', '1' if routed else '0')
+    monkeypatch.setenv('DAN_VOICE_BACKGROUND', '1')
     config = L.session_config()
     from app.services import voice_plain, voice_router
     assert voice_plain.instructions() in config['instructions']
-    assert R.instructions_text() in config['_backend']['instructions']
-    assert config['delegation'] == voice_router.session_delegation()
+    backend = config['_backend'] if routed else config['delegation']['responses']
+    assert R.instructions_text() in backend['instructions']
+    if routed:
+        assert config['delegation'] == voice_router.session_delegation()
 
 
 @pytest.mark.asyncio
