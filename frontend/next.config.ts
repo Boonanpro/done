@@ -73,6 +73,7 @@ const nextConfig: NextConfig = {
     proxyClientMaxBodySize: process.env.ARTIFACT_ONLY_SLUG ? '1mb' : '550mb',
   },
   env: {
+    NEXT_PUBLIC_DEDICATED_SITE: siteSlug || '',
     DAN_SITE_DOMAIN: process.env.DAN_SITE_DOMAIN || '',
     DAN_SITE_DOMAINS: process.env.DAN_SITE_DOMAINS || '',
     NEXT_PUBLIC_ASSET_VERSION: ASSET_VERSION,

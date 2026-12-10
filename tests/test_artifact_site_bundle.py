@@ -38,10 +38,15 @@ def test_stage_includes_only_the_site_and_its_inputs(tmp_path):
         return bundle_digest(out, "{}")
 
     first = stage("one")
+    assert not (tmp_path / "one/src/app/login").exists()
     (tmp_path / "public/artifacts/other/a.txt").write_text("another site's edit")
     assert stage("two") == first
     (tmp_path / "public/artifacts/first/a.txt").write_text("this site's edit")
     assert stage("three") != first
+    (tmp_path / "src/app/artifacts/first/page.tsx").write_text('<a href="/login"/>; fetch("/api/forms/send");')
+    stage("gated")
+    for route in ("login", "register"):
+        assert (tmp_path / "gated/src/app" / route / "page.tsx").is_file()
 
 
 @pytest.mark.asyncio

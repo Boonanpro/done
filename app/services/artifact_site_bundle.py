@@ -47,6 +47,9 @@ def stage_site(frontend: Path, slug: str, dest: Path, content: Path) -> None:
         f'@source "./artifacts/{slug}/**/*.{{ts,tsx,js,jsx,mdx}}";\n', encoding="utf-8")
     site_code = "\n".join(p.read_text(encoding="utf-8") for p in (dest / "src/app/artifacts" / slug).rglob("*")
                           if p.is_file() and p.suffix in _SOURCE)
+    if re.search(r"""['"`]/(?:login|register)(?:[/?#'"`]|$)""", site_code):
+        for route in ("login", "register"):
+            copy("src/app/" + route)
     for api in (content / "src/app/api").iterdir():
         if not api.is_dir():
             continue
