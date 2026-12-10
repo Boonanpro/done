@@ -42,7 +42,8 @@ _TOKEN_TTL_SEC = 12 * 3600
 
 # host -> website_id の解決結果を短期キャッシュ（タグ注入が毎リクエスト Umami を
 # 叩かないように）。website は公開時に一度作られたら不変なので長めで良い。
-_WEBSITE_ID_CACHE: dict[str, Optional[str]] = {}
+_WEBSITE_ID_CACHE: dict[str, str] = {}
+_DIRECTORY_VALID_UNTIL = 0.0
 
 _HTTP_TIMEOUT = 15.0
 
@@ -140,10 +141,13 @@ async def _find_website_id(client: httpx.AsyncClient, domain: str) -> Optional[s
     if r is None or r.status_code != 200:
         return None
     rows = r.json().get("data", [])
-    for w in rows:
-        if _norm_domain(w.get("domain", "")) == target:
-            return w.get("id")
-    return None
+    # One directory read answers lookups for all sites, including misses. Only
+    # reuse a complete first page; never infer a missing site from a partial list.
+    _WEBSITE_ID_CACHE.update({_norm_domain(w["domain"]): w["id"] for w in rows if w.get("id") and w.get("domain")})
+    global _DIRECTORY_VALID_UNTIL
+    if len(rows) < 200:
+        _DIRECTORY_VALID_UNTIL = time.monotonic() + 60
+    return next((w.get("id") for w in rows if _norm_domain(w.get("domain", "")) == target), None)
 
 
 async def ensure_website(domain: str, name: Optional[str] = None) -> Optional[str]:
@@ -189,6 +193,8 @@ async def get_website_id(domain: str) -> Optional[str]:
     domain = _norm_domain(domain)
     if domain in _WEBSITE_ID_CACHE:
         return _WEBSITE_ID_CACHE[domain]
+    if time.monotonic() < _DIRECTORY_VALID_UNTIL:
+        return None
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
             wid = await _find_website_id(client, domain)

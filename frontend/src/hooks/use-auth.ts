@@ -10,6 +10,11 @@ import { useAuthStore } from '@/stores/auth-store';
 import { refreshSession, SessionRefreshError } from '@/lib/session-refresh';
 import { api, ApiError, OWNER_USER_ID, recordLogoutReason, setImmediateToken, setStoredToken, type LoginRequest, type RegisterRequest } from '@/lib/api-client';
 
+function defaultHome(userId: string) {
+  if (process.env.NEXT_PUBLIC_DEDICATED_SITE) return '/';
+  return userId === OWNER_USER_ID ? '/chat' : '/collab';
+}
+
 /** Collect all collab guest tokens from localStorage */
 function collectGuestTokens(): string[] {
   if (typeof window === 'undefined') return [];
@@ -111,7 +116,7 @@ export function useAuth() {
         const userData = await api.auth.me();
         setUser(userData);
         // ログインを求めた画面（開発室など）から来たらそこへ戻す。無ければ持ち主は /chat、ほかは /collab
-        window.location.href = (userData.id === OWNER_USER_ID && safeRedirect(redirect)) || (userData.id === OWNER_USER_ID ? '/chat' : '/collab');
+        window.location.href = (userData.id === OWNER_USER_ID && safeRedirect(redirect)) || defaultHome(userData.id);
         return { success: true };
       } catch (error) {
         setLoading(false);
@@ -144,7 +149,7 @@ export function useAuth() {
         setToken(newToken);
         const userData = await api.auth.me();
         setUser(userData);
-        window.location.href = userData.id === OWNER_USER_ID ? '/chat' : '/collab';
+        window.location.href = defaultHome(userData.id);
         return { success: true };
       } catch (error) {
         setLoading(false);

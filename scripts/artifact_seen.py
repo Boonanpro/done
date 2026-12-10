@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 # 版の数え方は裏側と同じ関数を使う。app パッケージを読むと設定の読み込みが走るので、ファイルだけ読む。
 _spec = importlib.util.spec_from_file_location("dan_artifact_backends_tool", ROOT / "app" / "services" / "artifact_backends.py")
 artifact_backends = importlib.util.module_from_spec(_spec)
