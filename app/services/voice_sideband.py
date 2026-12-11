@@ -795,7 +795,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             from app.services import voice_plain
             plain = voice_plain.enabled()   # nothing is said into the call but facts (voice_plain)
             record('call_mode', plain=plain)
-            interruption = Interruption() if own and not plain and os.environ.get('DAN_VOICE_INTERRUPTION', '1') != '0' else None
+            interruption = Interruption() if own and not plain and os.environ.get('DAN_VOICE_INTERRUPTION', '0') == '1' else None
             # Additional requests after an accepted job have a server-owned path.
             if own and not plain and os.environ.get('DAN_VOICE_TURN_INTAKE', '1') != '0':
                 from app.services.voice_turn_intake import TurnIntake, dispatch_missing
