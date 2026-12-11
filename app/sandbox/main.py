@@ -50,6 +50,7 @@ from app.api.video_generation_routes import router as video_generation_router
 from app.api.inspector_routes import router as inspector_router
 from app.api.inspector_overrides_routes import router as inspector_overrides_router
 from app.api.voicelog_routes import router as voicelog_router
+from app.api.pinebuds_reading import router as pinebuds_reading_router
 from app.api.lifelog_routes import router as lifelog_router
 from app.api.pickup_routes import router as pickup_router
 from app.api.editor_assistant_routes import router as editor_assistant_router
@@ -214,6 +215,7 @@ app.include_router(video_generation_router, prefix="/api/v1")
 app.include_router(inspector_router, prefix="/api/v1")
 app.include_router(inspector_overrides_router, prefix="/api/v1")
 app.include_router(voicelog_router, prefix="/api/v1")
+app.include_router(pinebuds_reading_router, prefix="/api/v1")
 app.include_router(lifelog_router, prefix="/api/v1")
 app.include_router(pickup_router, prefix="/api/v1")
 app.include_router(editor_assistant_router, prefix="/api/v1")

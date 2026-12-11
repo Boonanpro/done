@@ -124,7 +124,7 @@ allprojects {
     require('../scripts/patch-webrtc-audio-processing.cjs').patch(root);
     const dest = path.join(root, 'android/app/src/main/java/app/done/dan/voice');
     fs.mkdirSync(dest, {recursive: true});
-    for (const file of ['DanVoiceShortcutActivity.kt','DanVoiceCallModule.kt','DanVoiceCallService.kt','DanPcmQueue.java','DanExternalAudio.java','DanWebRtcAudio.kt','DanAudioLease.java','DanQuietSpeechLift.java','DanQuietSpeechProcessing.java','DanSpeechTurn.java','DanPinBle.java','DanPinSelfTest.kt','DanPinLink.kt','DanPinWake.java','DanPinPresenceService.kt','DanPinLifelog.java','DanPhoneLifelog.java','DanLifelogResume.kt','DanBudsCallCopy.java','DanRecordingGap.java']) fs.copyFileSync(path.join(root,'native/voice',file),path.join(dest,file));
+    for (const file of ['PineBudsReading.kt','DanVoiceShortcutActivity.kt','DanVoiceCallModule.kt','DanVoiceCallService.kt','DanPcmQueue.java','DanExternalAudio.java','DanWebRtcAudio.kt','DanAudioLease.java','DanQuietSpeechLift.java','DanQuietSpeechProcessing.java','DanSpeechTurn.java','DanPinBle.java','DanPinSelfTest.kt','DanPinLink.kt','DanPinWake.java','DanPinPresenceService.kt','DanPinLifelog.java','DanPhoneLifelog.java','DanLifelogResume.kt','DanBudsCallCopy.java','DanRecordingGap.java']) fs.copyFileSync(path.join(root,'native/voice',file),path.join(dest,file));
     const rtcDest = path.join(root, 'android/app/src/main/java/com/oney/WebRTCModule');
     fs.mkdirSync(rtcDest, {recursive: true});
     fs.copyFileSync(path.join(root,'native/voice/DanWebRtcAccess.java'),path.join(rtcDest,'DanWebRtcAccess.java'));

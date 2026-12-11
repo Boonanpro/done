@@ -155,14 +155,14 @@ public final class DanPhoneLifelog {
   }
 
   /** The earbuds as a call device (Bluetooth SCO), or null. */
-  private static AudioDeviceInfo budsLink(AudioManager am) {
+  static AudioDeviceInfo budsLink(AudioManager am) {
     if (Build.VERSION.SDK_INT < 31) return null;
     for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && isBuds(d)) return d;
     return null;
   }
 
   /** The earbuds' microphone as an input device (same address as the call device), or null. */
-  private static AudioDeviceInfo budsInput(AudioManager am, AudioDeviceInfo link) {
+  static AudioDeviceInfo budsInput(AudioManager am, AudioDeviceInfo link) {
     for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
       if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && (link == null || link.getAddress().equals(d.getAddress()))) return d;
     }
