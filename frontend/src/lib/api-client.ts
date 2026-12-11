@@ -806,7 +806,7 @@ async function request<T>(
         }
         // ログインページにリダイレクト（ブラウザ環境のみ）
         if (typeof window !== 'undefined') {
-          window.location.href = '/login';
+          window.location.href = window.location.pathname === '/call' ? '/login?redirect=/call' : '/login';
           // Let callers settle instead of leaving their loading states pending.
         }
       }

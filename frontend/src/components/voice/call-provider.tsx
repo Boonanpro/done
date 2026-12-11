@@ -15,7 +15,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 
 import { VoiceSession } from './voice-session';
 
-type CallOptions = { stageWidthClass?: string; chatTitle?: string };
+type CallOptions = { stageWidthClass?: string; chatTitle?: string; followRoomFocus?: boolean };
 type Msg =
   | { type: 'status'; room: string | null; from: string }
   | { type: 'ask-status'; from: string }
@@ -121,7 +121,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         <VoiceSession
           key={call.room}
           roomId={call.room}
-          focusRoomId={focusRoom}
+          focusRoomId={call.followRoomFocus === false ? call.room : focusRoom}
           chatTitle={call.chatTitle}
           stageWidthClass={call.stageWidthClass}
           onClose={() => setCall(null)}
