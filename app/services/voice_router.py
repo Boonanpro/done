@@ -477,7 +477,9 @@ class Router:
         route, probability, key, answer = route_choice(got['answers'], running, threshold)
         criterion = asked.get(key, {}).get('criteria', {}).get(answer, '')
         reason = f'選んだ基準の確率が{probability:.0%}で、採用する下限は{threshold:.0%}です。'
-        if key == 'route' and probability < threshold:
+        if route == 'other' and key.startswith('work_'):
+            reason = '複数の作業が訂正・停止の候補に当たり、依頼全体を判断役に渡しました。'
+        elif key == 'route' and probability < threshold:
             reason = f'行き先の確率が{probability:.0%}で下限の{threshold:.0%}に届かず、判断役に渡しました。'
         if route.startswith(NO_LOOK):
             reason += ' この行き先は通話の情報だけで答えるため、画面を使いません。'
