@@ -41,7 +41,7 @@ async def test_job_feed_speaks_results_at_once_and_pushes_nothing_else(monkeypat
     monkeypatch.setenv('DAN_VOICE_PLAIN', '0')   # the earlier call: material as thinking, then a cue
     sent, jobs = [], []
     async def send(event): sent.append(event)
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r: [dict(j) for j in jobs])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r, *scope: [dict(j) for j in jobs])
     monkeypatch.setattr(S, 'FEED_SECONDS', .01)
     feed = asyncio.create_task(S.job_feed(send, 'u', 'room', lambda *a, **k: None, '2026-09-22T03:00:00+00:00'))
     try:
@@ -64,7 +64,7 @@ async def test_job_feed_ignores_work_finished_before_the_call(monkeypatch):
     sent = []
     async def send(event): sent.append(event)
     old = {'id': 'job-0', 'task': '昔の作業', 'state': 'completed', 'seq': 1, 'created_at': '2026-09-21T00:00:00+00:00', 'events': [{'seq': 1, 'kind': 'result', 'text': '済み'}]}
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r: [old])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r, *scope: [old])
     monkeypatch.setattr(S, 'FEED_SECONDS', .01)
     feed = asyncio.create_task(S.job_feed(send, 'u', 'room', lambda *a, **k: None, '2026-09-22T03:00:00+00:00'))
     await asyncio.sleep(.05); feed.cancel()
@@ -109,7 +109,7 @@ async def test_what_the_call_left_undone_becomes_work_reported_in_the_room(monke
     started = []
     async def execute(spec, room_id, user_id): started.append((room_id, spec['task'])); return {'accepted': True}
     monkeypatch.setattr('app.services.command_center.execute', execute)
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r: [])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r, *scope: [])
     class Model:
         def start(self, *a): self.seen = a
         async def step(self): return {'text': '{"left": [{"task": "来週金曜の朝、新大阪→品川の新幹線の空きを確認する"}]}'}
@@ -156,7 +156,7 @@ async def test_result_waits_for_new_words_and_decision_then_is_delivered_once(mo
     job = {'id': 'job-1', 'task': '短くする', 'state': 'completed', 'seq': 1,
            'created_at': '2026-09-22T03:01:00+00:00',
            'events': [{'seq': 1, 'kind': 'result', 'text': '短くしました'}]}
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r: [job])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r, *scope: [job])
     monkeypatch.setattr(S, 'FEED_SECONDS', .01)
     feed = asyncio.create_task(S.job_feed(send, 'u', 'room', lambda *a, **k: None,
                                         '2026-09-22T03:00:00+00:00', dialogue=d))
@@ -193,7 +193,7 @@ async def test_plain_call_is_given_the_result_as_a_fact_and_says_it_itself(monke
     monkeypatch.setenv('DAN_VOICE_PLAIN', '1')
     sent, jobs = [], []
     async def send(event): sent.append(event)
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r: [dict(j) for j in jobs])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda u, r, *scope: [dict(j) for j in jobs])
     monkeypatch.setattr(S, 'FEED_SECONDS', .01)
     feed = asyncio.create_task(S.job_feed(send, 'u', 'room', lambda *a, **k: None, '2026-09-22T03:00:00+00:00'))
     try:

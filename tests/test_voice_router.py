@@ -51,7 +51,7 @@ def router(monkeypatch, judge, *, jobs=(), backend=None, said=('尼崎駅の近�
     r = voice_router.Router('s', 'u', 'r', dialogue, send, lambda phase, **f: log.append((phase, f)), {}, backend=backend)
     r.judge = judge
     r.targets = {'X運用室': '/artifacts/x-operation'}
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room: list(jobs))
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room, *scope: list(jobs))
     return r, sent, log
 
 
@@ -364,7 +364,7 @@ async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(
         monkeypatch.setattr(S, name, idle if name.endswith('feed') else (lambda *a, **k: asyncio.sleep(0)))
     monkeypatch.setattr(voice_lookup, 'open_call', lambda *a, **k: SimpleNamespace(router=None, lookups={}, closed=False, close=lambda: None, user_id='u', room_id='r'))
     monkeypatch.setattr(voice_lookup, 'close_call', lambda call: None)
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room: [])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room, *scope: [])
     class Jev:
         def __init__(self, *a, **k): pass
         async def choose(self, state, questions, *, model="jev-latest"):

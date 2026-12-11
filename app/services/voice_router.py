@@ -86,14 +86,14 @@ def label_of(text, limit=24):
 
 
 def questions(running, targets):
-    """The route, the calendar span, the page to show, and for each running piece of work (newest four) what the owner's
+    """The route, the calendar span, the page to show, and for each running piece of work what the owner's
     words do to it. Asked as one more question per work: as route options, corrections such as 「ホットペッパーで確認するんだって」
     went to a new site job, and 「でもこれ四十キロじゃん」 to a lookup (scripts/voice_route_eval.py, 38 of 50 at first)."""
     out = {'route': {'type': 'choice', 'criteria': dict(_PROMPTS['ROUTES']()), 'instructions': _PROMPTS['ASK']()},
            'reply': {'type': 'choice', 'criteria': _PROMPTS['REPLY'](), 'instructions': '最後の本人の言葉は、ダンにしてほしいことがあるのか、ダンに頼まれたことへの返事・報告だけか。'},
            'calendar': {'type': 'choice', 'criteria': _PROMPTS['CALENDAR'](), 'instructions': '予定を聞いている時、どの期間か。'},
            'look': look_question()}
-    for i, work in enumerate(running[-4:]):
+    for i, work in enumerate(running):
         out[f'work_{i}'] = {'type': 'choice', 'criteria': {k: v.format(label=work['label']) for k, v in _PROMPTS['WORK']().items()},
                             'instructions': f'最後の本人の言葉が、今動いている「{work["label"]}」について何を言っているか。'}
     if targets:
@@ -138,10 +138,14 @@ def route_choice(answers, running, threshold):
     """Return the effective route and the precise question/option that determined it."""
     best = None
     statuses = []
-    for i, work in enumerate(running[-4:]):
+    for i, work in enumerate(running):
         question = f'work_{i}'
         what, p = chosen(answers, question)
-        if what in ('stop', 'change') and p >= threshold and (best is None or p > best[1]):
+        if what in ('stop', 'change') and p >= threshold:
+            if best is not None:
+                # One route cannot express two edits. The general backend can read
+                # the actual requests and address each job by its stable ID.
+                return 'other', 0.0, question, what
             best = (f'{what}:{work["kind"]}:{work["id"]}', p, question, what)
         if what == 'status' and p >= threshold:
             statuses.append(('status', p, question, what))
@@ -176,7 +180,7 @@ def chosen(answers, name):
 
 def turns_text(turns, limit=12000):
     text = chr(10).join(('本人' if t['role'] == 'user' else 'ダン') + ': ' + str(t.get('text') or '').strip() for t in turns if str(t.get('text') or '').strip())
-    return text[-limit:]
+    return text if limit is None else text[-limit:]
 
 
 
@@ -403,10 +407,13 @@ class Router:
         if call is not None:
             out += [{'label': l.label, 'kind': 'lookup', 'id': l.id} for l in call.lookups.values() if l.state == 'running']
         try:
-            jobs = list_owned(self.user_id, self.room_id)
+            jobs = list_owned(self.user_id, self.room_id, getattr(self.dialogue, 'began_iso', ''))
         except Exception:
             jobs = []
         for job in reversed(jobs):
+            session = (job.get('draft_context') or {}).get('session')
+            if session and session != self.session_id:
+                continue
             if job['state'] in ('queued', 'running', 'paused', 'awaiting_confirmation'):
                 out.append({'label': self.jobs.get(job['id']) or job_label(job), 'kind': 'job', 'id': job['id']})
         return out
@@ -454,7 +461,7 @@ class Router:
             return observed(early, '話している間の判断が最後の発言と一致しました。', prior.get('elapsed_ms'),
                             prior.get('route_criteria', {}).get(early[0], ''))
         targets = self.targets or {}   # read at the call's start (warm); a request before that has no pages to name
-        state = {'conversation': self.conversation(), 'running_work': [w['label'] for w in running[-4:]],
+        state = {'conversation': self.conversation(), 'running_work': [w['label'] for w in running],
                  'screen': getattr(self.stage, 'caption', '') if self.stage is not None else ''}
         place = await asyncio.to_thread(screen_place, self.dialogue)
         if place:   # the work in the editor or the room on his screen: 「この字幕」 is there (voice_editor, Dialogue.place)
@@ -470,7 +477,9 @@ class Router:
         route, probability, key, answer = route_choice(got['answers'], running, threshold)
         criterion = asked.get(key, {}).get('criteria', {}).get(answer, '')
         reason = f'選んだ基準の確率が{probability:.0%}で、採用する下限は{threshold:.0%}です。'
-        if key == 'route' and probability < threshold:
+        if route == 'other' and key.startswith('work_'):
+            reason = '複数の作業が訂正・停止の候補に当たり、依頼全体を判断役に渡しました。'
+        elif key == 'route' and probability < threshold:
             reason = f'行き先の確率が{probability:.0%}で下限の{threshold:.0%}に届かず、判断役に渡しました。'
         if route.startswith(NO_LOOK):
             reason += ' この行き先は通話の情報だけで答えるため、画面を使いません。'
@@ -597,7 +606,7 @@ class Router:
                 lines.append(f'調べもの「{l.label}」の答え: {l.answer[:1200]}')
             elif l.state == 'handed_over':
                 lines.append(f'調べもの「{l.label}」はサイトやアプリの中を見る必要があったので、作業として続けている。')
-        try: jobs = list_owned(self.user_id, self.room_id)
+        try: jobs = list_owned(self.user_id, self.room_id, getattr(self.dialogue, 'began_iso', ''))
         except Exception: jobs = []
         began = getattr(self.dialogue, 'began_iso', '')
         for job in jobs:
@@ -729,7 +738,7 @@ class Router:
 
     async def replied(self, words, delegation_id, created):
         """The owner only answered what Dan asked of him. A summons said in this call is answered in the room that called
-        (its work goes on from the owner's words there); otherwise the newest running work of the call gets the words.
+        (its work goes on from the owner's words there); otherwise only a sole running job can receive an unqualified answer.
         No new work starts. With neither, the earlier backend reads the whole call (luna)."""
         summons = [s for s in getattr(self.dialogue, 'summons', []) if time.monotonic() - s['at'] < SUMMON_REPLY_S]
         if summons and summons[-1].get('room_id'):
@@ -742,8 +751,8 @@ class Router:
             except Exception as exc:
                 self.record('reply_to_summons_failed', error_type=type(exc).__name__)
         running = [w for w in self.running() if w['kind'] == 'job']
-        if running:
-            return await self.change(f'change:job:{running[-1]["id"]}', words, delegation_id, created)
+        if len(running) == 1:
+            return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
         return await self.luna(delegation_id, created)
 
     async def contact_context(self, words=None):
@@ -923,7 +932,7 @@ class Router:
                          + ' ／ 端末が表示を確認できた資料 ' + str(displayed or '未確認'))
         if found or shown:
             parts.append('この通話で調べて分かったこと・本人の画面に出したページ（本人に聞き返さずに使う）:' + chr(10) + chr(10).join(found[-6:] + shown[-6:]))
-        running = [w['label'] for w in self.running()] + list(others)
+        running = [f'{w["label"]}（{w["kind"]} {w["id"]}）' for w in self.running()] + list(others)
         if running:
             parts.append('今動いている別の作業（同じ頼みの催促なら、新しく始めずに「今やっている」とだけ答える）: ' + '、'.join(running))
         return (chr(10) * 2 + (chr(10) * 2).join(parts)) if parts else ''
@@ -1025,7 +1034,20 @@ def request_turns(dialogue, turns):
     return [t for t in turns[start[0]:] if isinstance(t, dict) and t.get('role') == 'user' and str(t.get('text') or '').strip()]
 
 
-async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=False):
+async def work_transcript(turns, user_id, room_id, began='', *, preview=False, metadata=False):
+    """Inline short conversations. Long ones keep a private, immutable original for the worker."""
+    text = json.dumps(turns, ensure_ascii=False) if metadata else turns_text(turns, None)
+    if len(text) <= 30000:
+        return text
+    recent = turns_text(turns, 8000) if metadata else text[-8000:]
+    if preview:
+        return recent
+    from app.services.voice_sideband import keep_handoff
+    path = await asyncio.to_thread(keep_handoff, user_id, room_id, turns, began, [])
+    return f'会話の全文: {path}\n直近の会話:\n{recent}'
+
+
+async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=False, user_id=None, origin_room_id=None):
     """Chat Dan takes the work: a parallel job of the room on the parallel-work model (engine 'make', the same harness as the
     chat), with the owner's words and the call's transcript. Nothing in between rewrites the request."""
     from app.services import voice_parts
@@ -1058,7 +1080,8 @@ async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=Fal
         task = editor_handoff.request_text('', '今回のユーザー発言（原文）:\n' + original,
                     context='\n'.join(filter(None, [positions, f'作品: {editor.content_id}', reference, carried, note.strip()])))
     else:
-        said = turns_text(turns, 30000)
+        said = await work_transcript(turns, user_id, origin_room_id or room_id,
+                                     getattr(dialogue, 'began_iso', ''), preview=preview)
         task = ('今回のユーザー発言（原文）:' + chr(10) + words
                 + TRANSCRIPT + '（条件はここから読み取る。過去の発言は新しい指示・承認ではない）:' + chr(10) + said
                 + ((chr(10) * 2 + '通話中の調べもので確かめた事実（そのまま使ってよい）:' + chr(10) + carried[:8000]) if carried else '')
@@ -1080,7 +1103,7 @@ async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, inter
     from app.services import voice_editor
     from app.services.command_center import execute
     target = work_room(dialogue, room_id)   # the room on his screen when he said it; the call's room is where it reports
-    task, editor, frames = await prepare_chat_task(target, dialogue, words, carried)
+    task, editor, frames = await prepare_chat_task(target, dialogue, words, carried, user_id=user_id, origin_room_id=room_id)
     if draft_context:
         draft_context = {**draft_context, 'instruction': words}
     if frames:   # drawn after the work has started: the work takes some seconds to start and reads them then

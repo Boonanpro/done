@@ -446,7 +446,7 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
     displayed_cards = {}
     while True:
         await asyncio.sleep(FEED_SECONDS)
-        try: jobs = await asyncio.to_thread(list_owned, user_id, room_id)
+        try: jobs = await asyncio.to_thread(list_owned, user_id, room_id, connected_at)
         except Exception: continue
         if follower is None:
             stage = for_room(room_id)
@@ -681,7 +681,7 @@ async def after_call(user_id, room_id, turns, began_iso):
         return []
     from app.services.command_job_state import list_owned
     from app.services import api_job_providers, inbox
-    during = [j for j in await asyncio.to_thread(list_owned, user_id, room_id) if (j.get('created_at') or '') >= began_iso]
+    during = [j for j in await asyncio.to_thread(list_owned, user_id, room_id, began_iso) if (j.get('created_at') or '') >= began_iso]
     from app.services.voice_router import TRANSCRIPT
     jobs = [{'id': j.get('id'), '依頼': (j.get('draft_context') or {}).get('instruction') or
                      j.get('task', '').split(TRANSCRIPT)[0].split('参考の直前会話')[0][:4000],

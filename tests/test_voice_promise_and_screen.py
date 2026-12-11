@@ -20,7 +20,7 @@ from app.services.voice_sideband import Dialogue
 def router_on(monkeypatch):
     monkeypatch.setenv('DAN_VOICE_ROUTER', '1')
     monkeypatch.setenv('DAN_VOICE_PLAIN', '1')
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room: [])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room, *scope: [])
 
 
 MAIL_CALL = [('user', 'まろっぴゃくさんじゅうを買おうと思っているので、商品リンクもちゃんとつけてメールを作ってください、まだ送るなよ'),
@@ -43,18 +43,24 @@ def make(turns, quiet=3.0, delegated_after=False):
 
 
 @pytest.mark.asyncio
-async def test_a_promise_that_no_request_carried_is_routed_by_the_server():
+async def test_a_promise_that_no_request_carried_is_routed_by_the_server(monkeypatch):
     r, sent, log = make(MAIL_CALL)
     try:
         assert r.unrouted_promise() == 3
-        routed = []
+        requests = []
         async def route(): return 'message', '', '', .95, 150
-        async def luna(delegation_id, created, *, route): routed.append((delegation_id, r.last_words))
-        r.route, r.luna = route, luna
+        async def accept(params, room, user, **kwargs):
+            requests.append(params['task'].split(voice_router.TRANSCRIPT)[0])
+            return {'accepted': True, 'receipt': {'id': 'draft'}}
+        monkeypatch.setattr('app.services.command_center.execute', accept)
+        monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args: None)
+        monkeypatch.setattr('app.services.voice_editor.call_editor', lambda room: None)
+        r.route = route
         r.start_promised('promise')
-        await asyncio.sleep(.6)
-        assert routed and routed[0][0].startswith('auto-')
-        assert 'まろっぴゃくさんじゅう' in routed[0][1] and 'あるろっぴゃくさんじゅう' in routed[0][1]   # both of the owner's turns
+        await asyncio.wait_for(asyncio.gather(*r.tasks), timeout=2)
+        request, = requests
+        assert 'まろっぴゃくさんじゅう' in request and 'あるろっぴゃくさんじゅう' in request
+        assert 'まだ送るなよ' in request
         assert ('promise_unrouted', {'why': 'promise'}) in log
         assert r.unrouted_promise() is None   # read once
     finally:
