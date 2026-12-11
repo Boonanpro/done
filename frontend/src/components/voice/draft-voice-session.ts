@@ -56,7 +56,7 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   cleanup(() => { playout.port.close(); playout.disconnect(); gate.disconnect(); mic.disconnect();
     uplink.stream.getTracks().forEach(track => track.stop()); });
   if (provider === 'live') {
-    const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
+    const turn = await SpeechTurn.open(classifySpeech, state => playout.port.postMessage(state));
     cleanup(() => { turn.close(); });
     cleanup(await observeMicrophone(ctx, uplink.stream, packet => turn.push(packet)));
     signal.throwIfAborted();
@@ -165,7 +165,7 @@ export async function connectDraftVoice(provider: DraftVoice, hooks: Hooks) {
   signal.throwIfAborted();
   const client = new GoogleGenAI({ apiKey: info.token, httpOptions: { apiVersion: 'v1alpha' } });
   let listen = false;
-  const turn = new SpeechTurn(classifySpeech, state => {
+  const turn = await SpeechTurn.open(classifySpeech, state => {
     if (!listen || signal.aborted) return;
     playout.port.postMessage(state);
     if (state === 'start') {

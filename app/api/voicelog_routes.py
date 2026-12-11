@@ -388,6 +388,34 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
             close(pending_id, user.user_id)
 
 
+class PlaybackEntry(BaseModel):
+    at: int = Field(ge=0)
+    event: Literal['track', 'start', 'resume', 'pause', 'release', 'output', 'state', 'context',
+                   'processor', 'graph-error', 'silent-graph', 'playing', 'blocked', 'sample', 'end']
+    context: Literal['running', 'suspended', 'closed', 'interrupted']
+    path: Literal['graph', 'element']
+    muted: bool
+    paused: bool
+    held: bool
+    sounding: bool
+
+
+class PlaybackReport(BaseModel):
+    session_id: str = Field(min_length=1, max_length=200)
+    entries: list[PlaybackEntry] = Field(min_length=1, max_length=24)
+
+
+@router.post('/live/backend/playback')
+async def record_playback(body: PlaybackReport, request: Request):
+    from app.services import voice_live, voice_sideband
+    state = voice_live.get_session(body.session_id, _get_user(request).user_id)
+    if not state:
+        raise HTTPException(403, 'この音声接続を確認できません')
+    voice_sideband.note(body.session_id, state['room_id'], 'browser_playback',
+                        entries=[entry.model_dump() for entry in body.entries])
+    return {'accepted': True}
+
+
 class SketchFrame(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     number: int = Field(ge=0)
