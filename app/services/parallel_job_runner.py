@@ -500,8 +500,16 @@ def public(s):
     if waiting and st not in state.TERMINAL:
         st, label = 'waiting', '順番待ち'
     progress = next((e['text'] for e in reversed(s.get('events') or []) if e.get('kind') in ('progress', 'waiting')), None)
+    read_only = state.delegated(s) and s.get('engine') not in ('parallel', 'make')
+    task = s.get('task') or ''
+    title = s.get('title') or title_of(task)
+    if read_only:
+        if task.startswith('対象:') and '\n' in task:
+            title = title_of(task.partition('\n')[2]) or title
+        progress = next((e.get('activity') or e.get('text') for e in reversed(s.get('events') or [])
+                         if e.get('kind') in ('progress', 'waiting') or e.get('activity')), progress)
     model = s.get('model') or ''
-    return {'id': s['id'], 'title': s.get('title') or title_of(s.get('task', '')), 'task': s.get('task', ''),
+    return {'id': s['id'], 'title': title, 'read_only': read_only, 'task': s.get('task', ''),
             'model': model, 'model_label': LABELS.get(model, model), 'state': st, 'state_label': label,
             'waiting_for': waiting if st == 'waiting' else None,
             'last_progress': (progress or '')[:300] or None,
@@ -510,13 +518,13 @@ def public(s):
             'active': s.get('state') not in state.TERMINAL, 'created_at': s.get('created_at'), 'updated_at': s.get('updated_at')}
 
 
-def room_jobs(user_id, room_id, hours=24, include_quiet=True):
+def room_jobs(user_id, room_id, hours=24, include_quiet=True, include_delegated=False):
     """This room's parallel jobs: all active ones and those of the last `hours`, newest first.
     Quiet jobs (asked from a site) are left out of the room's work list on screen (include_quiet=False)."""
-    return rooms_jobs(user_id, [room_id], hours, include_quiet).get(room_id, [])
+    return rooms_jobs(user_id, [room_id], hours, include_quiet, include_delegated).get(room_id, [])
 
 
-def rooms_jobs(user_id, room_ids, hours=24, include_quiet=True):
+def rooms_jobs(user_id, room_ids, hours=24, include_quiet=True, include_delegated=False):
     """room_jobs for several rooms, reading the job files once (the dev-lead board asks for 26 rooms at once, 11-21)."""
     from datetime import datetime, timedelta, timezone
     wanted = set(room_ids)
@@ -526,7 +534,8 @@ def rooms_jobs(user_id, room_ids, hours=24, include_quiet=True):
     found = {}
     for p in state.ROOT.glob('*.json'):
         s = state.read(p.stem)
-        if (s and s.get('user_id') == user_id and s.get('room_id') in wanted and s.get('engine') in ('parallel', 'make')
+        if (s and s.get('user_id') == user_id and s.get('room_id') in wanted
+                and (s.get('engine') in ('parallel', 'make') or (include_delegated and state.delegated(s)))
                 and not s.get('internal_check') and (include_quiet or not s.get('quiet'))
                 and (s['state'] not in state.TERMINAL or (s.get('updated_at') or '') >= since)):
             found.setdefault(s['room_id'], []).append(s)

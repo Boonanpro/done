@@ -101,6 +101,54 @@ class ParallelJobTests(_TempRoots):
         row = runner.public(state.read(mine))
         self.assertEqual((row['model_label'], row['state_label'], row['active']), ('Opus', '開始待ち', True))
 
+    def test_delegated_work_only_appears_in_receiving_rooms_list(self):
+        from app.api import parallel_job_routes as routes
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        job_id = str(uuid.uuid4())
+        state.create(job_id, user_id='U', room_id='target', origin_room_id='origin',
+                     engine='cli', task='対象: 面談の部屋\n面談用紙を準備する', state='running')
+        state.change(job_id, lambda s: state.event(s, 'tool', 'lookup', activity='面談の希望を確認しています'))
+
+        def menu(room, user='U'):
+            with patch.object(routes, '_room', AsyncMock(return_value=room)):
+                result = asyncio.run(routes.list_jobs('project', SimpleNamespace(user_id=user),
+                                                      include_delegated=True))
+            return result['jobs']
+
+        row, = menu('target')
+        self.assertEqual((row['id'], row['state_label'], row['last_progress']),
+                         (job_id, '進行中', '面談の希望を確認しています'))
+        self.assertTrue(row['read_only'])
+        self.assertIn('面談用紙', row['title'])
+        self.assertEqual(menu('origin'), [])
+        self.assertEqual(menu('target', 'other-user'), [])
+        state.publish(job_id, 'result', '用意しました', state='completed')
+        self.assertEqual(menu('target')[0]['state_label'], '完了')
+        self.assertFalse(menu('target')[0]['active'])
+
+    def test_sidebar_marks_only_the_destination_while_the_delegated_job_runs(self):
+        from app.services.project_service import ProjectService
+        from unittest.mock import MagicMock
+        project = ProjectService.__new__(ProjectService)
+        project.supabase = MagicMock()
+        job_id = str(uuid.uuid4())
+        state.create(job_id, user_id='U', room_id='target', origin_room_id='origin',
+                     state='running', engine='api')
+        result = project.supabase.table.return_value.select.return_value.in_.return_value
+        result.eq.return_value.is_.return_value.execute.return_value.data = [
+            {'project_id': 'T', 'metadata': {'started_by': 'command_center', 'watch_id': job_id,
+                                              'origin_room_id': 'origin'}}]
+        rooms = [{'id': 'T', 'room_id': 'target', 'user_id': 'U'},
+                 {'id': 'O', 'room_id': 'origin', 'user_id': 'U'}]
+        project._attach_active_run_state(rooms)
+        self.assertEqual([p['has_delegated_work'] for p in rooms], [True, False])
+        self.assertFalse(rooms[0]['has_active_run'])
+        state.publish(job_id, 'result', '完了', state='completed')
+        project._attach_active_run_state(rooms)
+        self.assertFalse(rooms[0]['has_delegated_work'])
+
     def test_title_is_the_first_line(self):
         self.assertEqual(runner.title_of('\nX運用の調査\n詳しく'), 'X運用の調査')
         self.assertTrue(runner.title_of('あ' * 100).endswith('…'))

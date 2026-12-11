@@ -102,6 +102,13 @@ def create(job_id, **fields):
                      'inputs': [], 'events': [], 'seq': 0, 'created_at': now(), **fields}
     return change(job_id, init)
 
+def delegated(s):
+    """An owner's visible job executed in another room."""
+    return bool(s and s.get('origin_room_id') and s.get('room_id')
+                and s['origin_room_id'] != s['room_id']
+                and not s.get('internal_check') and not s.get('quiet'))
+
+
 def owned(job_id, user_id, origin_room_id):
     s = read(job_id)
     if not s or s['user_id'] != user_id or s['origin_room_id'] != origin_room_id:

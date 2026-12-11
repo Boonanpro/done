@@ -11,14 +11,16 @@ speak: |
 probe: {classes: "prose prose-base prose-dan max-w-none"}
 shows: [番号の並び, 点の並び, 表, 見出し, 太字, コード]
 watches:
+  - frontend/src/components/layout/sidebar.tsx
+  - frontend/src/components/chat/parallel-jobs-bar.tsx
   - frontend/src/components/chat/outbound-message-card.tsx
   - frontend/src/components/chat/sketch-board.tsx
   - frontend/src/components/layout/project-chat-panel.tsx
   - frontend/src/components/chat/chat-shapes.tsx
   - frontend/src/lib/chat-shapes/*.ts
   - frontend/src/app/globals.css
-fingerprint: a3cc23d67a3bd86e
-described: 42a665ece995f83d
+fingerprint: d6d9ec35ef8c3b5e
+described: 037af71a0451a86f
 last_review: "2026-12-09 説明は変えない: メンションの挿入位置を画面の更新に合わせた"
 ---
 # ダンのチャット
@@ -27,7 +29,7 @@ last_review: "2026-12-09 説明は変えない: メンションの挿入位置�
 
 ## 中にある物
 
-- `room-list` 左の部屋の一覧。司令塔（Done）を開いた時は前の部屋の選択表示を消す。作業中の部屋には印が出る。開発室の枝の部屋のような隠れた部屋は出ない。
+- `room-list` 左の部屋の一覧。司令塔（Done）を開いた時は前の部屋の選択表示を消す。別の部屋から頼まれた仕事は、引き受けた部屋の並行作業に出る。実行中はその部屋の一覧にも作業中の印が出る。開発室の枝の部屋のような隠れた部屋は出ない。
 - `chat-bubble` 会話。ダンの返事は Markdown と部品（表・選択ボタン・数字・手順、本物の中身の地図・写真の札・ページの引用・出どころ・動画のコマ・前後の画像・ダン自身の直す案（MapPlan。番号を押すと指示文の地図のその箱が開き、指示文を書き換える案は今の文→書き換える文も出る）など。表のセルには写真を入れられ、部品の写真は押すと大きく開く）、添付の印（[添付画像: …] [添付動画: …] [添付ファイル: …]）を描く。箱と矢印の図（Flow）は 2026-11-15 から新しい返事には出ない（ダンへの部品の一覧から外した）が、前のメッセージに出た分は今までどおり描く。確認カードと送信案に添えた本人への答えは会話に残る。購入カードの商品写真と、URL付きの写真の札は、押すとそのページを開く。商品を押しても会話に発言や通知文は出ない。地図のピン・URLの無い写真の札・動画のコマを押すと「<題> → <押した物>」が本人の発言として届く（何度でも押せる）。
 - `send-card` LINEなどの送信案は、本文を直して「送信」を押すと、この部屋のダンがその宛先へ送る。カードは送信中になり、届いたことを確認すると送信済みになる。
 - `live-rows` 作業中に、ダンが progress で書いた数行と、道具の説明の行が出る。GPTも作業の対象・目的と確認した結果を伝える。説明がない操作でも、ファイル確認・編集・テスト・ビルドなど実際の操作を表示する。終わるとたたまれる。
@@ -66,8 +68,9 @@ last_review: "2026-12-09 説明は変えない: メンションの挿入位置�
 
 `python scripts/place_map.py stamp chat` が書き直す。手で直さない。
 
-- 見張るファイル: `frontend/src/app/globals.css`, `frontend/src/components/chat/chat-shapes.tsx`, `frontend/src/components/chat/outbound-message-card.tsx`, `frontend/src/components/chat/sketch-board.tsx`, `frontend/src/components/layout/project-chat-panel.tsx`, `frontend/src/lib/chat-shapes/answer-sends.ts`, `frontend/src/lib/chat-shapes/answers.ts`, `frontend/src/lib/chat-shapes/chart-geometry.ts`, `frontend/src/lib/chat-shapes/job-report.ts`, `frontend/src/lib/chat-shapes/live-line.ts`, `frontend/src/lib/chat-shapes/map-geometry.ts`, `frontend/src/lib/chat-shapes/no-openui-devtools.ts`, `frontend/src/lib/chat-shapes/plain.ts`, `frontend/src/lib/chat-shapes/schema.ts`, `frontend/src/lib/chat-shapes/split.ts`, `frontend/src/lib/chat-shapes/use-answer-send.ts`
-- ラベル: 「近づける」、「遠ざける」、「部品を準備中」、「手描きボード」、「手描きボードを閉じる」、「縮小」、「拡大」、「このコメントを外す」、「添えた物を外す」、「タイムライン参照を外す」、「メンションをやめる」、「写真・動画・ファイルを添える」
+- 見張るファイル: `frontend/src/app/globals.css`, `frontend/src/components/chat/chat-shapes.tsx`, `frontend/src/components/chat/outbound-message-card.tsx`, `frontend/src/components/chat/parallel-jobs-bar.tsx`, `frontend/src/components/chat/sketch-board.tsx`, `frontend/src/components/layout/project-chat-panel.tsx`, `frontend/src/components/layout/sidebar.tsx`, `frontend/src/lib/chat-shapes/answer-sends.ts`, `frontend/src/lib/chat-shapes/answers.ts`, `frontend/src/lib/chat-shapes/chart-geometry.ts`, `frontend/src/lib/chat-shapes/job-report.ts`, `frontend/src/lib/chat-shapes/live-line.ts`, `frontend/src/lib/chat-shapes/map-geometry.ts`, `frontend/src/lib/chat-shapes/no-openui-devtools.ts`, `frontend/src/lib/chat-shapes/plain.ts`, `frontend/src/lib/chat-shapes/schema.ts`, `frontend/src/lib/chat-shapes/split.ts`, `frontend/src/lib/chat-shapes/use-answer-send.ts`
+- ラベル: 「近づける」、「遠ざける」、「部品を準備中」、「モデルを切り替える」、「閉じる」、「モデル」、「手描きボード」、「手描きボードを閉じる」、「縮小」、「拡大」、「このコメントを外す」、「添えた物を外す」、「タイムライン参照を外す」、「メンションをやめる」、「写真・動画・ファイルを添える」
+- ボタンの字: 「送る」
 
-<!-- place_map:files {"frontend/src/app/globals.css": "b514a43252", "frontend/src/components/chat/chat-shapes.tsx": "4631d48bed", "frontend/src/components/chat/outbound-message-card.tsx": "e24ccc15ab", "frontend/src/components/chat/sketch-board.tsx": "478c742d80", "frontend/src/components/layout/project-chat-panel.tsx": "cc9d8cd1cb", "frontend/src/lib/chat-shapes/answer-sends.ts": "4ca1a9be51", "frontend/src/lib/chat-shapes/answers.ts": "7da7099871", "frontend/src/lib/chat-shapes/chart-geometry.ts": "87ea9350f3", "frontend/src/lib/chat-shapes/job-report.ts": "9a154596f2", "frontend/src/lib/chat-shapes/live-line.ts": "a2cb48aa00", "frontend/src/lib/chat-shapes/map-geometry.ts": "b207ed80e8", "frontend/src/lib/chat-shapes/no-openui-devtools.ts": "33b9df7e21", "frontend/src/lib/chat-shapes/plain.ts": "d66f12c8ac", "frontend/src/lib/chat-shapes/schema.ts": "2d8e871c15", "frontend/src/lib/chat-shapes/split.ts": "c2502ef5b0", "frontend/src/lib/chat-shapes/use-answer-send.ts": "ac6f99f5f5"} -->
+<!-- place_map:files {"frontend/src/app/globals.css": "b514a43252", "frontend/src/components/chat/chat-shapes.tsx": "4631d48bed", "frontend/src/components/chat/outbound-message-card.tsx": "1d0769e60e", "frontend/src/components/chat/parallel-jobs-bar.tsx": "61fe226399", "frontend/src/components/chat/sketch-board.tsx": "478c742d80", "frontend/src/components/layout/project-chat-panel.tsx": "14ae43320e", "frontend/src/components/layout/sidebar.tsx": "a5950af349", "frontend/src/lib/chat-shapes/answer-sends.ts": "4ca1a9be51", "frontend/src/lib/chat-shapes/answers.ts": "7da7099871", "frontend/src/lib/chat-shapes/chart-geometry.ts": "87ea9350f3", "frontend/src/lib/chat-shapes/job-report.ts": "9a154596f2", "frontend/src/lib/chat-shapes/live-line.ts": "a2cb48aa00", "frontend/src/lib/chat-shapes/map-geometry.ts": "b207ed80e8", "frontend/src/lib/chat-shapes/no-openui-devtools.ts": "33b9df7e21", "frontend/src/lib/chat-shapes/plain.ts": "d66f12c8ac", "frontend/src/lib/chat-shapes/schema.ts": "2d8e871c15", "frontend/src/lib/chat-shapes/split.ts": "c2502ef5b0", "frontend/src/lib/chat-shapes/use-answer-send.ts": "ac6f99f5f5"} -->
 <!-- place_map:auto:end -->
