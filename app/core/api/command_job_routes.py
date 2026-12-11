@@ -56,7 +56,7 @@ async def wake(body: Wake, request: Request):
     if not candidate.data:return {'accepted':False}
     if decode_watch_row(candidate.data[0])['spec'].get('engine')!='steerable_cli':
         raise HTTPException(400,'Not a voice job')
-    result=await asyncio.to_thread(lambda:sb.table('pending_followups').update({'status':'firing'})
+    result=await asyncio.to_thread(lambda:sb.table('pending_followups').update({'status':'firing', 'claim_source':'direct'})
         .eq('id',body.job_id).eq('status','pending').execute())
     if not result.data:return {'accepted':False}
     row=decode_watch_row(result.data[0])

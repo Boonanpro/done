@@ -2080,6 +2080,45 @@ def _cli_debug(msg: str):
         f.flush()
 
 
+_CLAUDE_EXPIRED = "Failed to authenticate: OAuth session expired and could not be refreshed"
+_CLAUDE_AUTH_NOTICE = "Claudeの認証で作業が止まりました。"
+
+
+def _claude_auth_failure(event):
+    """Classify provider diagnostics before they become room text or execution events."""
+    error = event.get("error")
+    if error == "authentication_failed":
+        return True
+    if isinstance(error, dict):
+        if error.get("type") == "authentication_error" or error.get("message") == _CLAUDE_EXPIRED:
+            return True
+    if event.get("type") == "assistant":
+        message = event.get("message") or {}
+        return (message.get("model") == "<synthetic>" and
+                any(b.get("text") == _CLAUDE_EXPIRED for b in message.get("content", [])))
+    return bool(event.get("is_error") and
+                (_CLAUDE_EXPIRED in (event.get("errors") or []) or
+                 (event.get("result") or event.get("result_text") or "").strip() == _CLAUDE_EXPIRED))
+
+
+def _room_claude_env():
+    from app.core.generations import TOKEN_FILE
+
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "ANTHROPIC_API_KEY")}
+    try:
+        saved = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    if saved:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = saved
+    return env
+
+
+def _report_claude_auth_failure(run_id, emit):
+    _update_run_sync(run_id, state="failed")
+    emit({"type": "error", "code": "claude_auth", "message": _CLAUDE_AUTH_NOTICE})
+
+
 def _classify_content_blocks(blocks: list) -> list[Dict[str, Any]]:
     """
     assistantメッセージのcontent blocksを分類する。
@@ -2689,6 +2728,7 @@ def _run_cli_process(
     session_id_captured = None
     final_text_parts = []
     result_data = None
+    auth_failed = threading.Event()
     turn_id = turn_id or str(uuid.uuid4())
     reasoning_steps_acc = []  # DB-first: reasoning短縮ラベル蓄積
     reasoning_full_acc = []   # DB-first: reasoning全文蓄積
@@ -2758,6 +2798,8 @@ def _run_cli_process(
             for line in process.stderr:
                 line = line.strip()
                 if line:
+                    if line == _CLAUDE_EXPIRED:
+                        auth_failed.set()
                     _cli_debug(f"CLI stderr: {line[:200]}")
                     _cli_record.stray_line(room_id, "claude", line, source="stderr")
         except Exception:
@@ -2880,6 +2922,9 @@ def _run_cli_process(
 
         msg_type = data.get("type", "")
 
+        if msg_type == "assistant" and _claude_auth_failure(data):
+            auth_failed.set()
+            continue
         if msg_type == "assistant":
             message_data = data.get("message", {})
             msg_id = message_data.get("id", "unknown")
@@ -3029,7 +3074,10 @@ def _run_cli_process(
             error_msg = data.get("error", {})
             error_text = error_msg.get("message", str(error_msg)) if isinstance(error_msg, dict) else str(error_msg)
             _cli_debug(f"CLI error event: {error_text[:200]}")
-            event_queue.put({"type": "error", "message": error_text})
+            if _claude_auth_failure(data) or error_text == _CLAUDE_EXPIRED:
+                auth_failed.set()
+            else:
+                event_queue.put({"type": "error", "message": error_text})
 
         elif msg_type == "system":
             session_id_captured = data.get("session_id", session_id_captured)
@@ -3045,6 +3093,10 @@ def _run_cli_process(
     return_code = process.wait(timeout=30)
     _cli_debug(f"CLI process exited with code {return_code}")
 
+    if return_code != 0:
+        stderr_thread.join(timeout=1)
+    if auth_failed.is_set() and (not result_data or result_data.get("is_error")):
+        return {**(result_data or {}), "is_error": True, "error": "authentication_failed"}
     if return_code != 0 and result_data is None:
         # stderrはドレインスレッドが読んでいるので、ここではログのみ
         event_queue.put({"type": "error", "message": f"CLI exited with code {return_code}"})
@@ -3138,7 +3190,7 @@ def _run_cli_in_thread(
 
     # CLAUDECODE: Claude Code の再帰起動を防止
     # ANTHROPIC_API_KEY: CLIがMax planサブスク（定額）ではなくAPI従量課金を使うのを防止
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "ANTHROPIC_API_KEY")}
+    env = _room_claude_env()
     env["DAN_SESSION_ID"] = room_id
     env["DAN_ROOM_ID"] = room_id
     env["DAN_LOCK_OWNER"] = "room:" + room_id
@@ -3275,6 +3327,9 @@ def _run_cli_in_thread(
             CancellationRegistry.check_run_cancelled_raise(room_id, run_id)
 
         # 最終結果をキューに送る
+        if result_data and _claude_auth_failure(result_data):
+            _report_claude_auth_failure(run_id, event_queue.put)
+            return
         if result_data and _defer_quota_result(result_data, room_id, project_id, run_id,
                                                 skip_save, event_queue.put):
             return
@@ -3490,6 +3545,8 @@ def _make_autonomous_sink(room_id: str, user_id: str, project_id: Optional[str],
     def sink(raw_ev: Dict[str, Any]) -> None:
         try:
             rtype = raw_ev.get("type")
+            if rtype == "assistant" and _claude_auth_failure(raw_ev):
+                return
             if rtype == "assistant":
                 if state["turn_start"] is None:
                     state["turn_start"] = datetime.now(timezone.utc).isoformat()
@@ -3522,7 +3579,7 @@ def _make_autonomous_sink(room_id: str, user_id: str, project_id: Optional[str],
             elif rtype == "result":
                 text = _resolve_reply((raw_ev.get("result") or "") or "\n".join(state["final_text_parts"]), state["final_text_parts"])
                 # ghost-bubble guard: an empty autonomous turn saves nothing
-                if text.strip() or state["turn_blocks"]:
+                if not _claude_auth_failure(raw_ev) and (text.strip() or state["turn_blocks"]):
                     _save_ai_message_sync(
                         room_id,
                         text.strip() or "（バックグラウンド作業の続きを実行しました）",
@@ -3534,7 +3591,7 @@ def _make_autonomous_sink(room_id: str, user_id: str, project_id: Optional[str],
                         ends_turn=False,   # work in the background, not the chat's turn
                     )
                 if project_id and state["run_id"]:
-                    _save_execution_event_sync(room_id, "done", project_id=project_id, run_id=state["run_id"], turn_id=state["turn_id"], content="completed")
+                    _save_execution_event_sync(room_id, "done", project_id=project_id, run_id=state["run_id"], turn_id=state["turn_id"], content="failed" if raw_ev.get("is_error") else "completed")
                     _update_run_sync(state["run_id"], state="failed" if raw_ev.get("is_error") else "completed")
                 state.update({
                     "turn_blocks": [], "final_text_parts": [], "reasoning_steps_acc": [],
@@ -3631,7 +3688,7 @@ async def _process_via_streaming_session(
         c += ["--debug-file", _cli_record.debug_file_path(room_id)]
         return c
 
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "ANTHROPIC_API_KEY")}
+    env = _room_claude_env()
     env["NO_COLOR"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["DAN_LOCK_OWNER"] = "room:" + room_id
@@ -3799,6 +3856,9 @@ async def _process_via_streaming_session(
         # result is still saved. Display events are forwarded best-effort.
         try:
             rtype = raw_ev.get("type")
+            if rtype == "assistant" and _claude_auth_failure(raw_ev):
+                state["auth_failed"] = True
+                return
             if rtype == "assistant":
                 if state["turn_start"] is None:
                     # 最初の assistant イベント = このターンの開始（ユーザー/追い連絡
@@ -3927,6 +3987,12 @@ async def _process_via_streaming_session(
                     return
                 quota_result = {**raw_ev, "final_text_parts": state["final_text_parts"],
                                 "turn_blocks": state["turn_blocks"]}
+                if _claude_auth_failure(raw_ev) or (state.get("auth_failed") and raw_ev.get("is_error")):
+                    state["auth_failed"] = True
+                    state["any_result"] = True
+                    _report_claude_auth_failure(run_id, _emit)
+                    return
+                state.pop("auth_failed", None)
                 if _defer_quota_result(quota_result, room_id, project_id, run_id,
                                        skip_save, _emit):
                     state["any_result"] = True
@@ -4052,7 +4118,10 @@ async def _process_via_streaming_session(
                 state["turn_id"] = None
 
             elif rtype == "error":
-                _emit({"type": "error", "message": raw_ev.get("message") or "error"})
+                if _claude_auth_failure(raw_ev) or raw_ev.get("message") == _CLAUDE_EXPIRED:
+                    _report_claude_auth_failure(run_id, _emit)
+                else:
+                    _emit({"type": "error", "message": raw_ev.get("message") or "error"})
         except Exception as e:  # noqa: BLE001
             _cli_debug(f"[STREAMING] sink error: {e}")
 
@@ -4132,6 +4201,9 @@ async def _process_via_streaming_session(
                         session.run_turn(retry_content, sink, timeout=_STREAMING_IDLE_TIMEOUT, run_id=run_id)
                     except Exception as retry_error:  # noqa: BLE001
                         _emit({"type": "error", "message": str(retry_error)})
+            elif state.get("auth_failed") and not session.is_turn_active():
+                # A later wake starts a new CLI with the current login environment.
+                session.stop()
             elif state.get("loop_detected"):
                 # Behavioral loop: the model repeated the same tool call until the
                 # loop guard interrupted the turn. The sink already saved a friendly

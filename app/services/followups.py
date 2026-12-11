@@ -354,6 +354,7 @@ def reschedule_watch(
             "note": encode_watch_note(kind, note, spec),
             "fire_at": next_fire_at.isoformat(),
             "status": "pending",
+            "claim_source": "direct",
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }).eq("id", row_id).in_("status", ["pending", "firing"]).execute()
     except Exception as e:
@@ -411,8 +412,8 @@ def claim_due_followups(limit: int = 5, skip_rooms: Optional[Set[str]] = None) -
             if row.get("room_id") in skip:
                 continue   # still being woken by this process (a long turn), not left behind by a dead core
             sb.table(TABLE).update({
-                "status": "pending", "updated_at": now,
-            }).eq("id", row["id"]).eq("status", "firing").execute()
+                "status": "pending", "claim_source": "direct", "updated_at": now,
+            }).eq("id", row["id"]).eq("status", "firing").lt("updated_at", stale_cutoff).execute()
             logger.warning("claim_due_followups: recovered stuck firing row %s", row["id"])
     except Exception as e:
         logger.warning("claim_due_followups stuck-recovery failed (continuing): %s", e)
@@ -432,6 +433,7 @@ def claim_due_followups(limit: int = 5, skip_rooms: Optional[Set[str]] = None) -
         try:
             result = sb.table(TABLE).update({
                 "status": "firing",
+                "claim_source": "shared_poller",
                 "attempts": (row.get("attempts") or 0) + 1,
                 "updated_at": now,
             }).eq("id", row["id"]).eq("status", "pending").execute()
@@ -455,7 +457,7 @@ def pending_room_rows(room_id: str, until_iso: str) -> List[Dict[str, Any]]:
 def claim_row(followup_id: str) -> bool:
     """Flip one pending row to 'firing'; True when this caller got it."""
     try:
-        res = _sb().table(TABLE).update({"status": "firing", "updated_at": datetime.now(timezone.utc).isoformat()}) \
+        res = _sb().table(TABLE).update({"status": "firing", "claim_source": "direct", "updated_at": datetime.now(timezone.utc).isoformat()}) \
             .eq("id", followup_id).eq("status", "pending").execute()
         return bool(res.data)
     except Exception as e:
@@ -467,6 +469,7 @@ def mark_status(followup_id: str, status: str) -> None:
     try:
         _sb().table(TABLE).update({
             "status": status,
+            **({"claim_source": "direct"} if status == "pending" else {}),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }).eq("id", followup_id).execute()
     except Exception as e:

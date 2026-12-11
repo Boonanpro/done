@@ -413,7 +413,9 @@ async def _fire_handoff(row: Dict[str, Any]) -> None:
     is_command = bool(spec.get("command_center") and spec.get("origin_project_id"))
     try:
         prompt = ("[司令塔からの作業依頼]\n" + note) if is_command else _HANDOFF_PROMPT.format(note=note)
-        result = await _wake(row["room_id"], row.get("user_id") or "", prompt)
+        result, landed = await _wake_turn(row["room_id"], row.get("user_id") or "", prompt)
+        if not landed and await _defer_empty_wake(row, "handoff", note, spec):
+            return
         if is_command:
             from app.services.command_center import execute, report_id
             await execute({"action": "report", "project_id": spec["origin_project_id"],
