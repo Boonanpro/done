@@ -11,10 +11,7 @@ import { VoiceEdgeGlow } from './voice-edge-glow';
 import type { LiveJob } from './live-jobs';
 import { VoiceStage } from './voice-stage';
 import { WorkWaiting, isWorking } from './work-waiting';
-import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
 import { WaitingAudio } from './waiting-audio';
-import { QUIET_SPEECH_MIC, liftQuietSpeech } from './quiet-speech';
-import { attachCallPlayback, type PlaybackState } from './call-playback';
 import { playCallEndTone, playCallStartTone } from './call-tones';
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error';
@@ -224,7 +221,6 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
     let failed: (error: Error) => void = () => {};
     const opened = new Promise<void>((resolve, reject) => { ready = resolve; failed = reject; });
     void opened.catch(() => {});
-    let confirmSpeech: (() => void) | undefined;
     const handleLiveEvent = (msg: RtEvent) => {
       if (!live()) return;
       if (msg.type === 'session.started') {
@@ -246,7 +242,6 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       } else if (msg.type === 'session.input_transcript.delta' || msg.type === 'session.output_transcript.delta') {
         waiting.speech(performance.now());
         const role = msg.type === 'session.input_transcript.delta' ? 'user' : 'assistant';
-        if (role === 'user' && String(msg.delta || '').trim()) confirmSpeech?.();
         const delta = String(msg.delta || '');
         if (!delta) return;
         let row = transcripts[role];
@@ -307,54 +302,33 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       waitingAudioRef.current = new WaitingAudio(audioCtx, audioCtx.destination);
       if (!live()) { cleanupLocal(); return; }
 
-      await audioCtx.audioWorklet.addModule('/draft-audio.js');
-      if (!live()) { cleanupLocal(); return; }
-      const playout = new AudioWorkletNode(audioCtx, 'draft-reply');
-      let playback: ReturnType<typeof attachCallPlayback> | undefined;
-      const records: Array<PlaybackState & { at: number }> = [];
-      const flushPlayback = () => {
-        if (!sessionId || !records.length) return;
-        void fetch('/api/v1/voicelog/live/backend/playback', {
-          method: 'POST', headers: authHeaders(), keepalive: true,
-          body: JSON.stringify({ session_id: sessionId, entries: records.splice(0) }),
-        }).catch(() => {});
-      };
-      const turn = await SpeechTurn.open(classifySpeech, state => {
-        playout.port.postMessage(state);
-        playback?.turn(state);
-      });
-      if (!live()) { turn.close(); cleanupLocal(); return; }
-      const logTimer = window.setInterval(flushPlayback, 1000);
-      const filter = new AudioWorkletNode(audioCtx, 'draft-microphone', {numberOfInputs: 2});
-      playout.connect(filter, 0, 1);
-      confirmSpeech = () => playout.port.postMessage('confirmed');
-      let stopMic: (() => void) | undefined;
-      let turnContext: AudioContext | undefined;
-      let stopCaptureSwitch: (() => void) | undefined;
-      stopTurn = () => {
-        playback?.close();
-        stopCaptureSwitch?.();
-        clearInterval(logTimer);
-        flushPlayback();
-        retryPlay.current = null;
-        turn.close();
-        stopMic?.();
-        if (turnContext && turnContext.state !== 'closed') void turnContext.close().catch(() => {});
-        filter.disconnect();
-        playout.disconnect();
-        playout.port.close();
-      };
+      // Plain Live 1, as ChatGPT's voice does it: the browser's own echo cancellation and noise
+      // suppression on the mic, the reply played by an audio element, and turn-taking and
+      // interruption left to the model. No local gate holds Dan's voice or drops the owner's
+      // (2026-12-11: the local gates made Dan stop at fan noise and at his own voice).
+      stopTurn = () => { retryPlay.current = null; };
       stopTurnRef.current = stopTurn;
       pc.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
-        if (!audioEl || !live()) return;
-        playback?.close();
-        playback = attachCallPlayback(audioCtx, audioEl, e, playout, () => turnContext?.state === 'running' && turn.held, entry => {
-          records.push({ ...entry, at: Date.now() });
-          if (records.length >= 24) flushPlayback();
-        }, setPlayBlocked);
-        retryPlay.current = playback.retry;
-        // AI音声の音量 → オーブの雲の揺らめき
+        const element = audioEl;
+        if (!element || !live()) return;
+        element.srcObject = stream;
+        // One line per outcome in the call log, so a silent speaker can be told from a blocked one.
+        const note = (event: 'playing' | 'blocked') => {
+          if (!sessionId) return;
+          void fetch('/api/v1/voicelog/live/backend/playback', {
+            method: 'POST', headers: authHeaders(), keepalive: true,
+            body: JSON.stringify({ session_id: sessionId, entries: [{ event, at: Date.now(), context: audioCtx.state,
+              path: 'element', muted: element.muted, paused: element.paused, held: false, sounding: false }] }),
+          }).catch(() => {});
+        };
+        const play = () => {
+          void element.play().then(() => { setPlayBlocked(false); note('playing'); })
+            .catch(() => { setPlayBlocked(true); note('blocked'); });
+        };
+        retryPlay.current = () => { if (audioCtx.state !== 'running') void audioCtx.resume().catch(() => {}); play(); };
+        play();
+        // AI音声の音量 → 画面のふちの光
         try {
           const src = audioCtx.createMediaStreamSource(stream);
           const analyser = audioCtx.createAnalyser();
@@ -367,7 +341,9 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       };
 
       try {
-        mic = await navigator.mediaDevices.getUserMedia({ audio: QUIET_SPEECH_MIC });
+        mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
       } catch {
         throw new Error('マイクの使用が許可されませんでした');
       }
@@ -375,31 +351,8 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         cleanupLocal();
         return;
       }
-      // What Live hears. Muting and stopping still act on the raw mic tracks.
-      const lifted = await liftQuietSpeech(audioCtx, mic);
-      const destination = audioCtx.createMediaStreamDestination();
-      audioCtx.createMediaStreamSource(lifted).connect(filter).connect(destination);
-      const uplink = destination.stream;
-      // Detect human speech on the echo-cancelled mic, before the whisper boost amplifies fan noise.
-      // Keep interruption detection alive even if Chrome suspends the reply graph and
-      // playback moves to the HTML element. This observer outputs only silence.
-      turnContext = new AudioContext({ sampleRate: 48000 });
-      void turnContext.resume().catch(() => {});
-      stopMic = await observeMicrophone(turnContext, mic, packet => turn.push(packet));
-      if (!live()) { cleanupLocal(); return; }
-      // When Web Audio suspends it also stops producing the processed microphone stream.
-      const rawTrack = mic.getAudioTracks()[0];
-      const processedTrack = uplink.getAudioTracks()[0];
-      const captureTrack = () => audioCtx.state === 'running' ? processedTrack : rawTrack;
-      const sender = pc.addTrack(captureTrack(), uplink);
-      const syncCapture = () => { if (live()) void sender.replaceTrack(captureTrack()).catch(() => {}); };
-      audioCtx.addEventListener('statechange', syncCapture);
-      stopCaptureSwitch = () => {
-        audioCtx.removeEventListener('statechange', syncCapture);
-        processedTrack.stop();
-        lifted.getTracks().forEach(track => track.stop());
-      };
-      // マイク音量 → オーブ全体の揺れ
+      pc.addTrack(mic.getAudioTracks()[0], mic);
+      // マイク音量 → 画面のふちの光
       try {
         const src = audioCtx.createMediaStreamSource(mic);
         const analyser = audioCtx.createAnalyser();
@@ -453,7 +406,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         if (rms > .004) { lastOutput = performance.now(); outputPlaying = true; }
         else if (performance.now() - lastOutput > 500) outputPlaying = false;
         waiting.update(performance.now(), isWorking(undefined, workingJobsRef.current),
-          turn.held || outputPlaying || readLevel(micAnalyserRef.current) > .025, started && !ending);
+          outputPlaying || readLevel(micAnalyserRef.current) > .025, started && !ending);
       }, 100);
     } catch (e) {
       cleanupLocal();
