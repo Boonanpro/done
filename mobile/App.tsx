@@ -60,6 +60,7 @@ import {MediaViewer, mediaKind, uniqueMedia, type GalleryItem} from './media-vie
 import {AUDIO_FILE, ChatAudio} from './chat-audio';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import EventSource from 'react-native-sse';
+import { PineBudsReadingScreen } from './pinebuds-reading';
 import { VoiceDraftView } from './voice-draft-view';
 import { WebView } from 'react-native-webview';
 import {
@@ -1643,7 +1644,7 @@ function AppMain() {
   const [currentRun, setCurrentRun] = useState<AgentRun | null>(null);
   const [runEvents, setRunEvents] = useState<ExecutionEvent[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [screen, setScreen] = useState<'projects' | 'chat' | 'artifact' | 'settings' | 'collab' | 'collabChat'>('projects');
+  const [screen, setScreen] = useState<'projects' | 'chat' | 'artifact' | 'pinebudsReading' | 'settings' | 'collab' | 'collabChat'>('projects');
   // コラボ（外部クライアント窓口）: 開いている部屋
   const [dashboardTab, setDashboardTab] = useState<'home'|'projects'|'collab'>('home');
   const [collabRoom, setCollabRoom] = useState<{ id: string; title?: string } | null>(null);
@@ -1757,7 +1758,7 @@ function AppMain() {
   }, [currentProjectId]);
   // Tracks which screen is showing, so background→foreground logic can tell
   // "user is actually viewing this chat" from "user is on the chat list".
-  const screenRef = useRef<'projects' | 'chat' | 'artifact' | 'settings' | 'collab' | 'collabChat'>('projects');
+  const screenRef = useRef<'projects' | 'chat' | 'artifact' | 'pinebudsReading' | 'settings' | 'collab' | 'collabChat'>('projects');
   useEffect(() => {
     screenRef.current = screen;
   }, [screen]);
@@ -3031,6 +3032,7 @@ function AppMain() {
         setScreen('projects');
         return true;
       }
+      if (screen === 'pinebudsReading') { setScreen('settings'); return true; }
       if (screen === 'settings') { setScreen('projects'); return true; }
       if (screen !== 'chat') return false;
       setScreen('projects');
@@ -4178,6 +4180,8 @@ function AppMain() {
     );
   }
 
+  if (screen === 'pinebudsReading') return <PineBudsReadingScreen request={collabRequest} inset={insets.top} onClose={() => setScreen('settings')} />;
+
   if (screen === 'settings') {
     return (
       <View style={styles.screen}>
@@ -4218,6 +4222,7 @@ function AppMain() {
             </View>
           </View>
 
+          {NativeModules.PineBudsReading?.supported && <View style={styles.settingsCard}><Pressable accessibilityRole="button" style={styles.settingsRow} onPress={() => setScreen('pinebudsReading')}><Text style={styles.settingsRowLabel}>ヒソヒソ声の読み上げ</Text><Ionicons name="chevron-forward" size={20} color="#245e49"/></Pressable></View>}
           <Text style={styles.settingsSectionLabel}>{ui("ACCOUNT","アカウント")}</Text>
           <View style={styles.settingsCard}>
             <View style={styles.settingsRow}>

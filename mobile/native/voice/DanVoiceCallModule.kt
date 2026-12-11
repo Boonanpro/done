@@ -140,6 +140,6 @@ class DanVoiceCallModule(private val context: ReactApplicationContext) : ReactCo
 }
 
 class DanVoiceCallPackage : ReactPackage {
-  override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(DanVoiceCallModule(context))
+  override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(DanVoiceCallModule(context), PineBudsReading(context))
   override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }
