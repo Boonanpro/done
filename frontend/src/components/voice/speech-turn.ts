@@ -1,3 +1,5 @@
+import { createSpeechDetector } from './speech-detector';
+
 // The mic delivers one 20 ms, 16 kHz packet at a time, including during pauses.
 // Keep enough context for Smart Turn and invalidate an old decision when the owner continues.
 export class SpeechTurn {
@@ -11,7 +13,12 @@ export class SpeechTurn {
   private waiters: Array<(valid: boolean) => void> = [];
   private closed = false;
 
-  constructor(
+  static async open(classify: typeof classifySpeech, change: SpeechTurn['change']) {
+    return new SpeechTurn(await createSpeechDetector(), classify, change);
+  }
+
+  private constructor(
+    private detector: Awaited<ReturnType<typeof createSpeechDetector>>,
     private classify: (clip: Int16Array, signal: AbortSignal) => Promise<number>,
     private change: (state: 'start' | 'resume' | 'pause' | 'release') => void
   ) {}
@@ -32,12 +39,11 @@ export class SpeechTurn {
     if (this.closed) return;
     this.history.push(packet);
     if (this.history.length > 400) this.history.shift();
-    let sum = 0;
-    for (const sample of packet) sum += sample * sample;
-    const speech = sum / packet.length > (32768 * .006) ** 2;
-    if (speech) {
+    if (this.detector.detects(packet)) {
       this.speaking++;
-      if (this.speaking === 2) {
+      // WebRTC VAD briefly stays active after an isolated click. Require 120 ms
+      // of classified speech before taking the speaker away from a reply.
+      if (this.speaking === 6) {
         if (!this.held || this.quiet >= 4) {
           const resumed = this.held;
           this.held = true;
@@ -77,7 +83,9 @@ export class SpeechTurn {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
+    this.detector.close();
     this.settle(false);
     this.history = [];
   }

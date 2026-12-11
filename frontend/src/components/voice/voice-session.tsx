@@ -14,7 +14,8 @@ import { WorkWaiting, isWorking } from './work-waiting';
 import { SpeechTurn, classifySpeech, observeMicrophone } from './speech-turn';
 import { WaitingAudio } from './waiting-audio';
 import { QUIET_SPEECH_MIC, liftQuietSpeech } from './quiet-speech';
-import { playCallEndTone, playCallStartTone, voiceGain } from './call-tones';
+import { attachCallPlayback, type PlaybackState } from './call-playback';
+import { playCallEndTone, playCallStartTone } from './call-tones';
 
 type Status = 'idle' | 'connecting' | 'connected' | 'error';
 type RtEvent = { type: string; [key: string]: unknown };
@@ -32,6 +33,8 @@ interface VoiceSessionProps {
 export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]' }: VoiceSessionProps) {
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [playBlocked, setPlayBlocked] = useState(false);
+  const retryPlay = useRef<(() => void) | null>(null);
   const [stageShown, setStageShown] = useState(false);   // a scene is on the stage: its card shows bottom-right
   const liveSessionIdRef = useRef('');
   const [callSession, setCallSession] = useState('');   // the connected call, for the parts drawn with it
@@ -193,6 +196,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
 
     setStatus('connecting');
     setError(null);
+    setPlayBlocked(false);
     let outputPlaying = false;
     let lastOutput = 0;
     let started = false;
@@ -306,32 +310,50 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       await audioCtx.audioWorklet.addModule('/draft-audio.js');
       if (!live()) { cleanupLocal(); return; }
       const playout = new AudioWorkletNode(audioCtx, 'draft-reply');
-      const turn = new SpeechTurn(classifySpeech, state => playout.port.postMessage(state));
+      let playback: ReturnType<typeof attachCallPlayback> | undefined;
+      const records: Array<PlaybackState & { at: number }> = [];
+      const flushPlayback = () => {
+        if (!sessionId || !records.length) return;
+        void fetch('/api/v1/voicelog/live/backend/playback', {
+          method: 'POST', headers: authHeaders(), keepalive: true,
+          body: JSON.stringify({ session_id: sessionId, entries: records.splice(0) }),
+        }).catch(() => {});
+      };
+      const turn = await SpeechTurn.open(classifySpeech, state => {
+        playout.port.postMessage(state);
+        playback?.turn(state);
+      });
+      if (!live()) { turn.close(); cleanupLocal(); return; }
+      const logTimer = window.setInterval(flushPlayback, 1000);
       const filter = new AudioWorkletNode(audioCtx, 'draft-microphone', {numberOfInputs: 2});
       playout.connect(filter, 0, 1);
       confirmSpeech = () => playout.port.postMessage('confirmed');
       let stopMic: (() => void) | undefined;
-      stopTurn = () => { turn.close(); stopMic?.(); filter.disconnect(); playout.disconnect(); playout.port.close(); };
+      let turnContext: AudioContext | undefined;
+      let stopCaptureSwitch: (() => void) | undefined;
+      stopTurn = () => {
+        playback?.close();
+        stopCaptureSwitch?.();
+        clearInterval(logTimer);
+        flushPlayback();
+        retryPlay.current = null;
+        turn.close();
+        stopMic?.();
+        if (turnContext && turnContext.state !== 'closed') void turnContext.close().catch(() => {});
+        filter.disconnect();
+        playout.disconnect();
+        playout.port.close();
+      };
       stopTurnRef.current = stopTurn;
       pc.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
-        if (audioEl) { audioEl.muted = true; audioEl.srcObject = stream; void audioEl.play().catch(() => {}); }
-        // Dan's voice plays louder than GPT-Live sends it, so the PC volume can stay low for other videos (11/22).
-        // The element keeps pulling the remote stream (Chrome plays a WebRTC stream into Web Audio only then) but is
-        // muted; the voice is heard through gain → limiter. If Web Audio fails, the element plays it as before.
-        try {
-          const voice = audioCtx.createMediaStreamSource(stream);
-          const gain = audioCtx.createGain();
-          gain.gain.value = voiceGain();
-          const limiter = audioCtx.createDynamicsCompressor();
-          limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20;
-          limiter.attack.value = 0.002; limiter.release.value = 0.2;
-          voice.connect(playout); playout.connect(gain); gain.connect(limiter); limiter.connect(audioCtx.destination);
-          void audioCtx.resume().catch(() => {});
-          if (audioEl) audioEl.muted = true;
-        } catch {
-          if (audioEl) audioEl.muted = false;
-        }
+        if (!audioEl || !live()) return;
+        playback?.close();
+        playback = attachCallPlayback(audioCtx, audioEl, e, playout, () => turnContext?.state === 'running' && turn.held, entry => {
+          records.push({ ...entry, at: Date.now() });
+          if (records.length >= 24) flushPlayback();
+        }, setPlayBlocked);
+        retryPlay.current = playback.retry;
         // AI音声の音量 → オーブの雲の揺らめき
         try {
           const src = audioCtx.createMediaStreamSource(stream);
@@ -358,9 +380,25 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       const destination = audioCtx.createMediaStreamDestination();
       audioCtx.createMediaStreamSource(lifted).connect(filter).connect(destination);
       const uplink = destination.stream;
-      stopMic = await observeMicrophone(audioCtx, uplink, packet => turn.push(packet));
+      // Detect human speech on the echo-cancelled mic, before the whisper boost amplifies fan noise.
+      // Keep interruption detection alive even if Chrome suspends the reply graph and
+      // playback moves to the HTML element. This observer outputs only silence.
+      turnContext = new AudioContext({ sampleRate: 48000 });
+      void turnContext.resume().catch(() => {});
+      stopMic = await observeMicrophone(turnContext, mic, packet => turn.push(packet));
       if (!live()) { cleanupLocal(); return; }
-      for (const track of uplink.getAudioTracks()) pc.addTrack(track, uplink);
+      // When Web Audio suspends it also stops producing the processed microphone stream.
+      const rawTrack = mic.getAudioTracks()[0];
+      const processedTrack = uplink.getAudioTracks()[0];
+      const captureTrack = () => audioCtx.state === 'running' ? processedTrack : rawTrack;
+      const sender = pc.addTrack(captureTrack(), uplink);
+      const syncCapture = () => { if (live()) void sender.replaceTrack(captureTrack()).catch(() => {}); };
+      audioCtx.addEventListener('statechange', syncCapture);
+      stopCaptureSwitch = () => {
+        audioCtx.removeEventListener('statechange', syncCapture);
+        processedTrack.stop();
+        lifted.getTracks().forEach(track => track.stop());
+      };
       // マイク音量 → オーブ全体の揺れ
       try {
         const src = audioCtx.createMediaStreamSource(mic);
@@ -458,6 +496,13 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         <CallSketch key={liveSessionIdRef.current} room={roomId} session={liveSessionIdRef.current} />
         <CallOwnerScreen key={`screen-${callSession}`} room={roomId} session={callSession} />
       </div>}
+
+      {playBlocked && status === 'connected' && (
+        <button type="button" onClick={() => retryPlay.current?.()}
+          className="fixed top-12 left-1/2 z-[62] -translate-x-1/2 rounded-full bg-white px-4 py-2 text-black">
+          ダンの声を再生
+        </button>
+      )}
 
       {(status === 'connecting' || status === 'error') && (
         <div className="dark pointer-events-auto fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-800 bg-neutral-950/90 px-3 py-1 text-xs text-neutral-300 shadow-lg" data-voice-status={status}>
