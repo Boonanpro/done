@@ -119,7 +119,7 @@ def claim(key):
         return dict(db.execute('SELECT * FROM work WHERE id=?', (key,)).fetchone())
 
 
-def finish(key, token, *, failed=False, cancelled=False):
+def finish(key, token, *, failed=False, cancelled=False, auth_failed=False):
     with connection() as db:
         row = db.execute('SELECT * FROM work WHERE id=? AND token=?', (key, token)).fetchone()
         if not row:
@@ -129,6 +129,10 @@ def finish(key, token, *, failed=False, cancelled=False):
             status, evidence, step = 'cancelled', '本人による停止。自動再開しない。', ''
         elif failed:
             status, evidence, step = 'blocked', '実行が失敗。完了とは扱わない。', '失敗の原因と実行済み操作を確認してから再開する。'
+        elif auth_failed and status == 'running':
+            status = 'ready' if row['attempts'] < 3 else 'blocked'
+            evidence = 'Claudeの認証が通らず、作業は完了していません。'
+            step = '認証を確認し、すでに済んだ操作を照合してから再開する。'
         elif status == 'running':
             status = 'ready' if row['attempts'] < 3 else 'blocked'
             evidence = 'ターンは終了したが、成果・残作業の確認記録が無い。'
@@ -246,7 +250,7 @@ async def execute(*, key, room_id, user_id, prompt, source='event', project_id=N
     row = claim(key)
     if not row:
         return '', False
-    text, landed, failed, cancelled = '', False, False, False
+    text, landed, failed, cancelled, auth_failed = '', False, False, False, False
     try:
         if use_receiver:
             job = await room_receiver.hand_over(room_id, user_id, row['prompt'])
@@ -260,7 +264,10 @@ async def execute(*, key, room_id, user_id, prompt, source='event', project_id=N
                 if event.get('type') == 'result':
                     landed, text = True, event.get('text') or text
                 elif event.get('type') == 'error':
-                    failed = True
+                    if event.get('code') == 'claude_auth':
+                        auth_failed = True
+                    else:
+                        failed = True
                 elif event.get('type') == 'cancelled':
                     cancelled = True
     except asyncio.CancelledError:
@@ -271,7 +278,7 @@ async def execute(*, key, room_id, user_id, prompt, source='event', project_id=N
         failed = True
         raise
     finally:
-        finish(key, row['token'], failed=failed, cancelled=cancelled)
+        finish(key, row['token'], failed=failed, cancelled=cancelled, auth_failed=auth_failed)
     return text, landed
 
 
