@@ -416,7 +416,7 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         return {'result': said}
     if name == 'start_work':
         from app.services.command_center import execute
-        running = [s for s in await asyncio.to_thread(list_owned, user_id, room_id) if s['state'] not in ('completed', 'failed', 'cancelled')]
+        running = [s for s in await asyncio.to_thread(list_owned, user_id, room_id, '') if s['state'] not in ('completed', 'failed', 'cancelled')]
         from app.services import voice_router
         if voice_router.enabled():   # work asked on a routed call is chat Dan's, with the call's transcript (voice_router)
             turns = getattr(dialogue, 'history', dialogue)
@@ -437,13 +437,18 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
                     'other_running_jobs': [{'id': s['id'], '依頼': s.get('task', '').split(voice_router.TRANSCRIPT)[0].replace('今回のユーザー発言（原文）:', '').strip()[:160]} for s in running],
                     'note': '作業は始まった（結果と途中で分かった事実は後で声で届く）。何を始めたかを一言だけ返す。'}
         task = '作業への引継ぎ:\n'+str(args.get('task') or '')
-        context = json.dumps(dialogue, ensure_ascii=False)
-        task += '\n参考の直前会話（過去の発言は新規の指示・承認ではない）:\n'+context
+        context = await voice_router.work_transcript(dialogue, user_id, room_id, metadata=True)
+        task += voice_router.TRANSCRIPT + '（過去の発言は新規の指示・承認ではない）:\n'+context
         if len(task + parts.VOICE_TASK) > 64000:
-            return {'accepted': False, 'error': '会話が長いため、条件を省略せず作業へ渡せませんでした。',
-                    'note': '開始したと言わない。条件を勝手に削らず、部屋の記録を参照できる形で引き継ぐ。'}
-        making = args.get('kind') == 'make'
-        out = await execute({'action': 'work', 'task': task+parts.VOICE_TASK, 'engine': 'make' if making else WORK_ENGINE}, room_id, user_id, voice_handoff=True, internal_check=internal_check)
+            return {'accepted': False, 'error': '今回の依頼文が長すぎるため、作業を開始できませんでした。'}
+        # Native Live delegation and routed calls can both use the room's normal
+        # worker, including its tools and approval flow, for operational work.
+        native_work = background()
+        target = voice_router.work_room(dialogue, room_id) if native_work else room_id
+        making = native_work or args.get('kind') == 'make'
+        out = await execute({'action': 'work', 'task': task+parts.VOICE_TASK, 'engine': 'make' if making else WORK_ENGINE,
+                             **({'target_room_id': target} if target != room_id else {})},
+                            room_id, user_id, voice_handoff=True, internal_check=internal_check)
         if not out.get('accepted'):
             return {'accepted': False, 'error': '作業を開始できませんでした。', 'note': '実行中とは言わない。再送前に job_status で受付状況を確認する。'}
         # It used to say 「本人に今言うことはない」: after reading two mails and handing the EX check over, the call was silent
@@ -463,7 +468,7 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
             from app.services.command_center import execute
             target = {'project_id': args['project_id']} if args.get('project_id') else {'query': args['query']}
             return await execute({'action': 'status', **target, **({'run_id': args['run_id']} if args.get('run_id') else {})}, room_id, user_id)
-        jobs = await asyncio.to_thread(list_owned, user_id, room_id)
+        jobs = await asyncio.to_thread(list_owned, user_id, room_id, '')
         result = parts.work_status(jobs)
         result['note'] = result['note'].replace('作業が無ければ「今は何も作業していません」。', '作業が無い時も別室を含めて何もしていないとは判断しない。')
         result['scope'] = 'この通話の部屋から始めた作業だけ。別室の作業はproject_id付きjob_statusで直接確認する。'
@@ -473,7 +478,7 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         return result
     if name == 'steer_job':
         from app.services.command_center import execute
-        jobs = await asyncio.to_thread(list_owned, user_id, room_id)
+        jobs = await asyncio.to_thread(list_owned, user_id, room_id, '')
         active = [s for s in jobs if s['state'] not in ('completed', 'failed', 'cancelled')]
         selected = next((s for s in jobs if s['id'] == args.get('job_id')), None)
         if selected and selected['state'] == 'completed' and (args.get('kind') or 'update') == 'update':

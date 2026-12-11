@@ -20,7 +20,7 @@ from app.services.voice_sideband import Dialogue
 def router_on(monkeypatch):
     monkeypatch.setenv('DAN_VOICE_ROUTER', '1')
     monkeypatch.setenv('DAN_VOICE_PLAIN', '1')
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room: [])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room, *scope: [])
 
 
 MAIL_CALL = [('user', 'まろっぴゃくさんじゅうを買おうと思っているので、商品リンクもちゃんとつけてメールを作ってください、まだ送るなよ'),

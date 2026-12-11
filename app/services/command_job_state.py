@@ -165,11 +165,16 @@ def public(s):
     return {k:s.get(k) for k in ('id','task','state','revision','applied_revision','events','seq',
         'confirmation','result','error','created_at','updated_at','run_id','room_id','report_message_id','current_tool','last_tool','last_observation')}
 
-def list_owned(user_id, origin_room_id):
+def list_owned(user_id, origin_room_id, meeting_since=None):
+    """Recent work, plus live jobs and this meeting’s results when requested."""
     if not ROOT.exists(): return []
     rows = []
     for p in ROOT.glob('*.json'):
         s = read(p.stem)
         if s and not s.get('internal_check') and s.get('user_id') == user_id and s.get('origin_room_id') == origin_room_id:
             rows.append(s)
-    return sorted(rows, key=lambda s:s['created_at'], reverse=True)[:20]
+    rows.sort(key=lambda s: s['created_at'], reverse=True)
+    if meeting_since is None:
+        return rows[:20]
+    return [s for index, s in enumerate(rows) if index < 20 or s['state'] not in TERMINAL
+            or (meeting_since and s['created_at'] >= meeting_since)]

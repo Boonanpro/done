@@ -158,6 +158,8 @@ def owner_input(scenario, turns, pages, now, quiet_for, screen):
                 lines.append(f"- {p.get('title') or p['url']}（{stock}）: {p.get('text_head', '')[:240]}")
     else:
         lines.append('画面に出たページ: まだ無い')
+    if screen.get('draft'):
+        lines.append('通話画面に表示中の送信案: ' + screen['draft']['body'][:1200])
     if screen.get('caption'):
         lines.append(f"画面の札: {screen['caption']}")
     lines.append(f"\n今 {now:.0f}秒。ダンが最後に声を出してから {quiet_for:.0f}秒。")
@@ -245,6 +247,32 @@ class Transcript:
         return new_dan
 
 
+async def read_test_drafts(owner, room, request, base):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from xml.etree import ElementTree
+    from urllib.parse import urlsplit
+    from app.services.outbound_message_service import OutboundMessageService
+    rows = await asyncio.to_thread(OutboundMessageService().list_for_room, room)
+    drafts = []
+    for row in rows:
+        if row['user_id'] != owner or row['source_room_id'] != room:
+            raise ValueError('対象の部屋が一致しません')
+        docs = []
+        for attachment in (row.get('action_data') or {}).get('attachments') or []:
+            url = urlsplit(attachment.get('url') or '')
+            if url.netloc or url.scheme or not re.fullmatch(r'/api/v1/files/[^/]+[.]docx', url.path, re.I):
+                continue
+            response = await request.get(base.rstrip('/') + url.path, max_redirects=0)
+            if not response.ok:
+                raise RuntimeError('Wordを取得できません')
+            with ZipFile(BytesIO(await response.body())) as archive:
+                root = ElementTree.fromstring(archive.read('word/document.xml'))
+            docs.append(''.join(root.itertext()))
+        drafts.append({'id': row['id'], 'status': row['status'], 'body': row['content'], 'docs': docs})
+    return drafts
+
+
 async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
     from openai import AsyncOpenAI
     from playwright.async_api import async_playwright
@@ -260,13 +288,13 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
     owner = resolve_owner_user_id()
     projects = ProjectService()
     project = await projects.create_project(owner, f"通話の試験: {scenario['name']}", description='voice_goal_call.py が作り、終わると消す部屋')
-    token = create_access_token(owner, '', timedelta(minutes=30))
+    token = create_access_token(owner, '', timedelta(seconds=max(1800, scenario.get('max_seconds', 240) + 300)))
     run = {'scenario': scenario['name'], 'base': base, 'project_id': project['id'], 'room_id': project.get('room_id'),
            'turns': [], 'decisions': [], 'pages': [], 'hangup_asked_at': None, 'closed_at': None}
     turns, page_facts, session = run['turns'], {}, {}
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream',
+            browser = await p.chromium.launch(args=['--mute-audio', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream',
                                                     '--disable-blink-features=AutomationControlled'])
             context = await browser.new_context(viewport=VIEWPORT, record_video_dir=str(out), record_video_size=VIEWPORT,
                                                 locale='ja-JP', timezone_id='Asia/Tokyo', color_scheme='dark', permissions=['microphone'])
@@ -298,10 +326,23 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
             started = time.monotonic()
             now = lambda: time.monotonic() - started
 
+            check_work = any(rule['kind'] == 'draft_with_word' for rule in scenario.get('checks', []))
+            shown_drafts = run['shown_drafts'] = []
+
             async def sync():
                 """Dan's new words and the newly shown pages; True when the call has closed."""
                 events = await page.evaluate('window.__ev')
                 transcript.take(events, turns)
+                if check_work:
+                    card = await page.locator('[data-stage-card]:visible').evaluate_all('''cards => {
+                      const el = cards.at(-1);
+                      if (!el) return null;
+                      return {id: el.dataset.stageCard,
+                        body: el.querySelector('textarea')?.value ?? el.querySelector('[data-stage-card-body]')?.innerText ?? ''};
+                    }''')
+                    if card and (not shown_drafts or card != shown_drafts[-1]['card']):
+                        shown_drafts.append({'at': now(), 'card': card})
+                    session['visible_card'] = card
                 for shown in stage_pages(log_path, session.get('id')):
                     if shown['url'] not in page_facts:
                         seen_at = round(now(), 1)
@@ -347,6 +388,7 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
                 if await sync(): break
                 last_dan = max((t['end'] for t in turns if t['role'] == 'dan'), default=0)
                 screen = await page.evaluate(SCREEN)
+                screen['draft'] = session.get('visible_card')
                 photo = None
                 if page_facts:   # a page has been on the screen: the owner side looks at the screen as it is now
                     # (2026-11-03: it was shown the first photograph only, and kept saying the name was not visible after Dan scrolled)
@@ -384,6 +426,11 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
             close = page.get_by_role('button', name='通話を終了')
             if await close.count(): await close.click()
             await page.wait_for_timeout(2000)
+            if check_work:
+                try:
+                    run['saved_drafts'] = await read_test_drafts(owner, run['room_id'], page.request, base)
+                except Exception as exc:
+                    run['harness_error'] = '保存した送信案か添付を読み返せませんでした: ' + type(exc).__name__
             await context.close()
             video = await page.video.path()
             if audio_b64: (out / 'voices.webm').write_bytes(base64.b64decode(audio_b64))

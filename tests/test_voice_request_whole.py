@@ -30,9 +30,10 @@ SUMMARY_CALL = [
 
 @pytest.fixture(autouse=True)
 def router_on(monkeypatch):
+    monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args: None)
     monkeypatch.setenv('DAN_VOICE_ROUTER', '1')
     monkeypatch.setenv('DAN_VOICE_PLAIN', '1')
-    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room: [])
+    monkeypatch.setattr('app.services.command_job_state.list_owned', lambda user, room, *scope: [])
 
 
 @pytest.fixture
@@ -93,7 +94,7 @@ async def test_the_general_backend_hands_the_whole_request_too(monkeypatch, room
     """luna's start_work used to pass the owner's last turn; it passes the request the router is working on."""
     from app.services import voice_responses
     got = []
-    async def start(user_id, room_id, dialogue, words, carried='', internal_check=False):
+    async def start(user_id, room_id, dialogue, words, carried='', internal_check=False, draft_context=None):
         got.append(words)
         return {'accepted': True, 'receipt': {'id': 'job-1'}}
     monkeypatch.setattr(voice_router, 'start_chat_dan', start)

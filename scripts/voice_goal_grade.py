@@ -218,6 +218,26 @@ def check_reply_gap(run, rule):
             'note': f"一番長い待ち {worst}秒" + (f"、遅い・答えなし {len(late)}回" if late else '')}
 
 
+def check_draft_with_word(run, rule):
+    """The same on-screen draft changes after the correction. Reopen its saved body and attached Word."""
+    drafts = run.get('saved_drafts', [])
+    passed = False
+    if len(drafts) == 1:
+        draft = drafts[0]
+        history = [(row['at'], row['card']['body']) for row in run.get('shown_drafts', [])
+                   if row['card']['id'] == draft['id']]
+        corrections = [t['start'] for t in run.get('turns', []) if t['role'] == 'owner'
+                       and re.search(rule['correction'], t['text'])]
+        def revised(text):
+            return all(word in text for word in rule['final']) and rule['original'] not in text
+        passed = (draft['status'] == 'pending' and revised(draft['body'])
+                  and len(draft['docs']) == 1 and revised(draft['docs'][0])
+                  and any(any(at < change and rule['original'] in body for at, body in history)
+                          and any(at > change and revised(body) for at, body in history)
+                          for change in corrections))
+    return {'name': 'draft_with_word', 'passed': passed}
+
+
 async def grade(run, scenario, context=None):
     from playwright.async_api import async_playwright
     checks = []
@@ -230,6 +250,7 @@ async def grade(run, scenario, context=None):
         for rule in rules:
             kind = rule['kind']
             if kind == 'pages': checks.append(await check_pages(run, rule, context))
+            elif kind == 'draft_with_word': checks.append(check_draft_with_word(run, rule))
             elif kind == 'hangup': checks.append(check_hangup(run, rule))
             elif kind == 'reply_gap': checks.append(check_reply_gap(run, rule))
             elif kind == 'shown_after_ask': checks.append(check_shown_after_ask(run, rule))
