@@ -193,6 +193,7 @@ class ProjectService:
         含めない。一覧の読み取りパスなので stale run の後始末（FAILED 更新）は
         ここでは行わない（開いた時の get_current_run が担当）。
         """
+        delegated_projects = set()
         ids = [p.get("id") for p in projects if p.get("id")]
         if not ids:
             return projects
@@ -208,12 +209,27 @@ class ProjectService:
             from app.services.run_service import background
             # dead runs are closed by run_reconciler; work in the background is not the chat working
             # (docs/current/chat-timeline-definition.md)
+            from app.services import command_job_state
+            projects_by_id = {p['id']: p for p in projects}
+            for row in rows.data or []:
+                meta = row.get('metadata') or {}
+                project = projects_by_id[row['project_id']]
+                if not background(row) or not meta.get('watch_id') or meta.get('origin_room_id') == project.get('room_id'):
+                    continue
+                try:
+                    job = command_job_state.read(meta['watch_id'])
+                except (ValueError, OSError):
+                    continue
+                if (command_job_state.delegated(job) and job.get('state') == 'running' and not job.get('waiting_for')
+                        and job['room_id'] == project.get('room_id') and job.get('user_id') == project.get('user_id')):
+                    delegated_projects.add(project['id'])
             running = {row["project_id"] for row in (rows.data or []) if not background(row)}
         except Exception as exc:
             logger.debug("Active-run enrichment skipped: %s", exc)
             running = set()
         for p in projects:
             p["has_active_run"] = p.get("id") in running
+            p["has_delegated_work"] = p.get("id") in delegated_projects
         return projects
 
     # ==================== Projects ====================
@@ -359,9 +375,10 @@ class ProjectService:
             f_read = ex.submit(self._enrich_projects_read_state, rows, user_id)
             f_run = ex.submit(self._attach_active_run_state, [dict(r) for r in rows])
             enriched = f_read.result()
-            running = {p["id"] for p in f_run.result() if p.get("has_active_run")}
+            activity = {p["id"]: p for p in f_run.result()}
         for p in enriched:
-            p["has_active_run"] = p.get("id") in running
+            p["has_active_run"] = activity[p["id"]]["has_active_run"]
+            p["has_delegated_work"] = activity[p["id"]]["has_delegated_work"]
         # LINE-style ordering: pinned items first (newer pins on top), then
         # the rest by activity. We do this in Python rather than SQL because
         # _enrich_projects_read_state already loads everything anyway.

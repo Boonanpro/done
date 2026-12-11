@@ -30,10 +30,10 @@ async def _room(project_id: str, user_id: str) -> str:
 
 
 @router.get("/{project_id}/parallel-jobs")
-async def list_jobs(project_id: str, current_user: TokenData = Depends(get_current_user)):
+async def list_jobs(project_id: str, current_user: TokenData = Depends(get_current_user), include_delegated: bool = False):
     from app.services import parallel_job_runner as runner
     room_id = await _room(project_id, current_user.user_id)
-    rows = await asyncio.to_thread(runner.room_jobs, current_user.user_id, room_id, 24, False)
+    rows = await asyncio.to_thread(runner.room_jobs, current_user.user_id, room_id, 24, False, include_delegated)
     return {"jobs": [runner.public(s) for s in rows],
             "models": [{"id": key, "label": runner.LABELS.get(key, key)} for key in runner.MODELS],
             "default_model": runner.DEFAULT_MODEL}

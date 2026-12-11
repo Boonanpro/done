@@ -73,6 +73,7 @@ class ProjectResponse(BaseModel):
     pinned_at: Optional[datetime] = None
     # ダンがこのプロジェクトで今まさに作業中か（一覧の「作業中」インジケーター用）
     has_active_run: bool = False
+    has_delegated_work: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
 

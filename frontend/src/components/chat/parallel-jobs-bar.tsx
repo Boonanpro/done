@@ -39,6 +39,7 @@ export interface ParallelJob {
   result_excerpt: string | null;
   report_message_id: string | null;
   active: boolean;
+  read_only?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -115,7 +116,7 @@ export function ParallelJobsBar({ projectId, onShowMessage, showWhenEmpty }: Par
 
   const { data } = useQuery<ParallelJobsResponse>({
     queryKey,
-    queryFn: () => jobsRequest<ParallelJobsResponse>(`/projects/${projectId}/parallel-jobs`),
+    queryFn: () => jobsRequest<ParallelJobsResponse>(`/projects/${projectId}/parallel-jobs?include_delegated=true`),
     enabled: !!projectId,
     retry: false,
     refetchIntervalInBackground: true,
@@ -241,9 +242,9 @@ export function ParallelJobsBar({ projectId, onShowMessage, showWhenEmpty }: Par
                     <span className="min-w-0 truncate font-medium text-foreground" title={job.task}>
                       {job.title}
                     </span>
-                    <span className="shrink-0 rounded border border-border px-1 py-px text-[10px] text-muted-foreground">
+                    {job.model_label && <span className="shrink-0 rounded border border-border px-1 py-px text-[10px] text-muted-foreground">
                       {job.model_label}
-                    </span>
+                    </span>}
                     <span className={`min-w-0 truncate ${stateTone}`} title={status}>
                       {status}
                     </span>
@@ -256,7 +257,7 @@ export function ParallelJobsBar({ projectId, onShowMessage, showWhenEmpty }: Par
                   ) : null}
 
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                    {job.active ? (
+                    {job.active && !job.read_only ? (
                       <>
                         <button
                           type="button"

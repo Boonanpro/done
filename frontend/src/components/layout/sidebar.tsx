@@ -252,7 +252,7 @@ export function Sidebar({
   }, [projectsData, queryClient]);
 
   const hubProject = projectsData?.projects?.find((p) => p.metadata?.role === 'command_center');
-  const hubRunning = !!hubProject?.has_active_run;
+  const hubRunning = !!(hubProject?.has_active_run || hubProject?.has_delegated_work);
   const hubUnread = pathname === '/command-center' ? 0 : (hubProject?.unread_count || 0);
 
   const filteredProjects = projectsData?.projects?.filter((p) =>
@@ -472,7 +472,7 @@ export function Sidebar({
                           >
                             {project.icon || '📁'}
                           </button>
-                          {project.has_active_run && (
+                          {(project.has_active_run || project.has_delegated_work) && (
                             <span
                               className="absolute -top-0.5 -right-1 flex h-2.5 w-2.5 pointer-events-none"
                               title="ダンが作業中"
@@ -527,7 +527,7 @@ export function Sidebar({
                                     <p className="truncate">{project.title}</p>
                                   </div>
                                   <p className="text-xs text-muted-foreground truncate">
-                                    {project.has_active_run ? (
+                                    {project.has_active_run || project.has_delegated_work ? (
                                       <span className="animate-pulse font-medium text-emerald-500">ダンが作業中…</span>
                                     ) : (
                                       formatRelativeTime(project.last_message_at || project.updated_at || project.created_at)
