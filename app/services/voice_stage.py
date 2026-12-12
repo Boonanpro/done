@@ -520,6 +520,7 @@ class Stage:
         self.version = int((read_state(room_id) or {}).get('version') or 0)
         self.caption, self.program, self.html, self.image, self.page_url, self.at = '', '', '', '', '', None
         self.frame = ''              # a live page of this site on the stage (a path: /preview/<slug>…), shown as the page itself
+        self.direct = None
         self.cue = None
         self.view_id = uuid.uuid4().hex
         self.command = None          # an action for that page, passed on by the screen (frame_command): {seq, action, at}
@@ -556,7 +557,7 @@ class Stage:
     def state(self, active=True):
         return {'room_id': self.room_id, 'session_id': self.session_id, 'version': self.version, 'caption': self.caption,
                 'program': self.program, 'html': self.html, 'image': self.image, 'page_url': self.page_url, 'frame': self.frame, 'card': self.card,
-                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
+                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'direct': self.direct, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
                 'active': active, 'scenes': len(self.scenes), 'results': self.results,
                 'owner_id': self.user_id, 'began': self.began, 'requests': list(self.requests.values())}
 
@@ -722,14 +723,15 @@ class Stage:
                  (scene.get('doc') or {}).get('id') or '', (scene.get('media') or {}).get('id') or '', scene.get('frame') or '', scene.get('cue'))
                 == (self.program, self.html, self.image, (self.card or {}).get('proposal_id') or '', (self.doc or {}).get('id') or '', (self.media or {}).get('id') or '', self.frame, self.cue))
 
-    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None):
+    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None, direct=None):
         """A new version for the screen: a caption alone, or a new scene (exactly one of program / html / image / card /
         doc / media). A card, document or picture with the same id as the one on the stage is a revision of that scene
         (one record, newest text)."""
         self.version += 1
         self.caption = caption
         self.at = datetime.now(timezone.utc).isoformat()
-        if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None:
+        if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
+            self.direct = direct
             self._owner_asked = False
             self._external_browser_room = None
             self._external_job_id = None
@@ -1469,6 +1471,7 @@ class Stage:
         if self._timer is not None: self._timer.cancel(); self._timer = None
         if self._flow_timer is not None: self._flow_timer.cancel(); self._flow_timer = None
         for task in list(self._tasks): task.cancel()
+        self.direct = None
         self.write(active=False)
         if _stages.get(self.room_id) is self: _stages.pop(self.room_id, None)
 

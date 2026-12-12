@@ -15,13 +15,14 @@ speak: |
   - 通話中は、成果物の本物の画面、番号や選択肢の大きな札、説明の図が出る。
   - 成果物の操作先を声で指定すると、画面のボタンや欄を光らせて操作する。送信などは読み上げと本人の承認を待つ。
   - 外のブラウザやスマホは操作中の実画面を連続表示する。ブラウザは通話画面の幅に合わせて並び直す。映像を指で押す操作には未対応。
-fingerprint: 88fdb340d49c22e5
-described: d40f97bf12b34743
+fingerprint: 259e7c9f45ce2a9f
+described: c803946fd9220fde
 last_review: "2026-10-31 説明は変えない: 通話中の実ブラウザを画面の幅に合わせる表示修正。操作方法は同じ。"
 ---
 # 通話中の画面
 
 ## 中にある物
+- 部屋を選ばない通話では、番号付きの表と作品の映像も「通話の資料」に表示する。送信案の表示に戻ったら表や動画への操作は止まる。
 
 - 「手描きボード」は通話中に開く。ボードを閉じると、通話を続けたまま元の画面に戻る。
 
@@ -62,7 +63,8 @@ last_review: "2026-10-31 説明は変えない: 通話中の実ブラウザを�
 `python scripts/place_map.py stamp voice-stage` が書き直す。手で直さない。
 
 - 見張るファイル: `frontend/src/app/artifacts/layout.tsx`, `frontend/src/app/voice-stage/page.tsx`, `frontend/src/components/artifacts/voice-controls-runtime.tsx`, `frontend/src/components/artifacts/voice-controls.ts`, `frontend/src/components/voice/stage-message-editor.tsx`, `frontend/src/components/voice/voice-stage.tsx`
-- ラベル: 「送信案の本文」
+- ラベル: 「送信案の本文」、「通話で届いた資料」
+- 試験の印: 「script-editor」
 
-<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "7b34687887", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "8cf194e1fc", "frontend/src/components/voice/voice-stage.tsx": "644bfca58c"} -->
+<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "9f39e3c770", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f", "frontend/src/components/voice/voice-stage.tsx": "950926f709"} -->
 <!-- place_map:auto:end -->

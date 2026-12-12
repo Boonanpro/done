@@ -208,6 +208,7 @@ class Router:
         self.dialogue, self.send, self.record, self.spoke = dialogue, send, record, spoke
         self.backend = backend      # the Responses spec the earlier delegation used (voice_responses.delegation)
         self.stage = stage
+        self.direct_results = []
         self.end_call = end_call
         self.judge = None
         self.mark = (0, 0)          # where the call's words stood at the last delegation (turn, characters): the owner's words since are the request
@@ -334,6 +335,11 @@ class Router:
             if window is None:
                 return await self.reply(delegation_id, created, '', spoken=False)
             words = window.request_words()
+            if not wants_send(words) and getattr(window.dialogue, 'work_board', False):
+                from app.services.call_direct import dispatch
+                direct = await dispatch(window, words)
+                if direct is not None:
+                    return await window.reply(delegation_id, created, direct, spoken=True)
             board_request(self.stage, delegation_id, words)
             if wants_send(words):
                 return await window.run('message', '', '', delegation_id, created)

@@ -53,6 +53,7 @@ export type StageMedia = {
 export type StageCue = { label: string; value: string; detail: string; choices?: string[] };
 
 export type StageState = {
+  direct?: import('./call-direct').Direct;
   results?: {path: string; label: string}[]; view_id?: string; version: number; caption: string; program: string; html?: string; image?: string; page_url?: string; frame?: string; card?: StageCard | null;
   cue?: StageCue | null; doc?: StageDoc | null; media?: StageMedia | null; command?: StageCommand | null;
   at: string | null; active: boolean; scenes?: number; session_id?: string;
@@ -188,7 +189,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, onScene, f
   const state = useVoiceStage(roomId, active, (s) => {
     const session = s.session_id || '';
     const next = sceneOf(s);
-    if (s.active && next) onScene?.(s);
+    if (s.active && (next || s.direct)) onScene?.(s);
     if (!next && s.program?.trim()) console.warn('[voice-stage] scene not drawable, keeping the last one');
     setShownScene((current) => {
       if (session !== current.session) return { scene: next, key: current.key + 1, session };
