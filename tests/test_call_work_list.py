@@ -102,6 +102,10 @@ def test_live_workboard_is_scoped_to_the_active_call(tmp_path,monkeypatch):
     call_work.board_request(stage,'d1','資料を作って')
     read=lambda:call_work.assemble('owner','room',voice_stage.read_state('room'),[],[])
     assert read()[0]['status']=='作業中'
+    call_work.board_request(stage,'bg_abcd1234','予定を調べて',lookup=True)
     stage.close()
+    call_work.finish_lookup(NS(room_id='room',session_id='call',user_id='owner'),
+        NS(id='bg_abcd1234',answer='金曜日の朝'), '完了','確認済み')
+    assert next(r for r in read() if r['id']=='bg_abcd1234')['result']=='金曜日の朝'
     call_work.board_request(stage,'d1','資料を作って',status='完了')
     assert not voice_stage.read_state('room')['active']

@@ -45,6 +45,32 @@ def board_request(stage, key, words, **fields):
         stage.write()
 
 
+def finish_lookup(call, lookup, status, text):
+    """An answer can arrive after hang-up. Do not reopen or overwrite a newer stage."""
+    import json
+    from app.services import voice_stage
+    stage = voice_stage.for_room(call.room_id)
+    if stage and stage.session_id == call.session_id:
+        board_request(stage, lookup.id, lookup.task, title=lookup.label, status=status,
+                      note=text, result=lookup.answer or text)
+        return
+    saved = voice_stage.read_state(call.room_id)
+    if saved.get('session_id') != call.session_id or saved.get('owner_id') != call.user_id:
+        return
+    path = lookup_path(call.room_id, lookup.id)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(dict(session=call.session_id, status=status, updated=jobs.now(),
+                                   note=text, result=lookup.answer or text), ensure_ascii=False), encoding='utf-8')
+    tmp.replace(path)
+
+
+def lookup_path(room, key):
+    from app.services.voice_stage import stage_file
+    if not re.fullmatch('bg_[a-f0-9]{8}', key):
+        raise ValueError('調べものの番号が正しくありません')
+    return stage_file(room).with_suffix('.'+key+'.json')
+
+
 def _item(key, words, title, status, created, updated, note='', result='', cards=None):
     media = [url.removeprefix('https://dan.paina.info') for _, url in result_links(result)
              if re.fullmatch(r'(?:https://dan\.paina\.info)?/api/v1/files/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:webp|jpg|jpeg|png|mp4|webm|mov)', url, re.I)]
@@ -88,13 +114,23 @@ def assemble(user, room, stage, rows, cards):
             and (j.get('from_call') or j.get('call_remainder') or (j.get('task') or '').startswith('通話で残った依頼の候補'))]
     current = [j for j in rows if session and (j.get('draft_context') or {}).get('session') == session]
     began = stage.get('began') or min((j['created_at'] for j in current), default=jobs.now())
-    rows = [j for j in rows if j in current or j['state'] not in jobs.TERMINAL or j['created_at'] >= began]
+    current_ids = {j['id'] for j in current}
+    rows = [j for j in rows if j['id'] in current_ids or j['state'] not in jobs.TERMINAL or j['created_at'] >= began]
     results = {row['id']:_job(row) for row in rows}
     for req in stage.get('requests', []):
         if req.get('hidden') or req.get('job'):
             continue
         if req['status'] == '作業中' and not stage.get('active'):
-            req = dict(req, status='止まった', note='通話終了時に作業の受付を確認できませんでした')
+            if req.get('lookup'):
+                import json
+                try:
+                    answer = json.loads(lookup_path(room, req['id']).read_text(encoding='utf-8'))
+                    if answer.get('session')==session:
+                        req = {**req, **answer}
+                except (OSError, ValueError):
+                    pass
+            else:
+                req = dict(req, status='止まった', note='通話終了時に作業の受付を確認できませんでした')
         results[req['id']] = _item(req['id'], req['words'], req.get('title') or '依頼を確認中',
                                   req['status'], req['created'], req['updated'], req.get('note',''), req.get('result',''))
     # Only cards belonging to this room and user. A card's saved state outranks

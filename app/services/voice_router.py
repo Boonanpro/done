@@ -721,9 +721,14 @@ class Router:
             draft = None
             if route in ('message', 'document', 'lookup', 'make', 'other'):
                 from app.services.draft_voice_work import room_context
-                draft = await asyncio.to_thread(room_context, self.user_id, target,
-                    (getattr(self.stage, 'card', None) or {}).get('proposal_id') if target == self.room_id else None,
-                    str(self.session_id))
+                card = (getattr(self.stage, 'card', None) or {}).get('proposal_id') if target == self.room_id else None
+                try:
+                    draft = await asyncio.to_thread(room_context, self.user_id, target, card, str(self.session_id))
+                except ValueError:
+                    if not card or route == 'message':
+                        raise
+                    # A closed draft cannot prevent unrelated work from starting.
+                    draft = {'room':str(target), 'provider':'live', 'session':str(self.session_id), 'proposal':None}
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
                                        **({'draft_context': draft} if draft else {}))
         if out.get('no_request'):

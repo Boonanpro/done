@@ -202,12 +202,11 @@ class Lookup:
     async def deliver(self, kind, text, parts=''):
         """Into the call while it lasts and into chat afterwards."""
         if getattr(getattr(self.call,'dialogue',None), 'work_board', False):
-            from app.services import voice_stage
-            from app.services.call_work import board_request
-            stage = voice_stage.for_room(self.call.room_id)
-            if stage and stage.session_id == self.call.session_id:
-                board_request(stage, self.id, self.task, title=self.label, note=text,
-                              status='完了' if kind=='result' else '止まった', result=self.answer or text)
+            from app.services.call_work import finish_lookup
+            try:
+                finish_lookup(self.call, self, '完了' if kind=='result' else '止まった', text)
+            except (OSError,ValueError):
+                self.call.record('lookup_board_failed', lookup_id=self.id)
         if not self.call.closed:
             return await self.call.say(kind, text)
         if not self.call.room_id:
@@ -496,7 +495,7 @@ class Call:
             from app.services import voice_stage
             from app.services.call_work import board_request
             stage = voice_stage.for_room(self.room_id)
-            board_request(stage, lookup.id, task, title=label)
+            board_request(stage, lookup.id, task, title=label, lookup=True)
             if old is not None:
                 board_request(stage, old.id, old.task, hidden=True)
         lookup.task_handle = asyncio.ensure_future(lookup.run())

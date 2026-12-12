@@ -99,6 +99,11 @@ export function CallWork({roomId,active=false,chat=false}:{roomId:string;active?
   const draft = scene?.card?.proposal_id;
   const showing = draft && items.find(i=>i.cards.some(c=>c.id===draft));
   const latest = items.reduce<Work|undefined>((last,row)=> !last || row.created > last.created ? row : last,undefined);
+  const latestId = useRef('');
+  useEffect(()=>{
+    if(active && latest && latestId.current && latestId.current!==latest.id && !picked?.cards.length && !picked?.approval)select('');
+    latestId.current=latest?.id || '';
+  },[active,latest?.id,picked?.cards.length,picked?.approval]);
   const newer = latest && scene?.at && Date.parse(latest.created)>Date.parse(scene.at);
   const useScene = active && scene && !picked && !showing && !newer;
   const item = picked || (!newer && showing) || (active ? latest : items.find(w=>w.cards.length) || latest);
