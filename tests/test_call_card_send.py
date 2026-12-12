@@ -119,3 +119,22 @@ def test_voice_handoff_includes_send_request_and_scope(tmp_path, monkeypatch):
         assert 'このまま送って' in voice_responses.INSTRUCTIONS
     finally:
         prompt_store._cache.clear()
+
+
+@pytest.mark.asyncio
+async def test_delivery_question_during_group_delivery(call, monkeypatch):
+    # The owner asks about progress after authorizing the visible set.
+    from tests.test_chat_shapes_answer_to import _Query
+    monkeypatch.setattr(_Query, 'gt', lambda self, key, value: self, raising=False)
+    call.job['id'] = 'job'
+    later = dict(call.message, id='question', created_at='2026-12-12T02:22:14Z',
+                 content='🎙 全員に送れた？それともまだ送ってない人がいる？それだけ教えて')
+    call.db.tables['chat_messages'].insert(0, later)
+    assert (await call.run('A'))['locked']
+    assert (await call.run('A', 'mark_sent'))['success']
+    assert (await call.run('B'))['locked']
+    later['content'] = 'まだ送ってない人がいる？残りは送らないで'
+    assert not (await call.run('C'))['success']
+    later['content'] = '今何時？'
+    call.cards['A']['action_data']['voice_job_id'] = 'different-job'
+    assert not (await call.run('C'))['success']
