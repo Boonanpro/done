@@ -362,10 +362,10 @@ def _voice_approval(sb, job, room_id, proposal, approval, rows):
                              r"送信お願い(?:します)?|送れ|送信しろ)(?:ください|下さい)?[ねよ]?[。！!]*$", words)):
         return denied
     # An explicit addressee overrides whichever card happened to be open.
-    names = re.findall(r"([一-龯ぁ-んァ-ヶA-Za-z0-9]{2,16})(?:さん|様)(?:に|へ|宛)", words)
+    names = re.findall(r"([一-龯ァ-ヶA-Za-z0-9]{2,16})(?:さん|様)(?:に|へ|宛)", words)
     ad = proposal.get("action_data") or {}
     target = _norm(ad.get("to_name") or ad.get("to"))
-    if names and not any(target.startswith(n) for n in names):
+    if len(names) == 1 and not re.search(r"(?:さん|様)(?:と|、|にも)", words) and not target.startswith(names[0]):
         return denied
     at = _ts(approved.get("created_at"))
     issued = _ts(job.get("created_at"))

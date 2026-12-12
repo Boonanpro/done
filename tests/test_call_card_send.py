@@ -105,3 +105,17 @@ async def test_approval_after_interruption_and_changed_focus(call):
     assert (await call.run('A', 'release'))['success']
     assert call.cards['A']['status'] == 'pending'
     assert 'voice_job_id' not in call.cards['A']['action_data']
+
+
+def test_voice_handoff_includes_send_request_and_scope(tmp_path, monkeypatch):
+    from app.services import draft_voice_work, voice_responses, prompt_store
+    monkeypatch.setenv('DAN_PROMPTS_DIR', str(tmp_path / 'prompts'))
+    prompt_store._cache.clear()
+    try:
+        note = draft_voice_work.context_note({'proposal': 'other'})
+        assert 'other' in note and 'action="send"' in note and 'approval=' in note
+        assert '開いているカードが別の相手なら対象に含めない' in note
+        assert '送信は本人が送信案カード' not in voice_responses.INSTRUCTIONS
+        assert 'このまま送って' in voice_responses.INSTRUCTIONS
+    finally:
+        prompt_store._cache.clear()
