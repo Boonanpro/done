@@ -29,6 +29,7 @@ import os
 import re
 import time
 from app.services import prompt_store
+from app.services.call_work import board_request, send_jobs, wants_send
 
 ACK_DELAY_MS = 800        # the longest wait the API allows before it asks the speech model for an acknowledgement itself
 SETTLE_S = .35            # the owner's last words may still be arriving when the delegation is created
@@ -215,6 +216,7 @@ class Router:
         self.look = False           # Jev said the request being routed needs the owner's screen (look_question)
         self.seen = []              # the pictures of his shared screen fetched for it (voice_owner_screen.Screen.look)
         self.tasks = set()
+        self.send_lock = asyncio.Lock()   # shared by the transcript windows of one call
         self.stage_requests = asyncio.Lock()   # a revision uses the draft made by the preceding request
         self.closed = False
         self.answering = {}         # delegation id -> (label, started): requests the earlier backend (luna) is working on now
@@ -331,6 +333,10 @@ class Router:
             window = self.claim_request()
             if window is None:
                 return await self.reply(delegation_id, created, '', spoken=False)
+            words = window.request_words()
+            board_request(self.stage, delegation_id, words)
+            if wants_send(words):
+                return await window.run('message', '', '', delegation_id, created)
             if self.judge is None:
                 from app.services.jev_decisions import Decisions
                 self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=200, retry_transient_after=10)
@@ -350,6 +356,7 @@ class Router:
                 return await window.luna(delegation_id, created, route=route)
             await window.run(route, target, span, delegation_id, created)
         except Exception as exc:
+            board_request(self.stage, delegation_id, '', status='止まった', note='依頼を受け取れませんでした')
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
             await self.reply(delegation_id, created, '今の頼みはうまく受け取れなかった。もう一度言ってほしい。')
         finally:
@@ -519,6 +526,23 @@ class Router:
         self.dialogue.request_words, self.dialogue.request_from = words, self.mark
         self.mark = (len(history) - 1, len(history[-1]['text'])) if history else (0, 0)
         self.marked_at = time.monotonic()
+        if wants_send(words) and route not in ('end', 'status') and not route.startswith('stop:'):
+            # The classifier can call a send request a "reply" to the only
+            # running job. Serialize matching plus creation, not execution.
+            from app.services.command_job_state import list_owned
+            async with self.send_lock:
+                rows = await asyncio.to_thread(list_owned, self.user_id, self.room_id,
+                                               getattr(self.dialogue, 'began_iso', ''))
+                matches = send_jobs(rows, str(self.session_id))
+                proposal = (getattr(self.stage, 'card', None) or {}).get('proposal_id')
+                exact = [j for j in matches if proposal and j['draft_context'].get('proposal') == proposal]
+                if len(exact) == 1:
+                    matches = exact
+                if len(matches) > 1:
+                    return await self.reply(delegation_id, created, '送信作業が複数あります。宛先を教えてください。')
+                if matches:
+                    return await self.change('change:job:' + matches[0]['id'], words, delegation_id, created)
+                return await self.to_chat_dan(words, 'message', delegation_id, created)
         if route == 'status':
             return await self.reply(delegation_id, created, await asyncio.to_thread(self.status_text), spoken=True)
         if route == 'clock':
@@ -582,6 +606,11 @@ class Router:
         has asked Dan for his own acknowledgement (ACK_DELAY_MS). Given earlier it was the one thing said, so Dan
         said the notice itself, the same sentence every time (2026-11-22, the owner: 毎回テンプレートのように言ってくる)."""
         from app.services.voice_say import say
+        entry = getattr(self.stage, 'requests', {}).get(delegation_id)
+        if entry and not entry.get('job') and entry['status']=='作業中' and spoken:
+            failed = any(word in text for word in ('できなかった','始められなかった','出せなかった','届けられなかった'))
+            board_request(self.stage, delegation_id, '', title=label_of(entry['words']),
+                          status='止まった' if failed else '完了', note=text, result=text)
         target = None if delegation_id.startswith('auto-') else delegation_id   # started by a promise: no delegation to answer
         if target is None and not str(text or '').strip(): return
         if not spoken:
@@ -699,6 +728,7 @@ class Router:
             self.record('route_job_refused', route=route)
             return await self.reply(delegation_id, created, f'「{label}」を始められなかった。{out.get("error") or ""}')
         job_id = (out.get('receipt') or {}).get('id')
+        board_request(self.stage, delegation_id, words, job=job_id)
         if job_id: self.jobs[job_id] = label
         self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id)
         await self.reply(delegation_id, created, prompt_store.fill('call/router-job-started', label=label), spoken=False)
@@ -734,6 +764,8 @@ class Router:
         out = await execute({'action': 'control_job', 'job_id': work_id, 'operation': 'update',
                              'task': '本人が通話で言った訂正・追加（こちらを優先）: ' + words}, self.room_id, self.user_id)
         ok = isinstance(out, dict) and isinstance(out.get('job'), dict)
+        if ok:
+            board_request(self.stage, delegation_id, words, job=work_id)
         await self.reply(delegation_id, created, '今の条件を作業に伝えた（反映はまだ確かめていない）。' if ok else '今の条件を作業に届けられなかった。', spoken=not ok)
 
     async def replied(self, words, delegation_id, created):
@@ -826,6 +858,8 @@ class Router:
             if not ended and not self.closed:
                 text = text or f'「{label}」には答えを出せなかった。'
                 if released:
+                    board_request(self.stage, delegation_id, words, title=label, result=text, note=text,
+                                  status='止まった' if '答えを出せなかった' in text else '完了')
                     await say(self.send, 'answer', text, self.record)
                 else:
                     await self.reply(delegation_id, created, text)

@@ -8,7 +8,8 @@ NO_SCREEN = {'close', 'hold', 'release', 'session_status', 'devices', 'list_devi
 async def execute(host, stage, tool, arguments):
     arguments = dict(arguments)
     source = SOURCES.get(tool)
-    display = stage is not None and source and arguments.get('action') not in NO_SCREEN
+    display = (stage is not None and source and arguments.get('action') not in NO_SCREEN
+               and not getattr(getattr(stage, 'dialogue', None), 'work_board', False))
     version = stage.version if display else None
     previous_room = getattr(stage, "_external_browser_room", None)
     previous_job = getattr(stage, "_external_job_id", None)

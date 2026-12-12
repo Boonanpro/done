@@ -533,6 +533,8 @@ class Stage:
         self._doc_mark, self._doc_refused = None, None
         self.media = None            # a picture made for the stage (generate_image), its prompt and state
         self._media_mark = None
+        self.began = datetime.now(timezone.utc).isoformat()
+        self.requests = {}
         self._read_back_at = -1e9   # when the server itself last read the draft back
         self.scenes = []
         self.results = []  # delivered links available for the duration of this call
@@ -555,7 +557,8 @@ class Stage:
         return {'room_id': self.room_id, 'session_id': self.session_id, 'version': self.version, 'caption': self.caption,
                 'program': self.program, 'html': self.html, 'image': self.image, 'page_url': self.page_url, 'frame': self.frame, 'card': self.card,
                 'doc': self.doc, 'media': self.media, 'cue': self.cue, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
-                'active': active, 'scenes': len(self.scenes), 'results': self.results}
+                'active': active, 'scenes': len(self.scenes), 'results': self.results,
+                'began': self.began, 'requests': list(self.requests.values())}
 
     def write(self, active=True):
         try:

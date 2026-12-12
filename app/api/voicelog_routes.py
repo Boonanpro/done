@@ -140,6 +140,15 @@ async def speech_endpoint(request: Request):
     return {'probability': await asyncio.to_thread(finished_probability, bytes(pcm))}
 
 
+@router.get('/work/{room_id}')
+async def call_work(room_id: str, request: Request):
+    from app.services.call_work import snapshot
+    user = _get_user(request)
+    if not await ChatService().get_room(room_id, user.user_id):
+        raise HTTPException(403, '部屋へのアクセス権がありません')
+    return await asyncio.to_thread(snapshot, user.user_id, room_id)
+
+
 @router.get('/stage/{room_id}')
 async def call_stage(room_id: str, request: Request, after: int = 0, wait: float = 25):
     """What the owner's screen shows during a call (voice_stage): the caption and the current scene. Long poll: answers
@@ -300,6 +309,8 @@ _EDITOR_TOOLS = [   # the editor assistant's shared definitions (the phone/web v
 
 
 class LiveSessionRequest(BaseModel):
+    work_board: bool = False
+    microphone: Literal['laptop', 'pinebuds', 'default'] = 'default'
     preview_only: bool = False
     server_delegation: bool = True   # kept for older apps; the server's sideband always answers (Responses delegation)
     sdp: str = Field(default='', max_length=65536)
@@ -347,6 +358,9 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
     from app.services import prompt_store
     with prompt_store.observed_reads() as reads:
         config = session_config(history, timezone=body.timezone, files=files, room_id=body.room_id, user_id=user.user_id)
+    if body.work_board:
+        from app.services.voice_live import speech_wake
+        config.update(speech_wake(body.microphone))
     backend = config.pop('_backend', None)   # the Responses spec the server itself runs when Jev routes the delegations (voice_router)
     if body.preview_only:
         from app.services.owner import resolve_owner_user_id
@@ -373,6 +387,9 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
             return {'session': {'id': data['session']['id']}, 'transport': data['transport'], 'preview_only': True, 'prompts': list(reads)}
         bind_session(pending_id, data['session']['id'])
         bound = True
+        if body.work_board:
+            from app.services.voice_live import get_session
+            get_session(data['session']['id'], user.user_id)['work_board'] = True
         # The backend model's function calls arrive only on the server's own connection to the call: it always answers them.
         from app.services import voice_sideband
         voice_sideband.note(data['session']['id'], body.room_id, 'voice_configured', prompts=list(reads))

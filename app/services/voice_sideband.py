@@ -786,6 +786,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             from app.services import voice_sketch, voice_live
             state = voice_live.get_session(session_id, user_id)
             if own and state is not None:
+                dialogue.work_board = bool(state.get('work_board'))
                 dialogue.sketch = state['sketch'] = voice_sketch.Sketch(dialogue, send)
                 from app.services import voice_owner_screen   # the screen he chose to show (call-owner-screen.tsx)
                 dialogue.owner_screen = state['owner_screen'] = voice_owner_screen.Screen(dialogue)

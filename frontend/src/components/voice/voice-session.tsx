@@ -2,6 +2,7 @@
 
 /** Live 1 owns conversation; the server answers delegations and speaks job results into the call. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { CallSketch } from './call-sketch';
 import { CallOwnerScreen } from './call-owner-screen';
 import { X } from 'lucide-react';
@@ -28,6 +29,7 @@ interface VoiceSessionProps {
 }
 
 export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]' }: VoiceSessionProps) {
+  const onBoard = usePathname() === '/call';
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [playBlocked, setPlayBlocked] = useState(false);
@@ -376,9 +378,12 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         peer.addEventListener('icegatheringstatechange', check); check();
       });
       if (!live()) { cleanupLocal(); return; }
+      const device = mic.getAudioTracks()[0]?.label || '';
+      const microphone = /pine[ -]?buds/i.test(device) ? 'pinebuds'
+        : /built[ -]?in|internal mic|microphone array|内蔵|マイク配列|マイク アレイ|マイクアレイ|macbook/i.test(device) ? 'laptop' : 'default';
       const response = await fetch('/api/v1/voicelog/live/session', {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai',
+        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai', work_board: onBoard, microphone,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, server_delegation: true }),
       });
       const session = await response.json();
@@ -415,7 +420,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       setError(e instanceof Error ? e.message : '接続に失敗しました');
       setStatus('error');
     }
-  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog]);
+  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog, onBoard]);
 
   // 見ている部屋が変わったらサーバーへ（つながった直後にも1回。同じ部屋は送り直さない）
   // （サーバーの通話の準備がまだなら少し待って送り直す。最大10回）
@@ -477,12 +482,12 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         </div>
       )}
 
-      <div
+      {!onBoard && <div
         className={`dark fixed bottom-4 right-4 z-50 ${stageWidthClass} max-h-[85vh] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-950 p-4 shadow-2xl ${stageShown ? '' : 'pointer-events-none invisible'}`}
         data-voice-stage-card={stageShown ? 'shown' : 'hidden'}
       >
         <VoiceStage roomId={roomId} active={status === 'connected'} className="w-full" onShown={setStageShown} />
-      </div>
+      </div>}
     </>
   );
 }

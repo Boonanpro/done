@@ -119,6 +119,8 @@ class Follower:
                 stage._put_card(row)
                 self.version = stage.version
                 return
+        if getattr(getattr(stage, 'dialogue', None), 'work_board', False):
+            return  # Explicit results only. A worker's navigation is private.
         if self.seen_proposal and (getattr(stage, 'card', None) or {}).get('proposal_id') == self.seen_proposal[0]:
             return  # Browsing to inspect the draft must not replace its touchable card with a picture.
         if stage.version != self.version and not routed:

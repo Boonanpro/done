@@ -34,6 +34,13 @@ Generate <|SpawnThinking|> before answering anything that depends on backend wor
 地名などに添えられたひらがなは読み方です。括弧の中まで重ねて読みません。"""
 
 
+def speech_wake(microphone):
+    """WebRTC wake only. Active turns stay with Live. Do not raise the bar for quiet or unknown mics."""
+    if microphone == 'laptop':
+        return {'wake_policy': {'type': 'speech', 'vad_threshold': 0.65}, 'idle_timeout_s': 8}
+    return {}
+
+
 def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None, user_id=None, title=''):
     """The Live session: the speech model's instructions with the local clock, the room's earlier conversation, and the
     Responses delegation (its tools come from voice_responses)."""

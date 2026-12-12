@@ -81,6 +81,7 @@ import { partKeys, type AnswerTo } from '@/lib/chat-shapes/answers';
 import { JOB_STATE_TEXT, readJobReport, type JobReport } from '@/lib/chat-shapes/job-report';
 import { elapsedText, liveLineText, liveRows, liveStartedAt, liveStepsFromEvents, sentSinceReply, type LiveStep } from '@/lib/chat-shapes/live-line';
 import { RoomBoard } from '@/components/chat/room-board';
+import { CallWork } from '@/components/voice/call-work';
 import { ParallelJobsBar } from '@/components/chat/parallel-jobs-bar';
 import { MediaGrid } from '@/components/chat/media-grid';
 import {MediaViewer, collectChatMedia, mediaKind} from '@/components/chat/media-viewer';
@@ -3701,6 +3702,7 @@ export function ProjectChatPanel({ projectId, commandCenter = false, editorChat 
         </div>
       ) : (
       <div ref={scrollContainerRef} onScroll={handleScroll} className="relative flex-1 overflow-y-auto overflow-x-hidden">
+        {commandCenter && project?.room_id && !isBooting && <CallWork roomId={project.room_id} chat />}
         {projectId && !isBooting ? <ParallelJobsBar showWhenEmpty={showParallelLauncher} projectId={projectId} onShowMessage={highlightAndScroll} /> : null}
         {/* 新着が無くても、上へスクロール中は常に「最新へ」ジャンプを出す */}
         {(hasNewMessages || isAwayFromBottom) && (
