@@ -126,23 +126,19 @@ async def test_a_whisper_that_goes_on_after_a_short_pause_is_read_whole(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_dan_is_told_when_a_whisper_could_not_be_made_out_but_not_over_and_over(monkeypatch):
+async def test_a_sound_that_could_not_be_read_as_words_is_not_answered(monkeypatch):
+    # 2026-12-12 11:29: the owner typed without speaking; each stretch of key sounds (unvoiced, 4〜7 s, read unsure) was
+    # announced as 「本人が今何か言ったが、聞き取れなかった」 and Dan said 「聞こえなかったよ」 ten times.
     monkeypatch.setattr(W, 'ANSWER_WAIT_S', 0)
     sent, log = [], []
     async def send(event): sent.append(event)
     clock = Clock()
-    listener = W.Listener(send, lambda phase, **f: log.append((phase, f)), clock=clock, transcriber=lambda a: ('', 'unsure'))
-    await feed(listener, clock, np.concatenate([floor(2), whisper(1.2), floor(1.4), whisper(1.2), floor(1.4)]))
-    await settle(listener)
-    spoken = [e for e in sent if e['type'] == 'session.commentary.append']
-    assert len(spoken) == 1 and '聞き取れなかった' in spoken[0]['content']
-    assert [p for p, _ in log].count('whisper_unheard') == 1
-    # breath or Whisper's inventions on quiet audio are not 「something was said」
-    sent.clear()
-    quiet = W.Listener(send, lambda *a, **k: None, clock=clock, transcriber=lambda a: ('', 'silent'))
-    await feed(quiet, clock, np.concatenate([floor(2), whisper(1.2), floor(1.4)]))
-    await settle(quiet)
+    for why in ('unsure', 'silent', 'loop'):
+        listener = W.Listener(send, lambda phase, **f: log.append((phase, f)), clock=clock, transcriber=lambda a, why=why: ('', why))
+        await feed(listener, clock, np.concatenate([floor(2), whisper(4.0), floor(1.4), whisper(7.0), floor(1.4)]))
+        await settle(listener)
     assert sent == []
+    assert {p for p, _ in log} == {'whisper_skipped'} and {f['why'] for _, f in log} == {'no_words'}
 
 
 @pytest.mark.asyncio

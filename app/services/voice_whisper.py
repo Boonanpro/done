@@ -25,9 +25,12 @@ utterance is 0.6 s of quiet (0.5 s cut whispered sentences in two on the 2026-09
 the transcription starts at 0.3 s of quiet, so at the end its result is mostly there (DRAFT_QUIET_FRAMES). What a whisper
 still costs against an ordinary voice: Live hears an ordinary voice itself and answers about 1 s after it ends; a whisper
 waits for the quiet, the 200 ms the sideband's copy of the input comes in, and the commentary.
-A whisper Whisper read but was unsure of (on the 2026-09 calls those were the owner's real attempts: 「もしもし」,
-「明日って何より」) is not handed over as words; Dan is told the owner said something he did not catch ('unheard'), so the
-owner is not left without an answer.
+A whisper Whisper read but was unsure of is not handed over, and nothing is said about it. From 11/8 Dan was told
+「the owner said something he did not catch」 for those, so a whisper read wrong was not left without an answer; but the
+sound of the owner typing is unvoiced like a whisper and is read unsure too. On 2026-12-12 11:29〜11:33 the owner typed
+without speaking and Dan said 「何て言ったか聞こえなかったよ」 ten times in the call (the owner: 「喋ってねえって、普通に
+タイピングしとるだけ」), each time repeating his last promise; from 11/26 to 12/12 the notice went out 25 times and a
+whisper was read as words twice. A whisper not caught is said again by the owner; a sound that was not speech gets no answer.
 
 Switch: DAN_VOICE_WHISPER=0 turns it off. Audio is held in memory for the length of one utterance and never written.
 """
@@ -60,8 +63,6 @@ LIVE_GRACE_S = 1.0           # Live's own words this soon around an utterance me
 DAN_GUARD_S = 1.0            # this soon after Dan's voice, input is his voice coming back (the phone's echo arrives 0.3〜0.6 s late)
 DAN_AUDIBLE_DB = -45.0       # Dan's output this loud is heard in the in-ear mic
 ANSWER_WAIT_S = 6.0          # the speech model has answered a whisper when Dan speaks within this
-UNHEARD_MIN_S = 0.8          # a whisper this long that Whisper read unsure: Dan is told something was said
-UNHEARD_EVERY_S = 10.0       # ...at most this often
 DAN_SPEECH_CUT_MIN_S = 0.6   # what is left of an utterance after Dan's voice (and DAN_GUARD_S) is transcribed if this long
 MIN_LOGPROB = -0.8           # below this Whisper was guessing: the readings this unsure on the 2026-09 calls were wrong
 # Whisper's known inventions on quiet or empty audio (the recordings of 2026-09-24〜30 produced each of these).
@@ -342,7 +343,6 @@ class Listener:
         self.dan_until = 0.0         # Dan's voice is audible (in the earbuds, so in their mic) until then
         self.dan_spans = []          # [start, end] of Dan's audible voice in the last 30 s
         self.drafts = {}             # utterance uid -> (speech frames, transcription task) read ahead
-        self.unheard_at = -1e9
         self.tasks = set()
         self.closed = False
         self.warmed = False
@@ -445,8 +445,6 @@ class Listener:
         flags = {'trimmed': True} if trimmed else {'read_ahead': True} if ahead else {}
         if not text:
             self.record('whisper_skipped', why='no_words', reading=why, voiced=voiced, speech_s=speech_s, transcribe_ms=ms, **flags)
-            if why == 'unsure' and speech_s >= UNHEARD_MIN_S and not self._live_heard(began, ended) and not self._dan_speaking(began, ended):
-                await self._unheard(ended)
             return
         if self._live_heard(began, ended):
             self.record('whisper_skipped', why='live_heard', voiced=voiced, speech_s=speech_s, transcribe_ms=ms, chars=len(text))
@@ -468,15 +466,6 @@ class Listener:
         self.record('whisper_heard', voiced=voiced, speech_s=speech_s, transcribe_ms=ms, chars=len(text),
                     after_end_ms=round((sent - ended) * 1000), **flags)
         await self._answered(sent, ended)
-
-    async def _unheard(self, ended):
-        now = self.clock()
-        if now - self.unheard_at < UNHEARD_EVERY_S:
-            return
-        self.unheard_at = now
-        await self._say('unheard', '本人が今何か言ったが、聞き取れなかった。')
-        self.record('whisper_unheard', after_end_ms=round((now - ended) * 1000))
-        await self._answered(now, ended)
 
     async def _say(self, kind, text):
         from app.services.voice_say import say

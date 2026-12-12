@@ -595,3 +595,25 @@ async def test_filler_is_not_an_instruction_to_create_work():
     assert not voice_calls.is_chat_answer('添付した資料を見て')
     out = await voice_router.start_chat_dan('fixture', 'fixture', [], 'んうん')
     assert not out['accepted'] and out['no_request']
+
+
+@pytest.mark.asyncio
+async def test_an_answer_dan_started_himself_says_nothing_when_it_has_nothing(monkeypatch):
+    # 2026-12-12 11:31: the owner typed in silence; Dan's own 「送れたら短く言うね」 was taken as a promise, the backend
+    # had nothing to answer, and the owner heard 「今の頼みにはまだ答えを出せていないよ」.
+    import time as _time
+    from app.services import voice_router
+    from app.services.voice_sideband import Dialogue
+    monkeypatch.setattr(voice_router, 'ACK_DELAY_MS', 0)
+    dialogue = Dialogue()
+    dialogue.add('user', '面談のLINEを送って')
+    sent, log = [], []
+    async def send(event): sent.append(event)
+    router = voice_router.Router('session', 'u', 'r', dialogue, send, lambda phase, **f: log.append(phase), {},
+                                 backend={'model': 'gpt-6-luna'}, observe_only=True)
+    async def nothing(*args, **kwargs): return '', False
+    monkeypatch.setattr(router, '_luna_loop', nothing)
+    await router.luna('auto-1', _time.monotonic())
+    assert not sent and 'route_answered' not in log
+    await router.luna('item_asked', _time.monotonic())     # the owner asked: he is told it found no answer
+    assert sent and '答えを出せなかった' in str(sent)
