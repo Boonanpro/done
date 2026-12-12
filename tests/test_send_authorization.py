@@ -265,3 +265,12 @@ def test_loom_particle_swap_is_not_the_same_words():
     r = check_recording(approval="中村さんに送って", owner_messages=[LOOM_MSG],
                         transcripts={"m1": spoken}, proposal=CARD)
     assert not r["ok"]
+
+
+def test_12_12_imperative_okure_passes():
+    # 12/12 本人「当日面談の方は今すぐ送れ。」が通らず、送るのが遅れた
+    m = msg("文章は両方直した。\nそれ確認できたらリマインドメッセージを送る\n当日面談の方は今すぐ送れ。")
+    assert check(approval="当日面談の方は今すぐ送れ。", latest_owner_message=m, watch_notes=[], proposal=prop())["ok"]
+    # 「送れない」「送れる？」「送れば」は許可ではない
+    for t in ("今日は送れないかも", "これ送れる？", "送ればいいのかな", "送れました？"):
+        assert not check(approval=t, latest_owner_message=msg(t), watch_notes=[], proposal=prop())["ok"], t
