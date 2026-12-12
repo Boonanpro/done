@@ -866,6 +866,10 @@ class Router:
             self.record('route_luna', delegation_id=delegation_id[:40], seconds=round(time.monotonic() - started, 1),
                         chars=len(text or ''), ended=ended, released=released)
             if not ended and not self.closed:
+                if not text and delegation_id.startswith('auto-'):
+                    # Started by Dan's own words, not by a request: with nothing to answer, nothing is said. 2026-12-12
+                    # 11:31 the owner was typing in silence and heard 「今の頼みにはまだ答えを出せていないよ」.
+                    return
                 text = text or f'「{label}」には答えを出せなかった。'
                 if released:
                     board_request(self.stage, delegation_id, words, title=label, result=text, note=text,

@@ -26,7 +26,6 @@ KINDS = {
     'chat': 'what the owner sent to the room\'s chat during the call',
     'touch': 'what the owner pressed on the call\'s screen (a pin, a photo card, a frame; 2026-11-12)',
     'heard': 'the owner\'s own words the speech model did not hear itself (a whisper the server heard, voice_whisper)',
-    'unheard': 'the owner said something neither the speech model nor the server could make out (voice_whisper)',
 }
 # Nothing is given while the owner is speaking: what is given is said at once, over his words. On 11/16 11:18 the answer to
 # a delegation made 4 s into 「2本目の編集も始めたいですね」 was given while he went on talking (the owner: 話し終わる前に
