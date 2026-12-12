@@ -505,10 +505,10 @@ class OutboundMessageService:
         if row["status"] != "pending":
             raise ValueError(f"この送信案は既に {row['status']} です（二重送信防止）")
         channel = ad.get("channel") or "other"
+        if voice_job_id and sent_by == "dan":
+            ad["voice_job_id"] = voice_job_id
         if channel not in SERVER_SENDABLE:
             if sent_by == "dan":
-                if voice_job_id:
-                    ad["voice_job_id"] = voice_job_id
                 return self._claim_for_send(row, ad)
             if sent_by != "user" or not row.get("source_room_id") or not ad.get("to") or not row["content"].strip():
                 raise ValueError("送信する部屋・宛先・本文を確認してください。")

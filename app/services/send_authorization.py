@@ -326,7 +326,7 @@ def _prior(sb, room_id, user_id, proposal, owner_id, approval, receipt):
     return review_prior(approval, proposal, owner, context, later, receipt)
 
 
-def _used_elsewhere(sb, room_id, user_id, proposal, rows, approval) -> bool:
+def _used_elsewhere(sb, room_id, user_id, proposal, rows, approval, *, voice_job_id=None) -> bool:
     """前の発言の許可を使う時だけ: その発言の後に、ダンが別の送信案を送った（送信中にした）か。"""
     quote = _norm(approval)
     if not rows or len(quote) < 2 or quote in _norm(rows[0].get("content") or ""):
@@ -339,7 +339,9 @@ def _used_elsewhere(sb, room_id, user_id, proposal, rows, approval) -> bool:
               .in_("status", ["sent", "sending"]).gt("updated_at", m["created_at"])
               .limit(20).execute()).data or []
     pid = (proposal or {}).get("id")
-    return any(o["id"] != pid and (o["status"] == "sending" or (o.get("action_data") or {}).get("sent_by") == "dan")
+    return any(o["id"] != pid
+               and not (voice_job_id and (o.get("action_data") or {}).get("voice_job_id") == voice_job_id)
+               and (o["status"] == "sending" or (o.get("action_data") or {}).get("sent_by") == "dan")
                for o in others)
 
 
@@ -377,8 +379,14 @@ def _voice_approval(sb, job, room_id, proposal, approval, rows):
              .eq("sender_type", "ai").eq("content", card_marker(proposal["id"])).limit(1).execute()).data
     if not shown or not (created <= _ts(shown[0]["created_at"]) <= at):
         return denied
-    return check_recent(approval=approval, owner_messages=rows, watch_notes=[], proposal=proposal,
-                        used_elsewhere=_used_elsewhere(sb, room_id, job["user_id"], proposal, rows, approval))
+    # A delivery-status question is neither permission nor a cancellation.
+    # Keep all other clauses, including a hold in the same utterance, intact.
+    index = rows.index(approved)
+    later = [dict(r, content=re.sub(r"送って(?:い)?ない人(?:が|は)?(?:いる|いますか)[?？]",
+                                    "", r.get("content") or "")) for r in rows[:index]]
+    used = _used_elsewhere(sb, room_id, job["user_id"], proposal, rows, approval, voice_job_id=job.get("id"))
+    return check_recent(approval=approval, owner_messages=later + rows[index:], watch_notes=[],
+                        proposal=proposal, used_elsewhere=used)
 
 
 async def authorize(
