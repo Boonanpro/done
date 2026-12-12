@@ -1,9 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
-import { TimelinePreview } from '@/components/video-review/timeline-preview';
-import type { EditSequence, SequenceAsset } from '@/components/video-review/video-review-editor';
+import { useEffect, useRef, useState } from 'react';
+import type { CallEditorCommand } from '../video-review/use-call-editor';
 import { stageHeaders } from './voice-stage';
 
 type Row = { id: string; cells: string[]; start: number; end: number; caption: boolean; label: string };
@@ -14,8 +12,7 @@ export type Direct = {
   selected?: string;
   rows: Row[];
   id?: string;
-  sequence: EditSequence;
-  assets: SequenceAsset[];
+  editor_rev?: string;
   at?: number;
   playing?: boolean;
   duration: number;
@@ -26,44 +23,19 @@ export type Direct = {
   notice?: string;
   pending?: { message: string };
 };
-function stamp(t: number) {
-  return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-}
+type Props = { view: Direct; room: string; session: string };
+type Focus = { selected: string; at: number; playing: boolean; content_id?: string; editor_rev?: string };
 
-export function CallDirect({ view, room, session }: { view: Direct; room: string; session: string }) {
-  const [selected, select] = useState(view.selected || '');
-  const [at, seek] = useState(view.at || 0);
-  const [playing, play] = useState(!!view.playing);
-  const [seekRev, bump] = useState(0);
+function useFocus({ view, room, session }: Props, focus: Focus | null) {
   const [offline, setOffline] = useState(false);
-  const current = useRef({ selected, at, playing });
+  const current = useRef<Focus | null>(null);
   const index = useRef(0);
-  const activeClip = useRef<HTMLButtonElement | null>(null);
-  const chosen = useRef<HTMLButtonElement | null>(null);
-  const end = useCallback(() => play(false), []);
-  const move = (t: number) => {
-    seek(t);
-    bump((n) => n + 1);
-  };
-  function pick(key: string, jump = true) {
-    const row = view.rows.find((r) => r.id === key);
-    if (!row) return;
-    select(key);
-    if (view.kind === 'video') {
-      play(false);
-      if (jump) move(row.start);
-    }
-  }
-  useEffect(() => {
-    current.current = { selected, at, playing };
-  }, [selected, at, playing]);
-  useEffect(() => {
-    chosen.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [selected]);
+  const publish = useRef<() => void>(() => {});
   useEffect(() => {
     let stopped = false;
-    const report = (visible: boolean) => {
+    function report(visible: boolean) {
       const order = ++index.current;
+      const state = current.current;
       void fetch('/api/v1/voicelog/stage/' + encodeURIComponent(room) + '/focus', {
         method: 'POST',
         headers: { ...stageHeaders(), 'Content-Type': 'application/json' },
@@ -71,8 +43,9 @@ export function CallDirect({ view, room, session }: { view: Direct; room: string
           session_id: session,
           rev: view.rev,
           index: order,
-          ...current.current,
-          visible: visible && !document.hidden,
+          playing: false,
+          ...state,
+          visible: visible && !!state && !document.hidden,
         }),
       })
         .then(async (r) => r.ok && (await r.json()).accepted)
@@ -80,25 +53,120 @@ export function CallDirect({ view, room, session }: { view: Direct; room: string
         .then((ok) => {
           if (!stopped && order === index.current) setOffline(!ok);
         });
-    };
-    function send() {
-      report(true);
     }
-    send();
-    const timer = setInterval(send, playing ? 350 : 2000);
+    const send = () => report(true);
+    publish.current = send;
     document.addEventListener('visibilitychange', send);
+    // The editor sends its own heartbeat. Never renew a frozen frame's selection.
+    const timer = view.kind === 'video' ? undefined : setInterval(send, 2000);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', send);
       stopped = true;
       report(false);
     };
-  }, [view.rev, room, session, selected, playing, seekRev]);
-  const video = view.kind === 'video';
-  const active = video ? view.rows.findIndex((r) => !r.caption && r.start <= at && at < r.end) : -1;
+  }, [view.rev, view.kind, room, session]);
   useEffect(() => {
-    if (!selected) activeClip.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, selected]);
+    current.current = focus;
+    publish.current();
+  }, [view.rev, focus]);
+  return offline;
+}
+
+function CallVideo(props: Props) {
+  const { room, view } = props;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [state, setState] = useState<{ rev: string; focus: Focus } | null>(null);
+  const offline = useFocus(props, state?.rev === view.rev ? state.focus : null);
+  const params = new URLSearchParams({ room_id: room, content_id: view.id!, app: '0', call: '1' });
+  useEffect(() => {
+    const command: CallEditorCommand = {
+      type: 'call-editor-command',
+      room,
+      content: view.id!,
+      rev: view.rev,
+      editorRev: view.editor_rev,
+      at: view.at || 0,
+      playing: !!view.playing,
+      selected: view.selected || '',
+      ids: view.rows.map((row) => row.id),
+    };
+    const send = () => frame.current?.contentWindow?.postMessage(command, location.origin);
+    function receive(event: MessageEvent) {
+      const data = event.data;
+      if (
+        event.origin !== location.origin ||
+        event.source !== frame.current?.contentWindow ||
+        data?.room !== room ||
+        data.content !== view.id
+      )
+        return;
+      if (data.type === 'call-editor-ready') {
+        send();
+        return;
+      }
+      if (data.rev !== view.rev) return;
+      if (data.type === 'call-editor-closed') setState(null);
+      if (data.type === 'call-editor-focus') {
+        setState(
+          data.ready
+            ? {
+                rev: view.rev,
+                focus: {
+                  content_id: view.id,
+                  editor_rev: data.editorRev,
+                  selected: data.selected,
+                  at: data.at,
+                  playing: data.playing,
+                },
+              }
+            : null,
+        );
+      }
+    }
+    window.addEventListener('message', receive);
+    send();
+    return () => window.removeEventListener('message', receive);
+  }, [room, view]);
+  return (
+    <article data-direct="video" className="flex min-h-0 flex-1 flex-col">
+      {offline ? (
+        <p role="alert">編集位置を通話に伝えられません。作品を開き直してください。</p>
+      ) : (
+        view.notice &&
+        state?.rev === view.rev && (
+          <p className="px-3 py-1 text-sm text-emerald-600" role="status">
+            {view.notice}
+          </p>
+        )
+      )}
+      <iframe
+        ref={frame}
+        className="min-h-0 w-full flex-1 border-0"
+        title={view.title}
+        src={'/production-workspace?' + params}
+        allow="fullscreen; autoplay"
+      />
+    </article>
+  );
+}
+
+export function CallDirect(props: Props) {
+  return props.view.kind === 'video' ? <CallVideo {...props} /> : <CallList {...props} />;
+}
+
+function CallList(props: Props) {
+  const { view } = props;
+  const [focus, setFocus] = useState<Focus>({ selected: view.selected || '', at: 0, playing: false });
+  const { selected } = focus;
+  const offline = useFocus(props, focus);
+  const chosen = useRef<HTMLButtonElement | null>(null);
+  function pick(id: string) {
+    setFocus({ selected: id, at: 0, playing: false });
+  }
+  useEffect(() => {
+    chosen.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selected]);
   const table = view.kind === 'table';
   const label = (i: number) => (
     <span className="inline-flex min-w-8 justify-center rounded-md bg-emerald-500/15 px-1.5 py-1 text-xs font-semibold tabular-nums text-emerald-800 dark:text-emerald-200">
@@ -109,11 +177,8 @@ export function CallDirect({ view, room, session }: { view: Direct; room: string
     <article data-direct={view.kind} className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-6">
       <div>
         <div className="mb-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <span>{video ? '動画編集' : table ? '一覧' : '作品を選択'}</span>
-          <span>
-            {view.rows.length}
-            {video ? 'クリップ' : '件'}
-          </span>
+          <span>{table ? '一覧' : '作品を選択'}</span>
+          <span>{view.rows.length}件</span>
           {view.filter && (
             <span className="rounded-md bg-amber-500/15 px-2 py-1 text-amber-800 dark:text-amber-200">
               {view.filter}
@@ -181,72 +246,19 @@ export function CallDirect({ view, room, session }: { view: Direct; room: string
           <p className="text-xs leading-5 text-muted-foreground">{view.note}</p>
         </>
       ) : (
-        <div className={video ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_15rem]' : ''}>
-          {video && (
-            <div className="min-w-0">
-              <div className="aspect-video overflow-hidden rounded-xl bg-black">
-                <TimelinePreview
-                  sequence={view.sequence}
-                  assets={view.assets}
-                  currentTime={at}
-                  seekRev={seekRev}
-                  format={view.sequence.format || '16:9'}
-                  playing={playing}
-                  onTimeChange={seek}
-                  onEnded={end}
-                  selectedClipId={selected}
-                  onPick={(key) => key && pick(key, false)}
-                />
-              </div>
-              <div className="mt-3 flex items-center gap-3">
-                <button
-                  className="rounded-full bg-emerald-300 p-2.5 text-emerald-950"
-                  aria-label={playing ? '一時停止' : '再生'}
-                  onClick={() => play(!playing)}
-                >
-                  {playing ? <Pause size={17} /> : <Play size={17} />}
-                </button>
-                <input
-                  aria-label="再生位置"
-                  type="range"
-                  className="min-w-0 flex-1 accent-emerald-500"
-                  min={0}
-                  max={view.duration}
-                  step={0.01}
-                  value={at}
-                  onChange={(e) => {
-                    select('');
-                    move(Number(e.target.value));
-                  }}
-                />
-                <span className="text-xs tabular-nums">
-                  {stamp(at)} / {stamp(view.duration)}
-                </span>
-              </div>
-            </div>
-          )}
-          <div className="max-h-[54vh] space-y-1 overflow-y-auto rounded-xl border p-1.5">
-            {view.rows.map((row, i) => (
-              <button
-                key={row.id}
-                ref={selected === row.id ? chosen : active === i ? activeClip : null}
-                aria-current={active === i}
-                aria-pressed={selected === row.id}
-                onClick={() => pick(row.id)}
-                className="flex w-full items-center gap-3 rounded-lg p-2 text-left text-sm aria-current:bg-muted hover:bg-muted aria-pressed:bg-emerald-500/15 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-emerald-500"
-              >
-                {label(i)}
-                <span>
-                  {video && (
-                    <span className="block text-xs tabular-nums text-muted-foreground">
-                      {stamp(row.start)} – {stamp(row.end)} · {row.caption ? '字幕' : '映像'}
-                    </span>
-                  )}
-                  {row.label}
-                </span>
-              </button>
-            ))}
-          </div>
+        <div className="max-h-[54vh] space-y-1 overflow-y-auto rounded-xl border p-1.5">
+          {view.rows.map((row, i) => (
+            <button
+              key={row.id}
+              ref={selected === row.id ? chosen : null}
+              aria-pressed={selected === row.id}
+              onClick={() => pick(row.id)}
+              className="flex w-full items-center gap-3 rounded-lg p-2 text-left text-sm hover:bg-muted aria-pressed:bg-emerald-500/15 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-emerald-500"
+            >
+              {label(i)}
+              <span>{row.label}</span>
+            </button>
+          ))}
         </div>
       )}
     </article>

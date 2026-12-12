@@ -6,25 +6,31 @@ ready: 'main[aria-label="ダンとの通話"] button'
 reach: ダンに電話する
 watches:
   - frontend/src/app/call/page.tsx
-  - frontend/src/components/voice/call-work.tsx
+  - frontend/src/components/voice/voice-session.tsx
+  - frontend/src/components/video-review/use-call-editor.ts
   - frontend/src/components/voice/call-direct.tsx
 speak: |
-  - やることの一覧で通話中と通話後に案件ごとの状態、確認待ち、成果を見られる。
-  - 通話の資料には、面談一覧や購入一覧の行、動画の映像と字幕が番号付きで出る。選択した番号を声で指定できる。
-fingerprint: 96ee482f244c3c3f
-described: cc1b40003d315781
+  - 通話前と終了後は黒い画面の中央に「ダンに電話する」だけがある。通話中は右上の「通話を終了」と、頼んだ実物だけが出る。
+  - 動画は制作エディターで開き、クリックしたクリップや再生位置を声で指定できる。表は行番号で選ぶ。
+fingerprint: 0e8f0d49a685dd4c
+described: 0e79cd84078b2bcb
+last_review: "2026-12-12 説明は変えない: 声で移動した時、指定した秒に合わせる"
 ---
 # 通話画面
 発信しない確認は scripts/check_call_plain.py の模擬接続を使う。通話中の表示領域は 687×492 でも操作できること。
 
 ## 中にある物
-- やることの右に「通話の資料」がある。表は行番号と列名、動画は再生位置と映像・字幕の番号を表示する。クリックした行やクリップも選択できる。
+- 「通話の資料」は今の通話で見せる物が来た時に使う。表、送信案、動画エディターなどを表示する。過去の仕事一覧や完了の札は出さない。
 
 ## 行き方（みきさんから見て）
 - 「ダンに電話する」から「面談一覧を見せて」「スヤさんの3本目を見せて」と話す。
 
 ## 道具で動かす
 - scripts/check_call_direct.py で接続先を置き換え、行の絞り込み、編集用の複製への保存、再生位置、映像の分割と字幕の変更を確認する。
+
+## 通話画面を変える時
+
+先に `~/.dan/workspace/dev-lead/call-ui-requests.jsonl` で、本人が通話中に希望した表示の原文を読む。通話開始時刻と部屋から必要な前後の会話を確かめる。本人が希望した場面に合わせて作る。通話での希望がまだなければファイルは空か未作成。
 
 ## 落とし穴
 - 確定連絡日の空欄は管理表で記録のない行。送信先の履歴とは区別する。日時と参加リンクを変えると共有表にも反映されるので、画面で相手と変更内容を確認してから保存する。
@@ -34,9 +40,8 @@ described: cc1b40003d315781
 
 `python scripts/place_map.py stamp call` が書き直す。手で直さない。
 
-- 見張るファイル: `frontend/src/app/call/page.tsx`, `frontend/src/components/voice/call-direct.tsx`, `frontend/src/components/voice/call-work.tsx`
-- ラベル: 「ダンとの通話」、「再生位置」、「やること」、「閉じる」、「通話の資料」
-- ボタンの字: 「この内容で承認する」
+- 見張るファイル: `frontend/src/app/call/page.tsx`, `frontend/src/components/video-review/use-call-editor.ts`, `frontend/src/components/voice/call-direct.tsx`, `frontend/src/components/voice/voice-session.tsx`
+- ラベル: 「ダンとの通話」、「音声モードを閉じる」、「通話の資料」
 
-<!-- place_map:files {"frontend/src/app/call/page.tsx": "0ab18b4dd1", "frontend/src/components/voice/call-direct.tsx": "a45d47ae1d", "frontend/src/components/voice/call-work.tsx": "ecf287fead"} -->
+<!-- place_map:files {"frontend/src/app/call/page.tsx": "cb78ba7488", "frontend/src/components/video-review/use-call-editor.ts": "8522739ded", "frontend/src/components/voice/call-direct.tsx": "b47dacceea", "frontend/src/components/voice/voice-session.tsx": "28e92ffb7b"} -->
 <!-- place_map:auto:end -->

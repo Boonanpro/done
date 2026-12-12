@@ -672,6 +672,47 @@ def keep_handoff(user_id, room_id, turns, began_iso, left):
     return path
 
 
+UI_REQUESTS = Path.home() / '.dan/workspace/dev-lead/call-ui-requests.jsonl'
+
+
+def remember_call_ui(user_id, room_id, began, talk, candidates):
+    """Store owner quotes as design evidence only. No speech, tools or task creation."""
+    import re
+    from app.services.owner import resolve_owner_user_id
+
+    owner_turns = [
+        t['text'].split('（チャットに送った）')[0]
+        for t in talk if t['role'] == 'user'
+    ]
+    quotes = []
+    if isinstance(candidates, list):
+        for quote in candidates:
+            if (isinstance(quote, str) and quote.strip() and
+                    any(quote in turn for turn in owner_turns)):
+                quotes.append(quote.strip())
+    # Also catch direct wishes when the extraction was unavailable or omitted a quote.
+    for turn in owner_turns:
+        for sentence in re.findall(r'[^。！？!?\n]+[。！？!?]?', turn):
+            if re.search(r'(?:ここに|この辺に|この画面に|通話画面|電話の画面|通話中の画面|通話のUI).{0,80}'
+                         r'(?:出てほしい|出してほしい|表示してほしい|いらない|あるといい|消してほしい)', sentence):
+                if not any(q in sentence or sentence in q for q in quotes):
+                    quotes.append(sentence.strip())
+    if not quotes or not user_id or user_id != resolve_owner_user_id():
+        return
+    UI_REQUESTS.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with open(UI_REQUESTS, 'a+', encoding='utf-8',
+              opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(out.fileno(), fcntl.LOCK_EX)
+        out.seek(0)
+        existing = set(out)
+        for quote in dict.fromkeys(quotes):
+            line = json.dumps(dict(began=began, room=room_id, quote=quote), ensure_ascii=False) + '\n'
+            if line not in existing:
+                out.write(line)
+
+
 async def after_call(user_id, room_id, turns, began_iso, completed=()):
     """What the call left undone is done after it (owner, 2026-10-01): a question still being answered or work not yet handed
     on when the phone hung up was lost. The call's words are read once; each thing left becomes work in the room, whose
@@ -692,6 +733,7 @@ async def after_call(user_id, room_id, turns, began_iso, completed=()):
     text = chr(10).join(('ユーザー' if t['role'] == 'user' else 'Dan') + ': ' + t['text'].strip() for t in talk)
     import re
     target_id = None
+    ui_quotes = []
     try:
         inbox._env()
         provider = api_job_providers.make(os.environ.get('DAN_API_JOB_MODEL', 'deepseek-flash'))
@@ -699,6 +741,7 @@ async def after_call(user_id, room_id, turns, began_iso, completed=()):
         provider.start(prompt_store.text('call/unfinished'), [], [f'通話中に始めた作業: {json.dumps(jobs, ensure_ascii=False)}' + chr(10) + '書き起こし:' + chr(10) + text])
         step = await provider.step()
         parsed = json.loads(re.search(r'\{.*\}', step['text'], re.S).group(0))
+        ui_quotes = parsed.get('ui_quotes')
         if not isinstance(parsed.get('left'), list): raise ValueError('missing leftover decisions')
         target_id = parsed.get('target_job_id')
         left = list(dict.fromkeys(x['task'].strip() for x in parsed.get('left', []) if isinstance(x, dict) and isinstance(x.get('task'), str) and x['task'].strip()))
@@ -706,6 +749,10 @@ async def after_call(user_id, room_id, turns, began_iso, completed=()):
         # An extraction failure is not evidence that no work remains. A normal
         # worker can read the original call and reconcile it against existing jobs.
         left = ['通話原文と既存作業を照合し、未完了の依頼があれば続ける。取消・完了・既存作業は重ねて実行しない。']
+    try:
+        await asyncio.to_thread(remember_call_ui, user_id, room_id, began_iso, talk, ui_quotes)
+    except Exception:
+        logger.exception('call UI feedback could not be saved')
     from app.services.command_center import execute
     if left:
         path = keep_handoff(user_id, room_id, talk, began_iso, left)
@@ -715,7 +762,7 @@ async def after_call(user_id, room_id, turns, began_iso, completed=()):
         # transfer and waited 297 s for the phone; at 00:32 one call became three jobs queued on the phone.
         tasks = left[0] if len(left) == 1 else chr(10).join(f'{i}. {t}' for i, t in enumerate(left, 1))
         running = [j for j in during if j.get('state') == 'running' and j.get('id') == target_id]
-        from app.services.call_work import wants_send
+        from app.services.call_send import wants_send
         if wants_send(tasks) or ('送信' in tasks and any(s in tasks for s in ('連絡','メール','LINE','メッセージ'))):
             candidates = [j for j in during if j.get('state') == 'running' and j.get('from_call')
                           and wants_send((j.get('draft_context') or {}).get('instruction') or '')]
@@ -792,7 +839,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             from app.services import voice_sketch, voice_live
             state = voice_live.get_session(session_id, user_id)
             if own and state is not None:
-                dialogue.work_board = bool(state.get('work_board'))
+                dialogue.standalone_call = bool(state.get('standalone_call'))
                 dialogue.sketch = state['sketch'] = voice_sketch.Sketch(dialogue, send)
                 from app.services import voice_owner_screen   # the screen he chose to show (call-owner-screen.tsx)
                 dialogue.owner_screen = state['owner_screen'] = voice_owner_screen.Screen(dialogue)
@@ -873,7 +920,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                         try: stage = voice_stage.Stage(room_id, session_id, dialogue, record, user_id=user_id, speak=stage_speak)
                         except Exception as exc: record('stage_failed', error_type=type(exc).__name__, detail=str(exc)[:160])
                         if router is not None: router.stage = stage
-                        if stage and getattr(dialogue, 'work_board', False):
+                        if stage and getattr(dialogue, 'standalone_call', False):
                             from app.services.owner import resolve_owner_user_id
                             if router: dialogue.direct_results = router.direct_results
                             from app.services.command_center import room_instructions

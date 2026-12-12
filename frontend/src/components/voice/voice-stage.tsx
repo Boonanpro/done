@@ -1,5 +1,7 @@
 'use client';
 
+import { CallDirect } from './call-direct';
+
 /**
  * The stage of a call: the caption 「今の話: …」 and the scene the server draws while Dan talks (app/services/voice_stage.py).
  *
@@ -180,7 +182,7 @@ export function drawingDocument(html: string): string {
 }
 
 /** The caption and the scene. Draws nothing until a scene exists (the orb alone is the call's face until then). */
-export function VoiceStage({ roomId, active, className = '', onShown, onScene, fill = false }: { onScene?: (state: StageState) => void; roomId: string; active: boolean; className?: string; onShown?: (shown: boolean, page: boolean) => void; fill?: boolean }) {
+export function VoiceStage({ roomId, active, className = '', onShown, session: expectedSession, fill = false }: { session?: string; roomId: string; active: boolean; className?: string; onShown?: (shown: boolean, page: boolean) => void; fill?: boolean }) {
   // The scene on the stage and a number that changes only when the scene itself changes: the entrance animation keys
   // on it, so a caption-only version (or the same scene sent again) does not replay it. A program the checker refuses
   // (an unknown icon, a bad argument) keeps the previous scene instead of blanking the call's screen (2026-10-25).
@@ -189,7 +191,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, onScene, f
   const state = useVoiceStage(roomId, active, (s) => {
     const session = s.session_id || '';
     const next = sceneOf(s);
-    if (s.active && (next || s.direct)) onScene?.(s);
+    if (expectedSession && session !== expectedSession) return;
     if (!next && s.program?.trim()) console.warn('[voice-stage] scene not drawable, keeping the last one');
     setShownScene((current) => {
       if (session !== current.session) return { scene: next, key: current.key + 1, session };
@@ -257,12 +259,18 @@ export function VoiceStage({ roomId, active, className = '', onShown, onScene, f
     });
     if (!r.ok) throw new Error(String(r.status));
   }, [roomId]);
+  if (expectedSession) {
+    if (!state?.active || state.session_id !== expectedSession) return null;
+    const direct = state.direct;
+    if (direct) return <CallDirect key={direct.kind === 'video' ? direct.id : direct.rev} view={direct} room={roomId} session={expectedSession} />;
+    if (!drawable) return null;
+  }
   if (!shown) return null;
   // Filling a screen with a page (the phone): the page takes all the height; the caption gives way to the page's own status.
   const pageFill = fill && (page || scene?.kind === 'cue');
   return (
     <div ref={viewportRef} className={`flex flex-col gap-2 ${pageFill ? 'min-h-0 flex-1' : ''} ${className}`} data-voice-stage={state?.version} data-stage-scene-key={key}>
-      {state?.caption && !pageFill ? (
+      {state?.caption && !pageFill && !expectedSession ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground" data-stage-caption>
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
           <span className="truncate">今の話: {state.caption}</span>

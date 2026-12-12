@@ -117,7 +117,7 @@ async def test_only_owner_board_and_current_selection(inventory, monkeypatch):
     router = SimpleNamespace(
         stage=stage,
         user_id="owner",
-        dialogue=SimpleNamespace(work_board=True),
+        dialogue=SimpleNamespace(standalone_call=True),
         stage_requests=asyncio.Lock(),
         room_id="room",
     )
@@ -130,3 +130,31 @@ async def test_only_owner_board_and_current_selection(inventory, monkeypatch):
     router.dialogue.direct_moment = ("abc", "3", 0)
     assert "選択が変わり" in await direct.dispatch(router, "そこの備考を済にして")
     assert "済" not in path.read_text()
+
+
+def test_editor_rechecks_manual_edits_and_rejects_the_old_cursor(monkeypatch):
+    def content(text):
+        clip = dict(id="caption", timeline_start=0, timeline_end=4, text=text)
+        return dict(
+            id="1",
+            title="スヤさん３本目",
+            timeline={"sequence": {"duration": 4, "tracks": [{"type": "video", "clips": [clip]}]}},
+        )
+
+    original = content("初稿")
+    monkeypatch.setattr(direct.td, "_read_contents_raw", lambda _: [original])
+    view = direct.operate("room", None, "スヤさんの3本目をエディターで開いて", "")
+    assert view["id"] == "1" and "sequence" not in view and "assets" not in view
+    view.update(rev="a", visible=True)
+    stage = SimpleNamespace(session_id="s", room_id="room", direct=view)
+    stage._apply = lambda _, direct: setattr(stage, "direct", direct)
+    event = dict(
+        session_id="s", rev="a", index=1, visible=True, content_id="2", editor_rev=view["editor_rev"]
+    )
+    assert not direct.focus(stage, event)["accepted"] and not view["visible"]
+    revised = content("手で直した")
+    monkeypatch.setattr(direct.td, "_read_contents_raw", lambda _: [revised])
+    event.update(content_id="1", index=2, editor_rev=direct.rev_of(revised["timeline"]["sequence"]))
+    assert direct.focus(stage, event)["accepted"]
+    assert stage.direct["rows"][0]["label"] == "手で直した"
+    assert not direct.focus(stage, {**event, "index": 3})["accepted"]

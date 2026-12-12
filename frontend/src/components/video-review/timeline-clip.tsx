@@ -36,6 +36,7 @@ export const CLIP_KIND_STYLE: Record<ClipKind, { cls: string; name: string; dark
 };
 
 type Props = {
+  callNumber?: number;
   clipId: string;
   left: number;   // % of the track
   width: number;  // % of the track
@@ -341,12 +342,13 @@ function VolumeLine({ clipId, volume, fns, onLive }: {
   );
 }
 
-function ClipBoxInner({ clipId, left, width, widthPx, kind, label, thumb, strip, narrow, selected, linkedSelected, touch, appear, vanish, title, peaksUrl, sourceStart = 0, sourceEnd = 0, volume = 1, comment, fns }: Props) {
+function ClipBoxInner({ callNumber, clipId, left, width, widthPx, kind, label, thumb, strip, narrow, selected, linkedSelected, touch, appear, vanish, title, peaksUrl, sourceStart = 0, sourceEnd = 0, volume = 1, comment, fns }: Props) {
   const look = CLIP_KIND_STYLE[kind];
   const isAudio = kind === 'voice' || kind === 'bgm' || kind === 'se';
   const [liveVol, setLiveVol] = useState<number | null>(null);
   const aspect = useStripAspect(!narrow && widthPx >= 40 ? strip : undefined);
   const vol = liveVol ?? volume;
+  if (callNumber) title = callNumber + "番 " + title;
   const cls = `absolute flex cursor-grab items-center overflow-hidden rounded border text-[10px] shadow-sm active:cursor-grabbing ${look.dark ? '' : 'text-white'} ${look.cls} ${
     touch ? 'dan-touch' : ''} ${appear ? 'dan-appear' : ''} ${vanish ? 'dan-vanish' : ''} ${
     selected
@@ -382,6 +384,7 @@ function ClipBoxInner({ clipId, left, width, widthPx, kind, label, thumb, strip,
   return (
     <div data-clip-id={clipId} data-clip-kind={kind} className={cls} style={style} title={title} onContextMenu={(event) => fns.current.openMenu(event, clipId)}>
       {comment ? <CommentDot state={comment} clipId={clipId} fns={fns} /> : null}
+      {callNumber && widthPx >= 28 && <span className="pointer-events-none absolute left-1 top-0 z-[2] rounded-b bg-black/80 px-1 text-[10px] font-semibold tabular-nums text-white">{callNumber}</span>}
       {isAudio && peaksUrl && sourceEnd > sourceStart ? (
         <Waveform url={peaksUrl} sourceStart={sourceStart} sourceEnd={sourceEnd} widthPx={widthPx} volume={vol} dark={look.dark} />
       ) : null}
