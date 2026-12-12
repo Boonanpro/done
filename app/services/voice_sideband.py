@@ -672,7 +672,7 @@ def keep_handoff(user_id, room_id, turns, began_iso, left):
     return path
 
 
-async def after_call(user_id, room_id, turns, began_iso):
+async def after_call(user_id, room_id, turns, began_iso, completed=()):
     """What the call left undone is done after it (owner, 2026-10-01): a question still being answered or work not yet handed
     on when the phone hung up was lost. The call's words are read once; each thing left becomes work in the room, whose
     result is said in the room's chat. Nothing left, nothing happens."""
@@ -688,6 +688,7 @@ async def after_call(user_id, room_id, turns, began_iso):
              '状態': j.get('state'), '作業結果': str(j.get('result') or '')[:4000],
              '受け取った追加条件': [i.get('text') for i in j.get('inputs', []) if i.get('revision', 0) <= (j.get('applied_revision') or 0)]}
             for j in during]
+    jobs.extend(completed)
     text = chr(10).join(('ユーザー' if t['role'] == 'user' else 'Dan') + ': ' + t['text'].strip() for t in talk)
     import re
     target_id = None
@@ -872,6 +873,15 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                         try: stage = voice_stage.Stage(room_id, session_id, dialogue, record, user_id=user_id, speak=stage_speak)
                         except Exception as exc: record('stage_failed', error_type=type(exc).__name__, detail=str(exc)[:160])
                         if router is not None: router.stage = stage
+                        if stage and getattr(dialogue, 'work_board', False):
+                            from app.services.owner import resolve_owner_user_id
+                            if router: dialogue.direct_results = router.direct_results
+                            from app.services.command_center import room_instructions
+                            try:
+                                stage.direct_allowed = bool(user_id and user_id == await asyncio.to_thread(resolve_owner_user_id)
+                                                            and await asyncio.to_thread(room_instructions, room_id, user_id))
+                            except Exception as exc:
+                                record('direct_unavailable', error_type=type(exc).__name__)
             while time.monotonic()-started < MAX_SECONDS:
                 try: event = json.loads(await socket.recv())
                 except (TypeError, ValueError): continue
@@ -917,6 +927,9 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                     whisper.dan_audio(event['delta'])
                 if 'audio' in kind: continue   # reflected audio: counted, never stored
                 if kind == 'session.input_transcript.delta':
+                    if stage and getattr(stage, 'direct', None) and time.monotonic()-dialogue.heard_at > .35:
+                        v = stage.direct
+                        dialogue.direct_moment = (v['rev'], v.get('selected',''), v.get('at',0))
                     if whisper is not None: whisper.heard()
                     dialogue.add('user', event.get('delta') or '')
                     if dialogue.intake is not None:
@@ -1005,7 +1018,8 @@ async def finish_call(user_id, room_id, dialogue, began, own, stage, record):
     # reads the whole call; what the call left undone still becomes work.
     try:
         if own:
-            left = await after_call(user_id, room_id, dialogue.history, began.isoformat())
+            left = await after_call(user_id, room_id, dialogue.history, began.isoformat(),
+                                    getattr(dialogue, 'direct_results', ()))
             record('after_call', left=len(left))
     except Exception:
         logger.exception('after-call check failed room=%s', room_id)

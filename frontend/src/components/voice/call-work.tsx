@@ -1,5 +1,6 @@
 'use client';
 
+import { CallDirect } from './call-direct';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, CircleAlert, Clock3, Headphones, ListChecks, Mail, X } from 'lucide-react';
@@ -105,7 +106,8 @@ export function CallWork({roomId,active=false,chat=false}:{roomId:string;active?
     latestId.current=latest?.id || '';
   },[active,latest?.id,picked?.cards.length,picked?.approval]);
   const newer = latest && scene?.at && Date.parse(latest.created)>Date.parse(scene.at);
-  const useScene = active && scene && !picked && !showing && !newer;
+  const direct = active && !picked && scene?.direct;
+  const useScene = active && scene && !direct && !picked && !showing && !newer;
   const item = picked || (!newer && showing) || (active ? latest : items.find(w=>w.cards.length) || latest);
   const count = items.filter(waiting).length;
   if (chat && !items.length) return null;
@@ -121,7 +123,7 @@ export function CallWork({roomId,active=false,chat=false}:{roomId:string;active?
       {items.map(w=>{
         const needed=waiting(w);
         const done=w.status==='完了';
-        const focus=!chat && !useScene && item?.id===w.id;
+        const focus=!chat && !direct && !useScene && item?.id===w.id;
         return <button key={w.id} type="button" aria-pressed={focus} data-work-id={w.id}
           onClick={()=>{select(w.id);if(chat)modal.current?.showModal();}}
           className={`block w-full rounded-xl border p-3 text-left text-sm transition hover:border-primary ${needed?'border-amber-500/50 bg-amber-500/10':'border-border bg-card'} ${focus?'ring-1 ring-inset ring-emerald-500':''}`}>
@@ -154,10 +156,12 @@ export function CallWork({roomId,active=false,chat=false}:{roomId:string;active?
       {active && <div className={useScene?'dark min-h-full bg-neutral-950 p-4':'hidden'}>
         <VoiceStage active roomId={roomId} onScene={s=>{
           setScene(s);
-          if(s.view_id!==scene?.view_id && !picked?.cards.length && !picked?.approval)select('');
+          if(s.direct?.rev!==scene?.direct?.rev)select('');
+          else if(s.view_id!==scene?.view_id && !picked?.cards.length && !picked?.approval)select('');
         }}/>
       </div>}
-      {!useScene && (item ? <Detail key={item.id} item={item} roomId={roomId} refresh={refetch}/> : <div className="grid h-full place-content-center justify-items-center gap-3 text-muted-foreground">
+      {direct && <CallDirect key={direct.rev} view={direct} room={roomId} session={scene?.session_id||''}/>}
+      {!direct && !useScene && (item ? <Detail key={item.id} item={item} roomId={roomId} refresh={refetch}/> : <div className="grid h-full place-content-center justify-items-center gap-3 text-muted-foreground">
         <Headphones className="size-10" strokeWidth={1.4}/><p className="text-sm">{active?'聞いています':'ダンとの通話'}</p>
       </div>)}
     </section>
