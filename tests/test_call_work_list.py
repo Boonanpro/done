@@ -45,6 +45,13 @@ def test_device_policy():
     assert speech_wake('laptop')['wake_policy']['vad_threshold'] > .5
     assert speech_wake('pinebuds') == speech_wake('default') == {}
 
+def test_delivery_without_markdown():
+    from app.services.call_work import assemble
+    row=job('work','映像を編集して')
+    row.update(state='completed',result='動画１\n/api/v1/files/first.mp4\n\n動画２\nhttps://dan.paina.info/api/v1/files/second.mp4\n[もう一度](/api/v1/files/first.mp4)')
+    assert assemble('owner','room',dict(session_id='call'),[row],[])[0]['media']==['/api/v1/files/first.mp4','/api/v1/files/second.mp4']
+
+
 def test_board():
     from app.services.call_work import assemble
     rows=[job('sending','確定した人に送信して'),job('video','動画を仕上げて'),job('outside','別の人の依頼')]
