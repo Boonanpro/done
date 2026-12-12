@@ -45,6 +45,7 @@ import { CLIP_KIND_STYLE, ClipBox, type ClipBoxFns, type ClipCommentState, type 
 import { visualLane } from './lane-order';
 import { perfLog } from '@/lib/perf-log';
 import { startEditorFeel } from './editor-feel';
+import { useCallEditor } from './use-call-editor';
 import { TimelineRuler } from './timeline-ruler';
 import { FullscreenBar } from './fullscreen-bar';
 import { PhoneSeekBar, PhoneSwipeSurface, PhoneTime, PhoneTimeline, createPhoneScrub, type PhoneLane } from './phone-timeline';
@@ -1251,7 +1252,10 @@ export function VideoReviewEditor({
   useEffect(() => { instrJobsRef.current = instrJobs; }, [instrJobs]);
   const laneGeomRef = useRef<Array<{ zone: 'visual' | 'audio'; layer: number; top: number; bottom: number }>>([]);
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false);
-  const [timelineZoom, setTimelineZoom] = useState(1);
+  const inCall = typeof window !== 'undefined' && window !== window.parent &&
+    new URLSearchParams(window.location.search).get('call') === '1';
+  const [timelineZoom, setTimelineZoom] = useState(() =>
+    inCall ? clamp((initialSequence?.duration || 0) * 1.08 / 30, 1, 12000) : 1);
   // タイムラインの高さ（プレビューとの境目を引きずって変える）。次に開いた時も残す
   const [timelineHeight, setTimelineHeight] = useState(300);
   const timelineHeightLoaded = useRef(false);
@@ -1976,12 +1980,12 @@ export function VideoReviewEditor({
     return Array.from(pts).sort((a, b) => a - b);
   }, [allSequenceClips]);
   const seekTimeline = useCallback(
-    (time: number) => {
+    (time: number, exact = false) => {
       const maxDuration = timelineDuration || duration || 0;
       let target = clamp(time, 0, maxDuration);
       // Magnet (same 🧲 toggle as clip-drag): snap the playhead onto the nearest clip join within
       // ~8px so it "clicks" onto cut points. OFF or nothing close -> free scrub (target unchanged).
-      if (snapEnabled && maxDuration > 0) {
+      if (!exact && snapEnabled && maxDuration > 0) {
         const width = timelineRef.current?.offsetWidth || 0;
         if (width > 0) {
           const tol = (8 / width) * timelineDuration;
@@ -2332,9 +2336,9 @@ export function VideoReviewEditor({
     if (seqSig(editSequence) === seqSig(savedSequence.current) && seqSig(annotations) === lastSyncedAnnSig.current) return;
     const timer = window.setTimeout(() => {
       void flushTimeline().catch(error => toast.error('タイムラインを保存できませんでした', { description: String(error).slice(0, 160) }));
-    }, 1200);
+    }, inCall ? 250 : 1200);
     return () => window.clearTimeout(timer);
-  }, [editSequence, annotations, saveEpoch, gestureActive, flushTimeline, canSaveTimeline]);
+  }, [editSequence, annotations, saveEpoch, gestureActive, flushTimeline, canSaveTimeline, inCall]);
 
   const makeDraftAnnotation = useCallback(
     (annotation: Omit<ReviewAnnotation, 'id' | 'intent' | 'note' | 'start' | 'end' | 'created_at'>, intentArg: Intent = 'blur'): DraftAnnotation => {
@@ -2425,6 +2429,26 @@ export function VideoReviewEditor({
     setSelectedSequenceClipId(null);
     setSelectedSequenceClipIds([]);
   }, []);
+
+  const callClipNumbers = useCallEditor({
+    room: roomId, content: contentId, editorRev: initialSequence?._rev,
+    ready: inCall && !gestureActive && !pendingSave.current && !danReplayingRef.current &&
+      selectedSequenceClipIds.length <= 1 && seqSig(editSequence) === seqSig(initialSequence),
+    playing, seekRev, selected: selectedSequenceClipId,
+    position: () => Math.min(contentDuration, Math.max(0, liveTimeRef.current)),
+    seek: seconds => seekTimeline(seconds, true),
+    play: setPlaying,
+    select: id => {
+      if (id) selectSequenceClip(id);
+      else clearSelection();
+      if (!id && liveTimeRef.current > 0) return;
+      requestAnimationFrame(() => {
+        timelineScrollRef.current?.querySelector(id ? `[data-clip-id="${CSS.escape(id)}"]` : '[data-clip-id][title^="1番 "]')
+          ?.scrollIntoView({block:'nearest', inline:'nearest'});
+      });
+    },
+    refresh: () => { void onExternalEditRef.current?.(); },
+  });
 
   const confirmPendingAnnotation = useCallback(() => {
     if (!pendingAnnotation) return;
@@ -5649,6 +5673,7 @@ export function VideoReviewEditor({
                                 <ClipBox
                                   key={item.key}
                                   clipId={clip.id}
+                                  callNumber={callClipNumbers.get(clip.id)}
                                   left={left}
                                   width={width}
                                   widthPx={widthPx}
@@ -5700,7 +5725,7 @@ export function VideoReviewEditor({
                           </div>
                         );
                       })
-  ), [timelineLanes, pendingAnnotation, dropPreview, timelineDuration, selectedIds, sequenceAssetMap, selectedClipSet, highlightedClipIds, danTouch, viewWin, trackPx, pxPerSec, instrJobs, laneSwitches, rippleMarker, mainLayer, lockedLanes]);
+  ), [callClipNumbers, timelineLanes, pendingAnnotation, dropPreview, timelineDuration, selectedIds, sequenceAssetMap, selectedClipSet, highlightedClipIds, danTouch, viewWin, trackPx, pxPerSec, instrJobs, laneSwitches, rippleMarker, mainLayer, lockedLanes]);
 
 
   // ── スマホの形（2026-11-17 本人「縦持ちは横幅いっぱい・YouTube やショート動画の感覚で左右に動かして移動・

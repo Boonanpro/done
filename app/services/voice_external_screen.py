@@ -9,7 +9,7 @@ async def execute(host, stage, tool, arguments):
     arguments = dict(arguments)
     source = SOURCES.get(tool)
     display = (stage is not None and source and arguments.get('action') not in NO_SCREEN
-               and not getattr(getattr(stage, 'dialogue', None), 'work_board', False))
+               and not getattr(getattr(stage, 'dialogue', None), 'standalone_call', False))
     version = stage.version if display else None
     previous_room = getattr(stage, "_external_browser_room", None)
     previous_job = getattr(stage, "_external_job_id", None)

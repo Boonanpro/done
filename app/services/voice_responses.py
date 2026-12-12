@@ -480,7 +480,7 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         from app.services.command_center import execute
         jobs = await asyncio.to_thread(list_owned, user_id, room_id, '')
         active = [s for s in jobs if s['state'] not in ('completed', 'failed', 'cancelled')]
-        from app.services.call_work import send_jobs, wants_send
+        from app.services.call_send import send_jobs, wants_send
         if (args.get('kind') or 'update') == 'update' and wants_send(str(args.get('instruction') or '')):
             candidates = send_jobs(active, str(getattr(dialogue, 'session_id', '')))
             if len(candidates) != 1:

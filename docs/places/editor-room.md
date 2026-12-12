@@ -18,14 +18,16 @@ watches:
   - frontend/src/components/production/production-workspace.tsx
   - frontend/src/components/production/editor-dan-chat.tsx
   - frontend/src/app/production-workspace/page.tsx
-fingerprint: 73f17a94eab6b05d
-described: 91b5a1a84ee0b740
+fingerprint: 9c6fb25f40249788
+described: 6cadb54ab3cb2cba
 ---
 # エディターの中の「ダンと制作」
 
 動画を作る時にダンと話す場所。本体のチャットから動画の話を分け、エディターの画面を見ながら話す。
 
 ## 中にある物
+
+通話から開く時も同じ制作画面を使う。「ダンと制作」は最初は折り畳み、右端を押すと開く。
 
 - `library` 制作ライブラリ。左に「新規作成」・作品の一覧・素材のフォルダ、真ん中に作品の絵の一覧と大きな「新規作成」。作品の絵を押すと、その絵の上に「開いています」が出て、組み立て終わるとタイムラインに切り替わる（長い作品で0.1秒ほど。2026-11-19）。会話は無い（前にあったライブラリの部屋の会話は兄弟の部屋として読める）。
 - After Effectsの元ファイルから置いたテロップは、選ぶと文字の入力欄が出る。冒頭など複数の文言を含むクリップは「文字を編集」にその区間の文言が並ぶ。文字を変えて「文字を反映」を押すと、元の効果で描き直す。エディターで動きを再現できる単独テロップは文字欄に入力するとそのまま反映する。
@@ -63,5 +65,5 @@ described: 91b5a1a84ee0b740
 - ラベル: 「ダンと制作」、「欄の幅を変える」、「素材」、「素材のフォルダ」、「作品の一覧」、「作品の名前」、「作品の操作」
 - 試験の印: 「content-cover」
 
-<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "2276af678a", "frontend/src/components/production/production-workspace.tsx": "66ce03537f"} -->
+<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "47f011fcee", "frontend/src/components/production/production-workspace.tsx": "66ce03537f"} -->
 <!-- place_map:auto:end -->

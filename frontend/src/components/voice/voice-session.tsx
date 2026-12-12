@@ -29,7 +29,7 @@ interface VoiceSessionProps {
 }
 
 export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]' }: VoiceSessionProps) {
-  const onBoard = usePathname() === '/call';
+  const standalone = usePathname() === '/call';
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [playBlocked, setPlayBlocked] = useState(false);
@@ -383,7 +383,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         : /built[ -]?in|internal mic|microphone array|内蔵|マイク配列|マイク アレイ|マイクアレイ|macbook/i.test(device) ? 'laptop' : 'default';
       const response = await fetch('/api/v1/voicelog/live/session', {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai', work_board: onBoard, microphone,
+        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai', standalone_call: standalone, microphone,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, server_delegation: true }),
       });
       const session = await response.json();
@@ -420,7 +420,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       setError(e instanceof Error ? e.message : '接続に失敗しました');
       setStatus('error');
     }
-  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog, onBoard]);
+  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog, standalone]);
 
   // 見ている部屋が変わったらサーバーへ（つながった直後にも1回。同じ部屋は送り直さない）
   // （サーバーの通話の準備がまだなら少し待って送り直す。最大10回）
@@ -448,9 +448,9 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
 
   return (
     <>
-      <VoiceEdgeGlow getUserLevel={getUserLevel} getAiLevel={getAiLevel} active={status === 'connected'} />
+      {!standalone && <VoiceEdgeGlow getUserLevel={getUserLevel} getAiLevel={getAiLevel} active={status === 'connected'} />}
 
-      {status === 'connected' && <div className="fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2">
+      {!standalone && status === 'connected' && <div className="fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2">
         <CallSketch key={liveSessionIdRef.current} room={roomId} session={liveSessionIdRef.current} />
         <CallOwnerScreen key={`screen-${callSession}`} room={roomId} session={callSession} />
       </div>}
@@ -482,7 +482,12 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         </div>
       )}
 
-      {!onBoard && <div
+      {standalone && status === 'connected' && callSession && (
+        <section aria-label="通話の資料" className="fixed inset-x-0 bottom-0 top-16 flex flex-col overflow-auto bg-black text-white">
+          <VoiceStage key={callSession} roomId={roomId} active session={callSession} fill className="w-full" />
+        </section>
+      )}
+      {!standalone && <div
         className={`dark fixed bottom-4 right-4 z-50 ${stageWidthClass} max-h-[85vh] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-950 p-4 shadow-2xl ${stageShown ? '' : 'pointer-events-none invisible'}`}
         data-voice-stage-card={stageShown ? 'shown' : 'hidden'}
       >

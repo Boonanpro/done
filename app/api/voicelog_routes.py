@@ -140,43 +140,6 @@ async def speech_endpoint(request: Request):
     return {'probability': await asyncio.to_thread(finished_probability, bytes(pcm))}
 
 
-class CallWorkApproval(BaseModel):
-    confirmation_id: str = Field(min_length=1, max_length=64)
-    summary: str = Field(min_length=1, max_length=3000)
-
-
-@router.post('/work/{room_id}/{job_id}/approve')
-async def approve_call_work(room_id: str, job_id: str, request: Request, body: CallWorkApproval):
-    """An explicit click on the displayed confirmation. No operation or new terms from the client."""
-    from app.services import command_job_state as jobs
-    user = _get_user(request)
-    if request.headers.get('X-Dan-Confirmation') != 'owner-click' or not await ChatService().get_room(room_id, user.user_id):
-        raise HTTPException(403, '確認画面から承認してください')
-    def accept():
-        job = jobs.owned(job_id, user.user_id, room_id)
-        proposal = job.get('confirmation') or {}
-        if (not job.get('from_call') or job.get('internal_check') or job.get('quiet')
-                or proposal.get('summary') != body.summary or proposal.get('id') != body.confirmation_id):
-            raise ValueError
-        # The existing locked transition rechecks state, revision and ID.
-        # Consumption by the worker still requires the original action fingerprint.
-        jobs.control(job_id, user.user_id, room_id, 'confirm', confirmation_id=body.confirmation_id)
-    try:
-        await asyncio.to_thread(accept)
-    except ValueError as exc:
-        raise HTTPException(409, '確認内容が変わりました。最新の内容を確認してください') from exc
-    return {'accepted': True}
-
-
-@router.get('/work/{room_id}')
-async def call_work(room_id: str, request: Request):
-    from app.services.call_work import snapshot
-    user = _get_user(request)
-    if not await ChatService().get_room(room_id, user.user_id):
-        raise HTTPException(403, '部屋へのアクセス権がありません')
-    return await asyncio.to_thread(snapshot, user.user_id, room_id)
-
-
 @router.get('/stage/{room_id}')
 async def call_stage(room_id: str, request: Request, after: int = 0, wait: float = 25):
     """What the owner's screen shows during a call (voice_stage): the caption and the current scene. Long poll: answers
@@ -221,6 +184,8 @@ async def call_screen_image(room_id: str, filename: str, request: Request):
 
 
 class CallFocus(BaseModel):
+    content_id: str = Field(default='', max_length=150)
+    editor_rev: str = Field(default='', max_length=64)
     session_id: str = Field(max_length=100)
     rev: str = Field(max_length=40)
     index: int = Field(ge=1)
@@ -360,7 +325,7 @@ _EDITOR_TOOLS = [   # the editor assistant's shared definitions (the phone/web v
 
 
 class LiveSessionRequest(BaseModel):
-    work_board: bool = False
+    standalone_call: bool = False
     microphone: Literal['laptop', 'pinebuds', 'default'] = 'default'
     preview_only: bool = False
     server_delegation: bool = True   # kept for older apps; the server's sideband always answers (Responses delegation)
@@ -409,7 +374,7 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
     from app.services import prompt_store
     with prompt_store.observed_reads() as reads:
         config = session_config(history, timezone=body.timezone, files=files, room_id=body.room_id, user_id=user.user_id)
-    if body.work_board:
+    if body.standalone_call:
         from app.services.voice_live import speech_wake
         config.update(speech_wake(body.microphone))
     backend = config.pop('_backend', None)   # the Responses spec the server itself runs when Jev routes the delegations (voice_router)
@@ -438,9 +403,9 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
             return {'session': {'id': data['session']['id']}, 'transport': data['transport'], 'preview_only': True, 'prompts': list(reads)}
         bind_session(pending_id, data['session']['id'])
         bound = True
-        if body.work_board:
+        if body.standalone_call:
             from app.services.voice_live import get_session
-            get_session(data['session']['id'], user.user_id)['work_board'] = True
+            get_session(data['session']['id'], user.user_id)['standalone_call'] = True
         # The backend model's function calls arrive only on the server's own connection to the call: it always answers them.
         from app.services import voice_sideband
         voice_sideband.note(data['session']['id'], body.room_id, 'voice_configured', prompts=list(reads))

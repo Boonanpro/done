@@ -1,4 +1,4 @@
-"""Simulated voice peer. Read-only access to the source sheet and media. Compare the visible result at the same deadline.
+"""The idle screen has one button. In a simulated call, operate the real editor and check saved copies.
 Run from worktree: python scripts/check_call_direct.py BASE before|after --room ID
 Only read owner data in memory. Edits target isolated copies in a temporary directory.
 """
@@ -32,7 +32,7 @@ out = Path(".tmp/direct")
 out.mkdir(exist_ok=True, parents=True)
 
 FRAME = """() => {
-          const c=document.querySelector('section[aria-label=通話の資料] canvas');
+          const c=document.querySelector('canvas');
           const d=c?.getContext('2d')?.getImageData(0,0,c.width,c.height).data;
           return d && d.some((v,i)=>i%400===0 && v>50)
         }"""
@@ -46,31 +46,9 @@ def run(args, tmp):
     from datetime import datetime, timedelta
 
     now = (datetime.now(timezone.utc) - timedelta(seconds=18)).isoformat()
-    job = {
-        "id": "video",
-        "title": "スヤさんの動画",
-        "words": "２台のカメラを切り替えて、冒頭にダイジェストを入れて",
-        "status": "作業中",
-        "created": now,
-        "updated": now,
-        "note": "３本目を書き出しています",
-        "media": [],
-        "result": "",
-        "cards": [],
-    }
-    tasks = [
-        dict(
-            job,
-            id="sheet",
-            title="面談日時の一覧",
-            words="まだ送ってないのは誰？",
-            note="面談日時が決まった人を確認しています",
-            created=(datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
-        ),
-        job,
-    ]
+    old_requests = []
     voice_stage.ROOT = tmp
-    dialogue = SimpleNamespace(work_board=True, routing_until=0, history=[], turns=[], began_iso=now)
+    dialogue = SimpleNamespace(standalone_call=True, routing_until=0, history=[], turns=[], began_iso=now)
     stage = voice_stage.Stage(room, "local", dialogue, lambda *a, **kw: None, user_id="local")
     router = voice_router.Router(
         "local",
@@ -95,17 +73,32 @@ def run(args, tmp):
     router.route = AsyncMock(return_value=("status", "", "", 1, 0))
     router.judge = True
     router.status_text = lambda: "確認しています"
-    if args.tag != "before":
-        from app.services import call_direct
+    from app.services import call_direct, timeline_authors, timeline_revs
+    from app.api import production_asset_routes as assets
 
-        configure(tmp, room, stage, router)
+    configure(tmp, room, stage, router)
+    timeline_authors.UPLOAD_ROOT = tmp
 
     def route(r):
         req = r.request
         url = urlsplit(req.url)
         path = url.path
-        if path == "/api/v1/production-assets/media" and url.netloc == urlsplit(args.base).netloc:
+        if (
+            req.method == "GET"
+            and path
+            in (
+                "/api/v1/video-review/media",
+                "/api/v1/production-assets/media",
+                "/api/v1/production-assets/filmstrip",
+                "/api/v1/production-assets/peaks",
+            )
+            and url.netloc == urlsplit(args.base).netloc
+        ):
+            if url.port != 3000:
+                return r.continue_(url="http://127.0.0.1:3000" + path + "?" + url.query)
             return r.continue_()
+        if req.resource_type == "eventsource":
+            return r.fulfill(status=204)
         if path.startswith("/api/") or req.method != "GET":
             data = {
                 "accepted": True,
@@ -117,20 +110,38 @@ def run(args, tmp):
                 "options": [],
                 "artifacts": [],
             }
-            if path.rstrip("/").endswith("/projects"):
+            if path == "/api/v1/production-assets":
+                data = json.loads((tmp / room / "assets.json").read_text())
+            elif path == "/api/v1/production-assets/contents":
+                data = td._read_contents_raw(room)
+                timeline_revs.stamp_contents(room, data)
+            elif path.startswith("/api/v1/production-assets/contents/") and req.method == "PATCH":
+                assert assets.ASSET_ROOT == tmp
+                data = assets._update_content_locked(
+                    path.split("/")[-1],
+                    assets.SaveContentRequest(**req.post_data_json),
+                    SimpleNamespace(headers=req.headers),
+                    room,
+                )
+            elif path == "/api/v1/production-assets/jobs":
+                data = []
+            elif path.rstrip("/").endswith("/projects"):
                 data = {"projects": [project]}
             elif path.endswith("/projects/local"):
                 data = project
             elif path.endswith("/live/session"):
+                assert req.post_data_json["standalone_call"]
                 data = {"session": {"id": "local"}, "transport": {"sdp": "local"}}
             elif "/voicelog/work/" in path:
-                data = {"items": tasks, "session": "local"}
+                old_requests.append(path)
             elif "/voicelog/stage/" in path:
-                if path.endswith("/focus") and args.tag != "before":
+                if path.endswith("/focus"):
                     data = call_direct.focus(stage, req.post_data_json)
                 else:
                     time.sleep(0.075)
                     data = stage.state()
+                    if not stage.direct and data.get("caption") == "前回の通話":
+                        data["session_id"] = "previous"
             r.fulfill(json=data)
         elif url.netloc == urlsplit(args.base).netloc:
             r.continue_()
@@ -143,12 +154,26 @@ def run(args, tmp):
         page.route("**/*", route)
         page.route_web_socket("**/*", lambda ws: ws.connect_to_server() if "/_next/" in ws.url else None)
         page.on("pageerror", lambda e: print("page error", str(e)[:160]))
-        page.add_init_script(INIT + PEER)
+
+        page.add_init_script("if(window === window.top){" + INIT + PEER + "}")
         page.goto(args.base + "/call", wait_until="domcontentloaded")
+
+        def empty():
+            page.get_by_role("button", name="ダンに電話する").wait_for()
+            page.wait_for_timeout(450)
+            assert page.locator("main").inner_text().strip() == "ダンに電話する"
+            assert not old_requests
+
+        empty()
+        page.reload(wait_until="domcontentloaded")
+        empty()
+        page.screenshot(path=str(out / (args.tag + "-empty.png")))
+        stage._apply("前回の通話", program='root = Text("過去の仕事")')
         page.get_by_role("button", name="ダンに電話する").click()
-        page.locator("[data-work-id=sheet]").wait_for()
+        page.locator('section[aria-label="通話の資料"]').wait_for()
         page.wait_for_timeout(350)
-        errors = []
+        assert page.locator("body").inner_text().strip() == "通話を終了"
+        page.wait_for_timeout(350)
 
         def ask(words, css, tag=""):
             dialogue.history.append({"role": "user", "text": words})
@@ -161,20 +186,29 @@ def run(args, tmp):
 
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
                 pool.submit(asyncio.run, answer()).result()
+
+            def remaining():
+                return max(1, 11500 - int((time.monotonic() - stamp) * 1000))
+
             try:
-                page.locator(css).first.wait_for(
-                    timeout=max(1, 3000 - int((time.monotonic() - stamp) * 1000))
-                )
-                if tag == "video":
-                    page.wait_for_function(
-                        FRAME, timeout=max(1, 3000 - int((time.monotonic() - stamp) * 1000))
-                    )
-                print(words, round(time.monotonic() - stamp, 3))
+                if tag.startswith("video"):
+                    page.locator("[data-direct=video]").wait_for(timeout=remaining())
+                    editor = page.frame_locator("[data-direct=video] iframe")
+                    editor.locator("[data-timeline-ruler]").wait_for(timeout=remaining())
+                    editor.locator("[data-clip-id]").first.wait_for(timeout=remaining())
+                    frame = page.locator("[data-direct=video] iframe").element_handle().content_frame()
+                    frame.wait_for_function(FRAME, timeout=remaining())
+                elif css:
+                    page.locator(css).first.wait_for(timeout=remaining())
+                if stage.direct:
+                    while not stage.direct.get("visible") and remaining() > 1:
+                        page.wait_for_timeout(60)
+                    assert stage.direct.get("visible"), ("not in focus", words, router.reply.await_args)
+                print(words, round(time.monotonic() - stamp, 3), flush=True)
             except Timeout:
-                print(words, "missing at 3s", router.reply.await_args)
-                errors.append(words)
-                if args.tag != "before":
-                    raise
+                page.screenshot(path=str(out / "failure.png"))
+                print(words, router.reply.await_args)
+                raise
             if tag:
                 page.mouse.move(1, 1)
                 page.evaluate("document.activeElement.blur()")
@@ -182,14 +216,21 @@ def run(args, tmp):
 
         ask("まだ送ってないのは誰？", 'tbody tr:has-text("参加者D")', "table")
         page.wait_for_timeout(350)
-        if args.tag == "before":
-            page.locator("[data-work-id=video]").click()
-        if args.tag != "before":
-            assert page.locator("tbody tr").count() == 4
-        ask("動画の様子は？", "section[aria-label=通話の資料] canvas", "video")
-        assert not errors, errors
-        exercise(page, ask, tmp, room, stage)
-        assert not errors, errors
+        assert page.locator("tbody tr").count() == 4
+        ask("動画の様子は？", None, "video")
+        try:
+            exercise(page, ask, tmp, room, stage)
+            page.get_by_role("button", name="通話を終了").click()
+            empty()
+            assert page.locator("[data-direct]").count() == 0
+            page.goto(args.base + "/command-center", wait_until="domcontentloaded")
+            page.wait_for_timeout(1300)
+            assert not old_requests and not page.locator("[data-work-id]").count()
+            assert "通話のやること" not in page.locator("body").inner_text()
+        except Exception:
+            page.screenshot(path=str(out / "failure.png"))
+            raise
+
         b.close()
 
 
@@ -237,43 +278,59 @@ def configure(tmp, room, stage, router):
 def exercise(page, ask, tmp, room, stage):
     from app.services import call_tables as tables
 
-    def has_frame():
-        page.wait_for_function(FRAME, timeout=12000)
-
-    has_frame()
-    page.screenshot(path=str(out / "after-video.png"))
-
     def wait():
         page.wait_for_timeout(420)
         assert stage.direct.get("visible")
-
-    wait()
-    ask("2秒から再生して", '[aria-label="一時停止"]')
-    page.wait_for_function("Number(document.querySelector('[aria-label=再生位置]').value)>2.2")
-    ask("一時停止して", '[aria-label="再生"]')
-    wait()
-    ask("1番のクリップを選んで", "[data-direct=video] [aria-pressed=true]")
-    wait()
-    assert stage.direct["selected"] == stage.direct["rows"][0]["id"]
-    before = len(stage.direct["rows"])
-    ask("2秒で切って", "text=映像を分割して保存しました")
-    wait()
-    assert len(stage.direct["rows"]) == before + 1
-    target = next((i, r) for i, r in enumerate(stage.direct["rows"], 1) if r["caption"])
-    ask(str(target[0]) + "番を選んで", "[data-direct=video] [aria-pressed=true]")
-    wait()
-    ask("そこの字幕を「確認用の字幕」に直して", "text=字幕を保存しました")
-    wait()
 
     def clips():
         seq = td._content_sequence(td._find_content(td._read_contents_raw(room), stage.direct["id"]))
         return [c for t in seq["tracks"] for c in t["clips"]]
 
-    assert next(c for c in clips() if c["id"] == target[1]["id"])["text"] == "確認用の字幕"
+    editor = page.frame_locator("[data-direct=video] iframe")
+    assert "３本目" in stage.direct["title"]
+    frame = page.locator("[data-direct=video] iframe").element_handle().content_frame()
+    ask("2秒から再生して", None)
+    editor.locator('button[title^="一時停止"]').first.wait_for(timeout=5000)
+    page.wait_for_timeout(850)
+    assert stage.direct["playing"] and stage.direct["at"] > 2.2, stage.direct["at"]
+    ask("一時停止して", None)
+    editor.locator('button[title^="再生 (Space)"]').first.wait_for(timeout=5000)
+    ask("1番のクリップを選んで", None)
+    assert stage.direct["selected"] == stage.direct["rows"][0]["id"]
+    before = len(stage.direct["rows"])
+    ask("2秒で切って", "text=映像を分割して保存しました")
+    assert len(stage.direct["rows"]) == before + 1
     assert any(c["timeline_end"] == 2 for c in clips())
-    ask("スヤさんの4本目を見せて", '[data-direct=video] h2:has-text("４本目")')
+    assert frame == page.locator("[data-direct=video] iframe").element_handle().content_frame()
+    target = next((i, r) for i, r in enumerate(stage.direct["rows"], 1) if r["caption"])
+    # Click a real timeline clip, then use the spoken reference "there".
+    clip = editor.locator('[data-clip-id="' + target[1]["id"] + '"]')
+    assert clip.get_attribute("title").startswith(str(target[0]) + "番 ")
+    clip.click()
     wait()
-    has_frame()
+    field = editor.locator('textarea[placeholder="テロップ本文"]')
+    field.wait_for(timeout=5000)
+    assert field.input_value() == target[1]["label"]
+    field.fill("手で直した字幕")
+    for _ in range(80):
+        page.wait_for_timeout(100)
+        if stage.direct.get("visible") and stage.direct["rows"][target[0] - 1]["label"] == "手で直した字幕":
+            break
+    assert next(c for c in clips() if c["id"] == target[1]["id"])["text"] == "手で直した字幕"
+    assert stage.direct["selected"] == target[1]["id"]
+    ask("そこの字幕を「確認用の字幕」に直して", "text=字幕を保存しました")
+    assert field.input_value() == "確認用の字幕"
+    assert next(c for c in clips() if c["id"] == target[1]["id"])["text"] == "確認用の字幕"
+    page.screenshot(path=str(out / "edited.png"))
+    ask("スヤさんの4本目をエディターで開いて", None, "video4")
+    assert "４本目" in stage.direct["title"]
+    assert not any(c.get("text") == "確認用の字幕" for c in clips())
+    ask("1番のクリップを選んで", None)
+    assert stage.direct["selected"] == stage.direct["rows"][0]["id"]
+    ask("スヤさんの3本目を見せて", None, "video3")
+    assert any(r["label"] == "確認用の字幕" for r in stage.direct["rows"])
+    ask(str(target[0]) + "番を選んで", None)
+    assert field.input_value() == "確認用の字幕"
     ask("購入一覧を見せて", "[data-direct=table] tbody tr:nth-child(15)")
     wait()
     ask("金額が高い順に並べて", "text=金額高い順")

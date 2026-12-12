@@ -1,4 +1,4 @@
-"""Short, bounded call actions. Only the authenticated board's stage can hold a target.
+"""Short, bounded actions on the authenticated standalone call screen.
 Client focus is evidence of visibility, never a write request. All edits start from a spoken turn.
 """
 
@@ -9,11 +9,11 @@ import time
 import unicodedata
 import uuid
 from copy import deepcopy
-from urllib.parse import urlencode
 
 from app.services import call_tables as tables
 from app.services import timeline_draft as td
 from app.services import timeline_live as tl
+from app.services.timeline_revs import rev_of
 from app.services.call_tables import Changed
 
 NUM = r"(\d+)(?:番目?|行目|つ目|個目)"
@@ -41,8 +41,23 @@ def focus(stage, body):
         return {"accepted": False}
     if body.get("index", 0) <= view.get("index", 0):
         return {"accepted": False}
+    # Only trust the saved project in this room. A hand edit can change clip
+    # numbering, so retire the previous focus before accepting another command.
+    previous = view
+    if view["kind"] == "video" and body.get("visible", True):
+        if body.get("content_id") != view["id"]:
+            view.update(visible=False, index=body["index"])
+            return {"accepted": False}
+        if body.get("editor_rev") != view["editor_rev"]:
+            view.update(visible=False, index=body["index"])
+            content, seq = tl.live_sequence(stage.room_id, view["id"])
+            if not seq or rev_of(seq) != body.get("editor_rev"):
+                return {"accepted": False}
+            view = video(stage.room_id, content)
     key = body.get("selected", "")
     if key and not any(r["id"] == key for r in view["rows"]):
+        if view["kind"] == "video":
+            view.update(index=body["index"], visible=False)
         return {"accepted": False}
     at = body.get("at", 0)
     if not math.isfinite(at) or not 0 <= at <= view.get("duration", 0) + 0.1:
@@ -55,19 +70,18 @@ def focus(stage, body):
         visible=body.get("visible", True),
         seen=time.monotonic(),
     )
+    if view is not previous:
+        view.update(rev=uuid.uuid4().hex, index=0, visible=False)
+        stage._apply(view["title"], direct=view)
     return {"accepted": True}
 
 
 def video(room, content):
     seq = td._content_sequence(content)
-    assets = tl._assets(room)
     rows = []
-    used = set()
     for track in seq["tracks"]:
         for c in track.get("clips", []):
             aid = c.get("asset_id")
-            if aid:
-                used.add(aid)
             if track["type"] == "audio" or not (aid or c.get("text")):
                 continue
             rows.append(
@@ -81,24 +95,12 @@ def video(room, content):
             )
     rows.sort(key=lambda r: (r["start"], r["caption"]))
 
-    def asset(k):
-        a = assets[k]
-        params = urlencode({"room_id": room, "asset_id": k, "variant": "proxy"})
-        return {
-            "id": k,
-            "kind": a.get("kind"),
-            "alpha": a.get("alpha"),
-            "url": "/api/v1/production-assets/media?" + params,
-            "metadata": {n: (a.get("metadata") or {}).get(n) for n in ("width", "height", "duration")},
-        }
-
     return {
         "kind": "video",
         "id": content["id"],
         "title": content["title"],
         "rows": rows,
-        "sequence": seq,
-        "assets": [asset(a) for a in used if a in assets],
+        "editor_rev": rev_of(seq),
         "hash": td.sequence_hash(seq),
         "duration": seq["duration"],
         "at": 0,
@@ -112,6 +114,7 @@ def videos(room):
         c
         for c in td._read_contents_raw(room)
         if (td._content_sequence(c) or {}).get("duration", 0) > 0
+        and not c.get("archived")
         and any(t.get("clips") and t["type"] == "video" for t in td._content_sequence(c)["tracks"])
     ]
 
@@ -364,6 +367,10 @@ def operate(room, old, words, context):
             ]
             view["filter"] = "日時確定・連絡日の記録なし"
         return view
+    # An editor request follows the same project lookup as a video request.
+    text = re.sub(
+        r"(?:を|の)?(?:動画)?エディター?(?:で|を)?(?=開いて$|出して$|見せて$)", "動画を", text
+    )
     if re.search(r"動画|\d+本目|作品", text) and re.search(
         r"見せて$|様子(?:は|どう)?$|進捗(?:は|どう)?$|どうなった$|出して$|開いて$|どんな感じ$", text
     ):
@@ -430,7 +437,7 @@ def operate(room, old, words, context):
 
 async def dispatch(router, words):
     stage = router.stage
-    if not stage or not getattr(router.dialogue, "work_board", False) or stage.user_id != router.user_id:
+    if not stage or not getattr(router.dialogue, "standalone_call", False) or stage.user_id != router.user_id:
         return None
     if not getattr(stage, "direct_allowed", False):
         return None

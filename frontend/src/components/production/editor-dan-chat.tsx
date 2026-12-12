@@ -119,7 +119,7 @@ export function ProductionStudio({ roomId }: { roomId: string }) {
   const asideRef = useRef<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   useEffect(() => {
-    if (localStorage.getItem(OPEN_KEY) === '0') setOpen(false);
+    if (localStorage.getItem(OPEN_KEY) === '0' || new URLSearchParams(location.search).get('call') === '1') setOpen(false);
     const saved = Number(localStorage.getItem(WIDTH_KEY));
     if (saved >= MIN_WIDTH) setWidth(Math.min(saved, maxWidth()));
     document.title = 'ダン 制作';

@@ -96,7 +96,7 @@ class Follower:
         if added:
             del stage.results[:-60]
             primary = next((item for item in added if item['path'].startswith('/')), None)
-            if primary and stage._live() in ('', 'external') and not getattr(getattr(stage,'dialogue',None),'work_board',False):
+            if primary and stage._live() in ('', 'external') and not getattr(stage, 'direct', None):
                 stage._apply(primary['label'], frame=primary['path'])
             else:
                 stage.version += 1
@@ -123,7 +123,7 @@ class Follower:
                 stage._put_card(row)
                 self.version = stage.version
                 return
-        if getattr(getattr(stage, 'dialogue', None), 'work_board', False):
+        if getattr(getattr(stage, 'dialogue', None), 'standalone_call', False):
             return  # Explicit results only. A worker's navigation is private.
         if self.seen_proposal and (getattr(stage, 'card', None) or {}).get('proposal_id') == self.seen_proposal[0]:
             return  # Browsing to inspect the draft must not replace its touchable card with a picture.
