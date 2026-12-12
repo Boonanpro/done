@@ -179,7 +179,7 @@ export function drawingDocument(html: string): string {
 }
 
 /** The caption and the scene. Draws nothing until a scene exists (the orb alone is the call's face until then). */
-export function VoiceStage({ roomId, active, className = '', onShown, fill = false }: { roomId: string; active: boolean; className?: string; onShown?: (shown: boolean, page: boolean) => void; fill?: boolean }) {
+export function VoiceStage({ roomId, active, className = '', onShown, onScene, fill = false }: { onScene?: (state: StageState) => void; roomId: string; active: boolean; className?: string; onShown?: (shown: boolean, page: boolean) => void; fill?: boolean }) {
   // The scene on the stage and a number that changes only when the scene itself changes: the entrance animation keys
   // on it, so a caption-only version (or the same scene sent again) does not replay it. A program the checker refuses
   // (an unknown icon, a bad argument) keeps the previous scene instead of blanking the call's screen (2026-10-25).
@@ -188,6 +188,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
   const state = useVoiceStage(roomId, active, (s) => {
     const session = s.session_id || '';
     const next = sceneOf(s);
+    if (s.active && next) onScene?.(s);
     if (!next && s.program?.trim()) console.warn('[voice-stage] scene not drawable, keeping the last one');
     setShownScene((current) => {
       if (session !== current.session) return { scene: next, key: current.key + 1, session };
@@ -208,6 +209,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, fill = fal
       if (pending || document.visibilityState === 'hidden') return;
       const view = viewportRef.current;
       const bounds = view?.getBoundingClientRect();
+      if (bounds && (!bounds.width || !bounds.height)) return;
       const visibleResult = view?.querySelector<HTMLVideoElement>('video[data-call-result]');
       const picture = view?.querySelector<HTMLImageElement>('img[data-call-result]');
       const script = view?.querySelector<HTMLIFrameElement>('iframe[data-call-script]');

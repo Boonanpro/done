@@ -480,6 +480,12 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
         from app.services.command_center import execute
         jobs = await asyncio.to_thread(list_owned, user_id, room_id, '')
         active = [s for s in jobs if s['state'] not in ('completed', 'failed', 'cancelled')]
+        from app.services.call_work import send_jobs, wants_send
+        if (args.get('kind') or 'update') == 'update' and wants_send(str(args.get('instruction') or '')):
+            candidates = send_jobs(active, str(getattr(dialogue, 'session_id', '')))
+            if len(candidates) != 1:
+                return {'accepted':False, 'error':'送信作業を一つに特定できません。'}
+            args = dict(args, job_id=candidates[0]['id'])
         selected = next((s for s in jobs if s['id'] == args.get('job_id')), None)
         if selected and selected['state'] == 'completed' and (args.get('kind') or 'update') == 'update':
             from app.services.voice_job_followup import continue_completed

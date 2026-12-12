@@ -300,6 +300,7 @@ async def execute(params: dict[str, Any], room_id: str, user_id: str, *, report_
     if draft_context and voice_handoff:
         extra['draft_context'] = draft_context
     if voice_handoff:
+        extra['call_project'] = target.get('title') or ''
         extra['from_call'] = True   # no 【作業の依頼】 copy in the work's room (command_job_runner.relay_request)
     from app.core.generations import read as generation_read
     queue_owner = 'process' if generation_read('active') else 'core'
