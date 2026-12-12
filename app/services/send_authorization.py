@@ -343,9 +343,48 @@ def _used_elsewhere(sb, room_id, user_id, proposal, rows, approval) -> bool:
                for o in others)
 
 
+def _voice_approval(sb, job, room_id, proposal, approval, rows):
+    """Only a request spoken in this handoff can authorize an already displayed card."""
+    from app.services.outbound_message_service import card_marker
+
+    denied = {"ok": False, "basis": "", "reason": "この通話で、表示済みの案への送信指示を確認できません。"}
+    instruction = _norm((job.get("draft_context") or {}).get("instruction"))
+    quote = _norm(approval)
+    if not quote or quote not in instruction or not proposal or not proposal.get("id"):
+        return denied
+    approved = next((m for m in rows if quote in _norm(m.get("content"))), None)
+    if not approved:
+        return denied
+    words = _norm(approved["content"]).removeprefix("🎙").lstrip("\ufe0f")
+    if (not words or words not in instruction or _HOLD_WORDS.search(words)
+            or re.search(r"送信しない|送るのやめ|送信しなくて|送らず|送信しちゃだめ|送信しちゃダメ", words)
+            or not re.search(r"(?:送って|送っておいて|送っといて|送信して|送信しといて|返信して|送付して|"
+                             r"送信お願い(?:します)?|送れ|送信しろ)(?:ください|下さい)?[ねよ]?[。！!]*$", words)):
+        return denied
+    # An explicit addressee overrides whichever card happened to be open.
+    names = re.findall(r"([一-龯ァ-ヶA-Za-z0-9]{2,16})(?:さん|様)(?:に|へ|宛)", words)
+    ad = proposal.get("action_data") or {}
+    target = _norm(ad.get("to_name") or ad.get("to"))
+    if len(names) == 1 and not re.search(r"(?:さん|様)(?:と|、|にも)", words) and not target.startswith(names[0]):
+        return denied
+    at = _ts(approved.get("created_at"))
+    issued = _ts(job.get("created_at"))
+    created, edited = _ts(proposal.get("created_at")), _ts(proposal.get("updated_at"))
+    if not (at and issued and created and edited and created <= edited <= at <= issued
+            and (issued - at).total_seconds() <= PRIOR_WINDOW_HOURS * 3600):
+        return denied
+    shown = (sb.table("chat_messages").select("created_at").eq("room_id", room_id)
+             .eq("sender_type", "ai").eq("content", card_marker(proposal["id"])).limit(1).execute()).data
+    if not shown or not (created <= _ts(shown[0]["created_at"]) <= at):
+        return denied
+    return check_recent(approval=approval, owner_messages=rows, watch_notes=[], proposal=proposal,
+                        used_elsewhere=_used_elsewhere(sb, room_id, job["user_id"], proposal, rows, approval))
+
+
 async def authorize(
     *, approval: str, room_id: str, user_id: str, proposal: Optional[Dict[str, Any]],
     owner_message_id: str = "", review_token: str = "",
+    voice_job: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """DB から材料を読んで check する。読めない時は通さない（送らない側に倒す）。"""
     import asyncio
@@ -354,17 +393,19 @@ async def authorize(
         from app.services.supabase_client import get_supabase_client
         from app.services import followups
         sb = get_supabase_client().client
-        if owner_message_id:
+        if owner_message_id and not voice_job:
             return _prior(sb, room_id, user_id, proposal, owner_message_id, approval, review_token)
         rows = (sb.table("chat_messages").select("id,content,created_at")
                 .eq("room_id", room_id).eq("sender_type", "human").eq("sender_id", user_id)
                 .order("created_at", desc=True).limit(PRIOR_WINDOW_MESSAGES).execute()).data or []
+        if voice_job:
+            return _voice_approval(sb, voice_job, room_id, proposal, approval, rows)
         notes = [w.get("plain_note") or "" for w in followups.list_watches(room_id)]
         return rows, notes, _used_elsewhere(sb, room_id, user_id, proposal, rows, approval)
 
     try:
         loaded = await asyncio.to_thread(_load)
-        if owner_message_id:
+        if owner_message_id or voice_job:
             return loaded
         recent, notes, used = loaded
     except Exception as e:  # noqa: BLE001

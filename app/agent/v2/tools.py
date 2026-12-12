@@ -4962,8 +4962,11 @@ async def _execute_compose_message(
         job_id = os.environ.get('DAN_COMMAND_JOB_ID')
         job = command_job_state.read(job_id) if job_id else None
         context = (job or {}).get('draft_context')
-        if (job or {}).get('from_call') and (action in ('send', 'release', 'mark_sent') or params.get('approved')):
-            return {"success": False, "error": "送信は本人が送信案カードで確定してください"}
+        voice_job = (job or {}).get('from_call')
+        if voice_job and (action in ('send', 'release', 'mark_sent') or params.get('approved')):
+            if (params.get('approved') or job.get('internal_check') or job.get('user_id') != user_id
+                    or job.get('room_id') != room_id or job.get('origin_room_id') != room_id):
+                return {"success": False, "error": "この通話の部屋で本人が確認した送信案が必要です。"}
         if context and context.get('proposal') and action == 'propose':
             return {"success": False, "error": "開いている送信案を revise で更新してください。"}
         if action == "revise":
@@ -5082,13 +5085,17 @@ async def _execute_compose_message(
                 return {"success": False, "error": "proposal_id が必要です。"}
             from app.services import send_authorization as _auth
             cur = await _aio.to_thread(svc.get, pid, user_id)
+            if voice_job and (not cur or cur.get('source_room_id') != room_id or cur.get('status') != 'pending'):
+                return {"success": False, "sent": False, "error": "この部屋の未送信の案を確認できません。"}
             gate = await _auth.authorize(approval=params.get("approval") or "", room_id=room_id,
                                          user_id=user_id, proposal=cur, owner_message_id=params.get("owner_message_id") or "",
-                                         review_token=params.get("review_token") or "")
+                                         review_token=params.get("review_token") or "",
+                                         **({"voice_job": job} if voice_job else {}))
             if not gate["ok"]:
                 return {"success": False, "sent": False, "error": "送っていません。" + gate["reason"],
                         **{k: gate[k] for k in ("review_token", "original", "context", "subsequent", "draft") if k in gate}}
-            row = await svc.send(pid, user_id, sent_by="dan", expected_revision=cur["updated_at"])
+            row = await svc.send(pid, user_id, sent_by="dan", expected_revision=cur["updated_at"],
+                                 **({"voice_job_id": job_id} if voice_job else {}))
             if row.get("status") == "sending":
                 # 手動チャネル: 送信の代わりにカードをロックして本文を渡した。
                 # ダンはこの本文（＝ユーザーの編集を反映した版）をそのまま送ること。
@@ -5108,6 +5115,7 @@ async def _execute_compose_message(
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
             row = await _aio.to_thread(svc.release, pid, user_id, room_id=room_id,
+                                       **({"voice_job_id": job_id} if voice_job else {}),
                                        card_request=params.get("card_request"))
             return {"success": True, "message": "ロックを解除し、下書き（編集・送信可能）に戻しました。", "draft": _brief(row)}
 
@@ -5116,6 +5124,7 @@ async def _execute_compose_message(
             if not pid:
                 return {"success": False, "error": "proposal_id が必要です。"}
             row = await _aio.to_thread(svc.mark_sent, pid, user_id, sent_by="dan", note=params.get("note"),
+                                       **({"voice_job_id": job_id} if voice_job else {}),
                                        room_id=room_id, card_request=params.get("card_request"))
             return {"success": True, "message": "送信済みとして記録しました。", "sent": _brief(row)}
 

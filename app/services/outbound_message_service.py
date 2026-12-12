@@ -477,7 +477,8 @@ class OutboundMessageService:
     # ------------------------------------------------------------------
     # 送信 / 送信済み記録 / 破棄
     # ------------------------------------------------------------------
-    async def send(self, proposal_id: str, user_id: str, *, sent_by: str, expected_revision: Optional[str] = None) -> dict:
+    async def send(self, proposal_id: str, user_id: str, *, sent_by: str, expected_revision: Optional[str] = None,
+                   voice_job_id: Optional[str] = None) -> dict:
         """DB の現在本文で実送信する。sent_by = "user" | "dan"。
 
         サーバー送信できないチャネル（LINE 等）でダンが呼んだ場合は送信せず、
@@ -506,6 +507,8 @@ class OutboundMessageService:
         channel = ad.get("channel") or "other"
         if channel not in SERVER_SENDABLE:
             if sent_by == "dan":
+                if voice_job_id:
+                    ad["voice_job_id"] = voice_job_id
                 return self._claim_for_send(row, ad)
             if sent_by != "user" or not row.get("source_room_id") or not ad.get("to") or not row["content"].strip():
                 raise ValueError("送信する部屋・宛先・本文を確認してください。")
@@ -705,23 +708,27 @@ class OutboundMessageService:
         return r.data[0]
 
     @staticmethod
-    def _check_card_request(row, request_id, room_id):
+    def _check_card_request(row, request_id, room_id, voice_job_id=None):
+        if voice_job_id and (row.get("status") != "sending" or row.get("source_room_id") != room_id
+                             or (row.get("action_data") or {}).get("voice_job_id") != voice_job_id):
+            raise ValueError("この通話の依頼で送信を開始した案を確認できません。")
         claimed = (row.get("action_data") or {}).get("card_request")
         if claimed != request_id or (claimed and row.get("source_room_id") != room_id):
             raise ValueError("送信依頼が変わりました。部屋と受付番号を確認してください。")
 
-    def release(self, proposal_id: str, user_id: str, *, card_request=None, room_id=None) -> dict:
+    def release(self, proposal_id: str, user_id: str, *, card_request=None, room_id=None, voice_job_id=None) -> dict:
         """手動送信に失敗した時のロック解除。sending → pending に戻す。"""
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
-        self._check_card_request(row, card_request, room_id)
+        self._check_card_request(row, card_request, room_id, voice_job_id)
         if row["status"] != "sending":
             raise ValueError(f"この送信案は sending ではなく {row['status']} です")
         ad = dict(row.get("action_data") or {})
         if ad.get("x_delivery"):
             raise ValueError("X APIの送信結果が未確定です。運用室で公開投稿を照合してください。再送のための解除はできません。")
         ad.pop("claimed_at", None)
+        ad.pop("voice_job_id", None)
         ad.pop("card_request", None)
         r = self.sb.table("dan_proposals").update({
             "status": "pending", "action_data": ad,
@@ -731,12 +738,12 @@ class OutboundMessageService:
         return r.data[0]
 
     def mark_sent(self, proposal_id: str, user_id: str, *, sent_by: str = "dan", note: Optional[str] = None,
-                  card_request=None, room_id=None) -> dict:
+                  card_request=None, room_id=None, voice_job_id=None) -> dict:
         """ダンが browser 等で自力送信した後の記録（本文は DB の現在本文）。"""
         row = self.get(proposal_id, user_id)
         if not row:
             raise ValueError("送信案が見つかりません")
-        self._check_card_request(row, card_request, room_id)
+        self._check_card_request(row, card_request, room_id, voice_job_id)
         if row["status"] not in ("pending", "sending"):
             raise ValueError(f"この送信案は既に {row['status']} です")
         ad = dict(row.get("action_data") or {})
