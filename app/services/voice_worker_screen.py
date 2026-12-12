@@ -52,10 +52,14 @@ def result_links(text):
         r'\[([^\]\n]{1,160})\]\(([^\s()]+)\)'
         r'|\[添付(?:動画|ファイル):\s*([^\]\n(]{1,160})\s*\(([^\s()]+)\)\]'
         r'|\[添付画像:\s*([^\s\]]+)\]'
+        r'|(?:^|\s)(?:https://dan\.paina\.info)?(/api/v1/files/[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:mp4|webm|mov|jpg|jpeg|png|webp|pdf))(?=\s|$)'
     )
     for match in pattern.finditer(text or ''):
-        label, url, filename, file_url, image = match.groups()
-        yield (label or filename or '画像').strip(), url or file_url or image
+        label, url, filename, file_url, image, bare = match.groups()
+        if bare:
+            yield ('動画' if bare.endswith(('.mp4','.webm','.mov')) else '資料'), bare
+        else:
+            yield (label or filename or '画像').strip(), url or file_url or image
 
 
 class Follower:
