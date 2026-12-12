@@ -92,7 +92,7 @@ class Follower:
         if added:
             del stage.results[:-60]
             primary = next((item for item in added if item['path'].startswith('/')), None)
-            if primary and stage._live() in ('', 'external'):
+            if primary and stage._live() in ('', 'external') and not getattr(getattr(stage,'dialogue',None),'work_board',False):
                 stage._apply(primary['label'], frame=primary['path'])
             else:
                 stage.version += 1

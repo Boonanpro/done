@@ -714,6 +714,11 @@ async def after_call(user_id, room_id, turns, began_iso):
         # transfer and waited 297 s for the phone; at 00:32 one call became three jobs queued on the phone.
         tasks = left[0] if len(left) == 1 else chr(10).join(f'{i}. {t}' for i, t in enumerate(left, 1))
         running = [j for j in during if j.get('state') == 'running' and j.get('id') == target_id]
+        from app.services.call_work import wants_send
+        if wants_send(tasks) or ('送信' in tasks and any(s in tasks for s in ('連絡','メール','LINE','メッセージ'))):
+            candidates = [j for j in during if j.get('state') == 'running' and j.get('from_call')
+                          and wants_send((j.get('draft_context') or {}).get('instruction') or '')]
+            running = candidates if len(candidates) == 1 else []
         receipt = None
         if len(running) == 1:
             from app.services import command_job_state

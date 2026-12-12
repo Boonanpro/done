@@ -52,7 +52,7 @@ def test_board():
     rows[0].update(state='completed', result='まだ未送信です')
     rows[1].update(result='[画像](/api/v1/files/test.jpg)')
     cards=[dict(type='outbound', user_id='owner',source_room_id='room', id=str(i), status='sent' if i else 'pending',
-                created_at='2026-12-12T02:14:00+00:00',action_data={'channel':'line','to_name':str(i)}) for i in range(4)]
+                created_at='2026-12-12T02:14:00+00:00',action_data={'channel':'line','intent':'面談日時','to_name':str(i)}) for i in range(4)]
     stage={'session_id':'call','began':'2026-12-12T02:05:00+00:00','active':False}
     items=assemble('owner','room',stage,rows,cards)
     assert len(items)==2
@@ -60,3 +60,48 @@ def test_board():
     assert len(send['cards'])==4 and send['status']=='送信待ち'
     cards[0]['status']='sent'
     assert next(i for i in assemble('owner','room',stage,rows,cards) if i['cards'])['status']=='完了'
+
+
+def test_only_the_displayed_confirmation_can_be_accepted(tmp_path,monkeypatch):
+    from uuid import uuid4
+    import pytest
+    from app.api import voicelog_routes as api
+    from app.services import command_job_state as state
+    from fastapi import HTTPException
+    monkeypatch.setattr(state,'ROOT',tmp_path)
+    key=str(uuid4())
+    row=job(key,'予約の内容を確認して')
+    row.update(state='awaiting_confirmation',revision=3,confirmation={'id':'fresh','revision':3,'summary':'候補を確認'})
+    state.change(key,lambda _:row)
+    monkeypatch.setattr(api,'_get_user',lambda _:NS(user_id='owner'))
+    monkeypatch.setattr(api,'ChatService',lambda:NS(get_room=AsyncMock(return_value={'id':'room'})))
+    def press(cid,summary):
+        return asyncio.run(api.approve_call_work('room', key, NS(headers={'X-Dan-Confirmation':'owner-click'}),
+                           api.CallWorkApproval(confirmation_id=cid,summary=summary)))
+    for cid,summary in [('old','候補を確認'),('fresh','別の内容')]:
+        with pytest.raises(HTTPException):
+            press(cid,summary)
+        assert state.read(key)['state']=='awaiting_confirmation'
+    assert press('fresh','候補を確認')['accepted']
+    with pytest.raises(HTTPException):
+        press('fresh','候補を確認')
+
+
+def test_send_destination_is_not_permission():
+    from app.services.call_work import wants_send
+    for phrase in ('送ってくれてありがとう','もう送れてる？','送信しないで','送っていい？','動画を直して','頼み: 送って\\n本人の答え: やめる'):
+        assert not wants_send(phrase)
+    for phrase in ('このまま送ってください','早く送れや','メールで返信して'):
+        assert wants_send(phrase)
+
+
+def test_live_workboard_is_scoped_to_the_active_call(tmp_path,monkeypatch):
+    from app.services import voice_stage, call_work
+    monkeypatch.setattr(voice_stage,'ROOT',tmp_path)
+    stage=voice_stage.Stage('room','call',NS(work_board=True),lambda *a,**kw:None,user_id='owner')
+    call_work.board_request(stage,'d1','資料を作って')
+    read=lambda:call_work.assemble('owner','room',voice_stage.read_state('room'),[],[])
+    assert read()[0]['status']=='作業中'
+    stage.close()
+    call_work.board_request(stage,'d1','資料を作って',status='完了')
+    assert not voice_stage.read_state('room')['active']

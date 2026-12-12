@@ -122,7 +122,10 @@ async def test_site_work_goes_to_chat_dan_with_the_calls_transcript(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_past_the_acknowledgement_a_notice_of_work_begun_is_silent(monkeypatch):
-    async def execute(params, room_id, user_id, voice_handoff=False, internal_check=False): return {'accepted': True, 'receipt': {'id': 'job-2'}}
+    monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *a: {'session':'s', 'provider':'live', 'room':'r', 'proposal':None})
+    async def execute(params, room_id, user_id, voice_handoff=False, internal_check=False, draft_context=None):
+        assert draft_context['instruction'] == 'LINEでこすもすさんに送っておいて'
+        return {'accepted': True, 'receipt': {'id': 'job-2'}}
     monkeypatch.setattr('app.services.command_center.execute', execute)
     monkeypatch.setattr('app.services.parallel_job_runner.room_model', lambda room: 'opus')
     r, sent, log = router(monkeypatch, Judge({'route': answer('app', .9), 'calendar': answer('other', .9)}), said=['LINEでこすもすさんに送っておいて'])

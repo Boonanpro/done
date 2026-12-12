@@ -200,8 +200,14 @@ class Lookup:
         await self.deliver('result', '調べた結果: ' + (answer or '確かめられる答えは見つからなかった。'), parts)
 
     async def deliver(self, kind, text, parts=''):
-        """Into the call while it lasts; after the owner has hung up, into the room's chat (2026-11-13: a lookup is no
-        longer stopped when the call ends, so its answer must reach the owner some other way)."""
+        """Into the call while it lasts and into chat afterwards."""
+        if getattr(getattr(self.call,'dialogue',None), 'work_board', False):
+            from app.services import voice_stage
+            from app.services.call_work import board_request
+            stage = voice_stage.for_room(self.call.room_id)
+            if stage and stage.session_id == self.call.session_id:
+                board_request(stage, self.id, self.task, title=self.label, note=text,
+                              status='完了' if kind=='result' else '止まった', result=self.answer or text)
         if not self.call.closed:
             return await self.call.say(kind, text)
         if not self.call.room_id:
@@ -298,7 +304,10 @@ class Lookup:
                                                 carried=carried)
         job_id = (out.get('receipt') or {}).get('id') if out.get('accepted') else None
         self.call.record('lookup_handed_over', lookup_id=self.id, accepted=bool(out.get('accepted')), job_id=str(job_id)[:8])
-        if job_id and self.call.router is not None: self.call.router.jobs[job_id] = self.label
+        if job_id and self.call.router is not None:
+            self.call.router.jobs[job_id] = self.label
+            from app.services.call_work import board_request
+            board_request(getattr(self.call.router,'stage',None), self.id, self.task, job=job_id)
         if not out.get('accepted'):
             await self.deliver('problem', 'サイトやアプリの中を見る必要があったが、その作業を始められなかった。')
 
@@ -483,6 +492,13 @@ class Call:
         running = [l.status() for l in self.lookups.values() if l.state == 'running']
         lookup = Lookup(self, task, label, carried)
         self.lookups[lookup.id] = lookup
+        if getattr(self.dialogue, 'work_board', False):
+            from app.services import voice_stage
+            from app.services.call_work import board_request
+            stage = voice_stage.for_room(self.room_id)
+            board_request(stage, lookup.id, task, title=label)
+            if old is not None:
+                board_request(stage, old.id, old.task, hidden=True)
         lookup.task_handle = asyncio.ensure_future(lookup.run())
         return lookup, running
 
@@ -491,6 +507,10 @@ class Call:
         if lookup is None or lookup.state != 'running':
             return False
         lookup.state = 'cancelled'
+        if getattr(self.dialogue, 'work_board', False):
+            from app.services.voice_stage import for_room
+            from app.services.call_work import board_request
+            board_request(for_room(self.room_id), lookup.id, lookup.task, status='止まった', note='取り消しました')
         if lookup.task_handle is not None: lookup.task_handle.cancel()
         self.record('lookup_cancelled', lookup_id=lookup.id)
         return True

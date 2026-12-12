@@ -63,6 +63,7 @@ class LiveSessionTests(unittest.IsolatedAsyncioTestCase):
                 await routes.create_live_session(None, routes.LiveSessionRequest(sdp='offer', room_id='r'))
             self.assertFalse(any(k.startswith('pending-') for k in live._sessions))
 
+    @patch.dict('os.environ', {'DAN_VOICE_PLAIN':'1'})
     def test_live_one_with_the_responses_delegation(self):
         config = live.session_config()
         self.assertEqual(config['model'], live.MODEL)
@@ -72,7 +73,9 @@ class LiveSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('get_saved_information', [t.get('name') for t in tools])
         with patch.dict('os.environ', {'DAN_VOICE_BACKGROUND': '0'}):
             self.assertIn('web_search', [t.get('name') for t in live.session_config()['delegation']['responses']['tools']])
-        for heading in ('Backchannel policy:', 'Interruption policy:', 'Delegation policy:', 'Generate <|SpawnThinking|> when:'):
+        with patch.dict('os.environ', {'DAN_VOICE_PLAIN': '0'}):
+            self.assertIn('Generate <|SpawnThinking|> when:', live.session_config()['instructions'])
+        for heading in ('Backchannel policy:', 'Interruption policy:', 'Delegation policy:', 'Delegate to the backend when:'):
             self.assertIn(heading, config['instructions'])   # OpenAI's recommended structure (live-prompting)
 
     def test_plain_call_has_the_recommended_prompt_and_a_light_backend(self):

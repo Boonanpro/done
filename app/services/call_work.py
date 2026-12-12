@@ -14,7 +14,8 @@ def wants_send(words):
     text = re.sub(r'\s+', '', words.split('本人の答え:')[-1])
     if re.search(r'送(?:信)?(?:らない|しない|るな|しなくて|らず)|送るの[はを]?(?:待|やめ)|保留|取り消|送って(?:ない|ほしくない|いい[？?])', text):
         return False
-    return bool(re.search(r'送(?:って|っといて|れ(?:や|よ|って|[。！!]|$)|信し(?:て|ろ|といて)|信お願い)|返信して|送付して', text))
+    return bool(re.search(r'(?:送って(?:おいて)?|送っといて|送れ|送信して(?:おいて)?|送信しろ|送信しといて|送信お願い|返信して|送付して)'
+                          r'(?:ください|下さい|くれ|します)?(?:よ|ね|や|って)?[。！!、,.]*$', text))
 
 
 def words_for(row):
@@ -35,12 +36,18 @@ def board_request(stage, key, words, **fields):
         return
     entry = stage.requests.setdefault(key, dict(id=key, words=words, created=jobs.now(), status='作業中'))
     entry.update(updated=jobs.now(), **fields)
-    stage.write()
+    if len(stage.requests) > 300:
+        done = next((k for k, r in stage.requests.items() if r.get('job') or r.get('hidden') or r['status']!='作業中'),None)
+        if done:
+            stage.requests.pop(done)
+    from app.services.voice_stage import for_room
+    if for_room(stage.room_id) is stage:
+        stage.write()
 
 
 def _item(key, words, title, status, created, updated, note='', result='', cards=None):
-    media = [url for _, url in result_links(result)
-             if re.fullmatch(r'/api/v1/files/[a-zA-Z0-9._-]+\.(?:webp|jpg|jpeg|png|mp4|webm|mov)', url, re.I)]
+    media = [url.removeprefix('https://dan.paina.info') for _, url in result_links(result)
+             if re.fullmatch(r'(?:https://dan\.paina\.info)?/api/v1/files/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:webp|jpg|jpeg|png|mp4|webm|mov)', url, re.I)]
     return dict(id=key, words=words, title=title, status=status, created=created, updated=updated,
                 note=note[:320], result=result, cards=cards or [], media=list(dict.fromkeys(media)))
 
@@ -49,11 +56,12 @@ def _job(row):
     status = {'queued':'作業中','running':'作業中','awaiting_confirmation':'確認待ち',
               'waiting':'確認待ち','completed':'完了'}.get(row['state'], '止まった')
     result = row.get('result') or ''
-    note = next((e['text'] for e in reversed(row.get('events', []))
-                 if e.get('kind') in ('waiting','progress') and e.get('text')), '')
+    note = next((e.get('activity') or e.get('text') for e in reversed(row.get('events', []))
+                 if e.get('activity') or (e.get('kind') in ('waiting','progress') and e.get('text'))), '')
+    note = note.removeprefix('【途中】')
     if status == '完了':
         note = result
-        if re.search(r'未送信です|まだ送れていません|送信できませんでした', result):
+        if wants_send(words_for(row)) and re.search(r'未送信です|まだ送れていません|送信できませんでした', result):
             status = '止まった'
     elif status == '止まった':
         note = row.get('error') or note
@@ -62,8 +70,15 @@ def _job(row):
     words = words_for(row)
     title = row.get('title')
     if not title or title == '作業':
-        title = row.get('call_project') or re.sub(r'\s+', '', words)[:24]
-    return _item(row['id'], words, title, status, row['created_at'], row.get('updated_at'), note, result)
+        compact = re.sub(r'\s+|(?:えっと|えーと|あの|うーん)、?', '', words)
+        subject = re.search(r'([一-龥ァ-ヶーa-zA-Z]{1,12}さん)の(動画|記事|資料|台本|面談|原稿|撮影)', compact)
+        topic = next((part for part in ('面談日時','面談フォーム','面談','動画編集','台本','請求書','見積書','資料','メール','LINE') if part in compact), '')
+        title = (subject.group(0) if subject else topic or row.get('call_project') or compact[-28:]) or '通話の依頼'
+    item = _item(row['id'], words, title, status, row['created_at'], row.get('updated_at'), note, result)
+    proposal = row.get('confirmation') or {}
+    if row['state']=='awaiting_confirmation' and proposal.get('summary') and proposal.get('id'):
+        item['approval'] = {'id':proposal['id'], 'summary':proposal['summary']}
+    return item
 
 
 def assemble(user, room, stage, rows, cards):
@@ -76,9 +91,7 @@ def assemble(user, room, stage, rows, cards):
     rows = [j for j in rows if j in current or j['state'] not in jobs.TERMINAL or j['created_at'] >= began]
     results = {row['id']:_job(row) for row in rows}
     for req in stage.get('requests', []):
-        if req.get('job') in results or req.get('hidden'):
-            continue
-        if req.get('job'):
+        if req.get('hidden') or req.get('job'):
             continue
         if req['status'] == '作業中' and not stage.get('active'):
             req = dict(req, status='止まった', note='通話終了時に作業の受付を確認できませんでした')
@@ -100,19 +113,27 @@ def assemble(user, room, stage, rows, cards):
         if row['type'] != 'outbound':
             continue
         channel = ad.get('channel') or '連絡'
-        piles.setdefault(channel, []).append(dict(id=row['id'], name=ad.get('to_name') or ad.get('to'),
+        # Keep unrelated threads separate even on the same messaging service.
+        body = (row.get('content') or '').splitlines()
+        template = ''.join(body[1:3]).strip()
+        group_key = (channel, ad.get('subject') or (template if len(template)>=30 else ad.get('intent')) or row['id'])
+        piles.setdefault(group_key, []).append(dict(id=row['id'], name=ad.get('to_name') or ad.get('to'),
             status=row['status'], sent=ad.get('sent_at'), created=row['created_at'], updated=row.get('updated_at'),
             intent=ad.get('intent'), subject=ad.get('subject')))
-    for channel, group in piles.items():
+    for (channel, _), group in piles.items():
         group.sort(key=lambda c:c['created'])
         refs = {c['id'] for c in group}
         matches = [j for j in rows if (j.get('draft_context') or {}).get('proposal') in refs
                    or (j.get('proposal_preview') or {}).get('row',{}).get('id') in refs]
         if not matches and len(piles)==1:
-            matches = [j for j in current if wants_send(words_for(j))]
-            if len(matches) != 1:
-                matches = []
-        ref = max(matches, key=lambda j:j['created_at'], default=None)
+            candidates = [j for j in current if wants_send(words_for(j)) and not (j.get('draft_context') or {}).get('proposal')]
+            if len(candidates)==1 and group[-1]['created'] <= candidates[0]['created_at']:
+                matches = candidates
+        sending = [j for j in matches if wants_send(words_for(j))]
+        ref = max(sending, key=lambda j:j['created_at'], default=None)
+        for previous in sending:
+            if previous is not ref and previous['state'] in jobs.TERMINAL:
+                results.pop(previous['id'],None)
         key = ref['id'] if ref else 'cards-'+group[0]['id']
         first = group[0]
         sent = sum(c['status']=='sent' for c in group)
@@ -122,16 +143,18 @@ def assemble(user, room, stage, rows, cards):
         note = f'{len(group)}件中{sent}件を送信済み'
         if status == '送信待ち':
             note += ' ・ 本文と宛先を確認'
-        results[key] = _item(key, words_for(ref) if ref else title, channel.upper()+' · '+title, status, first['created'],
+        results[key] = _item(key, words_for(ref) if ref else title, channel.upper()+' · '+title, status,
+            ref['created_at'] if ref else first['created'],
             max(c['sent'] or c['updated'] or c['created'] for c in group), note, cards=group)
-    return sorted(results.values(), key=lambda i:i['created'], reverse=True)
+    return sorted(results.values(), key=lambda i:(i['status'] in ('確認待ち','送信待ち'),
+                  i['status']=='作業中', bool(i['cards']), i['created']), reverse=True)
 
 
 @lru_cache(maxsize=12)
 def _cards(user, room, since, tick):
     from app.services.outbound_message_service import OutboundMessageService
     return (OutboundMessageService().sb.table('dan_proposals')
-            .select('id,user_id,source_room_id,title,status,type,action_data,created_at,updated_at')
+            .select('id,user_id,source_room_id,title,status,type,content,action_data,created_at,updated_at')
             .eq('user_id',user).eq('source_room_id',room).in_('type',['outbound','action'])
             .gte('created_at',since).order('created_at',desc=True).limit(200).execute().data or [])
 
@@ -139,7 +162,7 @@ def _cards(user, room, since, tick):
 def snapshot(user, room):
     from app.services.voice_stage import read_state
     stage = read_state(room)
-    if not stage.get('session_id'):
+    if not stage.get('session_id') or (stage.get('owner_id') and stage['owner_id']!=user):
         return {'items':[]}
     since = (datetime.now(timezone.utc)-timedelta(hours=24)).isoformat()
     rows = jobs.list_owned(user,room,stage.get('began') or since)

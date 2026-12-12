@@ -140,6 +140,34 @@ async def speech_endpoint(request: Request):
     return {'probability': await asyncio.to_thread(finished_probability, bytes(pcm))}
 
 
+class CallWorkApproval(BaseModel):
+    confirmation_id: str = Field(min_length=1, max_length=64)
+    summary: str = Field(min_length=1, max_length=3000)
+
+
+@router.post('/work/{room_id}/{job_id}/approve')
+async def approve_call_work(room_id: str, job_id: str, request: Request, body: CallWorkApproval):
+    """An explicit click on the displayed confirmation. No operation or new terms from the client."""
+    from app.services import command_job_state as jobs
+    user = _get_user(request)
+    if request.headers.get('X-Dan-Confirmation') != 'owner-click' or not await ChatService().get_room(room_id, user.user_id):
+        raise HTTPException(403, '確認画面から承認してください')
+    def accept():
+        job = jobs.owned(job_id, user.user_id, room_id)
+        proposal = job.get('confirmation') or {}
+        if (not job.get('from_call') or job.get('internal_check') or job.get('quiet')
+                or proposal.get('summary') != body.summary or proposal.get('id') != body.confirmation_id):
+            raise ValueError
+        # The existing locked transition rechecks state, revision and ID.
+        # Consumption by the worker still requires the original action fingerprint.
+        jobs.control(job_id, user.user_id, room_id, 'confirm', confirmation_id=body.confirmation_id)
+    try:
+        await asyncio.to_thread(accept)
+    except ValueError as exc:
+        raise HTTPException(409, '確認内容が変わりました。最新の内容を確認してください') from exc
+    return {'accepted': True}
+
+
 @router.get('/work/{room_id}')
 async def call_work(room_id: str, request: Request):
     from app.services.call_work import snapshot

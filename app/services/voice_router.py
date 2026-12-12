@@ -345,7 +345,8 @@ class Router:
                 route, target, span, probability, elapsed = await window.route()
             self.record('route_chosen', delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=window.look,
                         prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), **({'auto': True} if auto else {}))
-            if auto and route in ('status', 'end'):   # nothing to start: the promise was about something else
+            if auto and route in ('status', 'end'):
+                board_request(self.stage, delegation_id, words, hidden=True)
                 return
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
@@ -543,6 +544,8 @@ class Router:
                 if matches:
                     return await self.change('change:job:' + matches[0]['id'], words, delegation_id, created)
                 return await self.to_chat_dan(words, 'message', delegation_id, created)
+        if route in ('status', 'clock', 'end', 'reply') or route.startswith(('stop:', 'change:')):
+            board_request(self.stage, delegation_id, words, hidden=True)
         if route == 'status':
             return await self.reply(delegation_id, created, await asyncio.to_thread(self.status_text), spoken=True)
         if route == 'clock':
@@ -697,6 +700,7 @@ class Router:
             from app.services import voice_editor
             task += chr(10) + await asyncio.to_thread(voice_editor.last_moment_text, self.dialogue.history, editor.asset_room_id, editor.content_id)
         call.start(task, label)
+        board_request(self.stage, delegation_id, words, hidden=True)
         await self.reply(delegation_id, created, f'調べもの「{label}」を裏で調べ始めた。答えはまだ出ていない。', spoken=False)
 
     async def show(self, target, delegation_id, created):
@@ -723,6 +727,7 @@ class Router:
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
                                        **({'draft_context': draft} if draft else {}))
         if out.get('no_request'):
+            board_request(self.stage, delegation_id, words, hidden=True)
             return await self.reply(delegation_id, created, '', spoken=False)
         if not out.get('accepted'):
             self.record('route_job_refused', route=route)
