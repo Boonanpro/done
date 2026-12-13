@@ -177,7 +177,8 @@ def run(args, tmp):
         page.wait_for_timeout(350)
 
         def ask(words, css, tag=""):
-            dialogue.history.append({"role": "user", "text": words})
+            if words:
+                dialogue.history.append({"role": "user", "text": words})
             stamp = time.monotonic()
 
             async def answer():
@@ -186,7 +187,8 @@ def run(args, tmp):
             import concurrent.futures
 
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
-                pool.submit(asyncio.run, answer()).result()
+                if words:
+                    pool.submit(asyncio.run, answer()).result()
 
             def remaining():
                 return max(1, 11500 - int((time.monotonic() - stamp) * 1000))
@@ -219,30 +221,46 @@ def run(args, tmp):
             # A single request in the call must bring up the actual editable work, with a visible
             # preview, ruler and clips. Never ask for another utterance to recover a missed request.
             import place_shot
+            import unicodedata
             shots = Path(".data/place_shots/call")
             shots.mkdir(exist_ok=True, parents=True)
             expected = "4" if args.editor_case == "other" else "3"
-            if expected == "3":
+            if args.editor_case == "resume":
+                dialogue.history.clear()
+                target = next(c for c in call_direct.videos(room) if "買ったSNS" in c["title"])
+                path = call_direct.next_video_path(room)
+                path.write_text(json.dumps({"room": room, "content": target["id"]}))
+                call_direct.open_next_video(stage)
+                assert stage.direct and path.exists()
+            elif expected == "3":
+                dialogue.history.clear()
+                router.mark = (0, 0)
                 dialogue.history.extend([
-                    {"role":"user","text":"スヤさんの動画の三本目と四本目、特に先に三本目完成させたい"},
-                    {"role":"assistant","text":"うん"},
-                    {"role":"user","text":"タイムラインに出してほしいですね、あのエディター出してほしい、あの動画の三本目の動画の"},
-                    {"role":"user","text":"あのSNS、買ったSNSを全部公開しますみたいな動画のさ、あの、あれを見たいですね"},
+                    {"role": "user", "text": "スヤさんの動画の三本目と四本目、特に先に三本目完成させたい"},
+                    {"role": "assistant", "text": "うん"},
+                    {"role": "user", "text": "タイムラインに出してほしいですね、あのエディター出してほしい、あの動画の三本目の動画の"},
+                    {"role": "user", "text": "あのSNS、買ったSNSを全部公開しますみたいな動画のさ、あの、あれを見たいですね"},
                 ])
             try:
-                ask("エディター出してくださいまず。おい、早くエディター出せや 聞いてる?おい" if expected == "3"
-                    else "スヤさんの四本目のタイムラインを通話画面に出してほしいです", None, "video-request")
+                words = {
+                    "spoken": "エディター出してくださいまず。早くエディター出して、聞いてる?",
+                    "other": "スヤさんの四本目のタイムラインを通話画面に出してほしいです",
+                    "resume": "",
+                }
+                ask(words[args.editor_case], None, "video-request")
             finally:
-                result = page.evaluate(place_shot.EXPECT_JS,dict(visible=[args.expect_visible],texts=[],noTexts=[]))
+                result = page.evaluate(place_shot.EXPECT_JS,dict(visible=[args.expect_visible], texts=[], noTexts=[]))
                 print("repro=" + ("NO" if result[0]["ok"] else "YES"),result,flush=True)
                 page.screenshot(path=str(shots / (args.tag+".png")))
                 (shots / (args.tag+".json")).write_text(json.dumps(result,ensure_ascii=False))
-                if args.tag == "after": place_shot.compare(shots)
+                if args.tag == "after":
+                    place_shot.compare(shots)
             assert result[0]["ok"]
             title = page.locator(args.expect_visible).get_attribute("title")
-            import unicodedata
             assert "スヤさん"+expected+"本目" in unicodedata.normalize("NFKC", title), title
             assert stage.direct["visible"] and not stage.direct["playing"]
+            if args.editor_case == "resume":
+                assert not path.exists() and not router.reply.await_count
             assert not router.route.await_count
             print("PASS", title, stage.direct["duration"])
             b.close()
@@ -280,7 +298,7 @@ def configure(tmp, room, stage, router):
     (tmp / room).mkdir()
     for file in ("contents.json", "assets.json"):
         shutil.copyfile(base / file, tmp / room / file)
-    if getattr(router,"editor_only",False):
+    if getattr(router, "editor_only", False):
         return
     sources = tables.sources()
     meeting, buy = sources
@@ -399,7 +417,7 @@ if __name__ == "__main__":
     p.add_argument("base")
     p.add_argument("tag")
     p.add_argument("--room", required=True)
-    p.add_argument("--editor-case",choices=("spoken","other"))
+    p.add_argument("--editor-case",choices=("spoken", "other", "resume"))
     p.add_argument("--expect-visible", default="[data-direct=video] iframe")
     with tempfile.TemporaryDirectory() as d:
         run(p.parse_args(), Path(d))

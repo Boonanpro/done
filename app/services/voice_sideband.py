@@ -929,6 +929,12 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                                                             and await asyncio.to_thread(room_instructions, room_id, user_id))
                             except Exception as exc:
                                 record('direct_unavailable', error_type=type(exc).__name__)
+                            if getattr(stage, 'direct_allowed', False):
+                                try:
+                                    from app.services.call_direct import open_next_video
+                                    open_next_video(stage)
+                                except Exception as exc:
+                                    record('next_video_unavailable', error_type=type(exc).__name__)
             while time.monotonic()-started < MAX_SECONDS:
                 try: event = json.loads(await socket.recv())
                 except (TypeError, ValueError): continue

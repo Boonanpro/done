@@ -158,3 +158,43 @@ def test_editor_rechecks_manual_edits_and_rejects_the_old_cursor(monkeypatch):
     assert direct.focus(stage, event)["accepted"]
     assert stage.direct["rows"][0]["label"] == "手で直した"
     assert not direct.focus(stage, {**event, "index": 3})["accepted"]
+
+
+def test_editor_split_request_and_ambiguity(monkeypatch):
+    works = [dict(id=str(i), title=f"音楽さん{i}本目｜録音") for i in (2, 12)]
+    monkeypatch.setattr(direct, "videos", lambda room: works)
+    monkeypatch.setattr(direct, "video", lambda room, c: c)
+    previous = "音楽さんの二本目の動画の話。タイムラインで確認したい"
+    for phrase in ("エディター出して、まず。聞いてる？", "パソコンじゃなくて通話のこの画面に出して"):
+        assert direct.operate("room", None, phrase, previous)["id"] == "2"
+    assert direct.operate("room", None, "12本目のタイムラインを見せて", previous)["id"] == "12"
+    assert direct.operate("room", None, "2本目と12本目のエディターを開いて", "")["kind"] == "choices"
+    for phrase in ("エディターを出さないで", "通話を切って", "PCで開いて", "コードエディターを開いて"):
+        assert direct.operate("room", None, phrase, previous) is None
+
+
+def test_only_next_owner_call_can_open_and_ack(tmp_path, monkeypatch):
+    from app.services import voice_stage
+
+    stage = SimpleNamespace(room_id="r", user_id="owner", direct=None, direct_allowed=False,
+                            session_id="active", dialogue=SimpleNamespace(standalone_call=True))
+    stage._live = lambda: ""
+    stage._apply = lambda _, direct: setattr(stage, "direct", direct)
+    monkeypatch.setattr(voice_stage, "ROOT", tmp_path)
+    monkeypatch.setattr(voice_stage, "for_room", lambda _: stage)
+    monkeypatch.setattr(direct, "videos", lambda _: [dict(id="x", title="作品")])
+    monkeypatch.setattr(direct, "video", lambda _, c: dict(c, kind="video", editor_rev="r", rows=[]))
+    path = direct.next_video_path("r")
+    path.write_text(json.dumps(dict(room="r", content="x")))
+    direct.open_next_video(stage)
+    assert not stage.direct
+    stage.direct_allowed = True
+    direct.open_next_video(stage)
+    event = dict(session_id="active", rev=stage.direct["rev"], index=1, visible=True,
+                 content_id="other", editor_rev="r")
+    assert not direct.focus(stage, event)["accepted"] and path.exists()
+    assert direct.focus(stage, dict(event, index=2, content_id="x"))["accepted"]
+    assert not path.exists()
+    stage.direct = None
+    direct.open_next_video(stage)
+    assert not stage.direct
