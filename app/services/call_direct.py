@@ -3,6 +3,7 @@ Client focus is evidence of visibility, never a write request. All edits start f
 """
 
 import asyncio
+import json
 import math
 import re
 import time
@@ -70,6 +71,7 @@ def focus(stage, body):
         visible=body.get("visible", True),
         seen=time.monotonic(),
     )
+    _ack_next_video(stage, view)
     if view is not previous:
         view.update(rev=uuid.uuid4().hex, index=0, visible=False)
         stage._apply(view["title"], direct=view)
@@ -117,6 +119,50 @@ def videos(room):
         and not c.get("archived")
         and any(t.get("clips") and t["type"] == "video" for t in td._content_sequence(c)["tracks"])
     ]
+
+
+def next_video_path(room):
+    from app.services.voice_stage import stage_file
+
+    return stage_file(room).with_suffix(".next-video.json")
+
+
+def open_next_video(stage):
+    """One explicit, room-local handoff after a call ended. No old transcript or playback."""
+    from app.services.voice_stage import for_room
+
+    if not (getattr(stage, "direct_allowed", False) and stage.user_id
+            and getattr(stage.dialogue, "standalone_call", False)
+            and for_room(stage.room_id) is stage and not stage.direct and not stage._live()):
+        return
+    path = next_video_path(stage.room_id)
+    try:
+        request = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    if not isinstance(request, dict) or request.get("room") != stage.room_id:
+        return
+    content = next((c for c in videos(stage.room_id) if c["id"] == request.get("content")), None)
+    if not content:
+        return
+    view = video(stage.room_id, content)
+    view.update(rev=uuid.uuid4().hex, visible=False, index=0)
+    stage._apply(view["title"], direct=view)
+    stage.next_video_request = (request, view["id"])
+
+
+def _ack_next_video(stage, view):
+    """Consume only once the client confirms this work really loaded in the foreground."""
+    pending = getattr(stage, "next_video_request", None)
+    if not pending or not view.get("visible") or view.get("id") != pending[1]:
+        return
+    path = next_video_path(stage.room_id)
+    try:
+        if json.loads(path.read_text(encoding="utf-8")) == pending[0]:
+            path.replace(path.with_suffix(".shown"))
+        stage.next_video_request = None
+    except (ValueError, OSError):
+        stage.next_video_request = None
 
 
 def visible(view):
@@ -309,7 +355,75 @@ def change_video(view, room, words):
     return revised
 
 
+def _editor_request(room, old, words, context):
+    """Resolve a request to display a saved timeline only. Never infer an edit."""
+    text = re.sub(r"\s+", "", norm(words))
+    action = r"(?:出して|出せ|開いて|見せて|表示して)"
+    target = r"(?:エディター?|タイムライン|動画の編集画面)"
+    call_screen = r"通話(?:の)?(?:この)?画面に"
+    if not (re.search(target + rf"(?:[をにで、]|{call_screen}|ここに){{0,5}}" + action, text)
+            or (re.search(call_screen + action, text) and re.search(target, context))):
+        return
+    if re.search(
+        r"出さない|出すな|開かない|しないで|やめて|取り消|切って|切れ|送信|送って|公開して|投稿して|保存して|削除して"
+        r"|出してほしくない|出していい|開いていい|(?:PC|パソコン)(?:の方)?(?:に|で)(?:出|開)|(?:コード|画像|テキスト)エディタ",
+        text, re.I,
+    ):
+        return
+    works = videos(room)
+    if not works:
+        return
+
+    def normalize(value):
+        return re.sub(r"[の\s、]", "", re.sub(
+            r"[一二三四五六七八九](?=本目)",
+            lambda m: str("〇一二三四五六七八九".index(m[0])), norm(value)))
+
+    current = normalize(text)
+    recent = normalize(context)
+    titles = [(c, normalize(c["title"])) for c in works]
+    # An ordinal in this request wins over earlier planning (e.g. discussing 3 and 4).
+    explicit = re.findall(r"\d+本目", current)
+    numbers = explicit or re.findall(r"\d+本目", recent)
+    priority = re.search(r"(?:先に|まず|特に).{0,12}?(\d+本目)", current)
+    if len(set(explicit)) > 1 and not priority:
+        choices = [c for c, t in titles if any(re.search(r"(?<!\d)" + n, t) for n in numbers)]
+        if len(choices) > 1:
+            return {"kind": "choices", "title": "動画の一覧",
+                    "rows": [{"id": c["id"], "label": c["title"]} for c in choices]}
+    if numbers:
+        number = priority[1] if priority else numbers[-1]
+        candidates = [(c, t) for c, t in titles if re.search(r"(?<!\d)" + number, t)]
+        if not candidates:
+            return
+        works = [c for c, _ in candidates]
+        for source in (current, recent):
+            named = [c for c, t in candidates if (prefix := t.split(number)[0]) and prefix in source]
+            if named:
+                works = named
+                break
+    elif old and old["kind"] == "video" and visible(old):
+        works = [c for c in works if c["id"] == old["id"]]
+    else:
+        for source in (current, recent):
+            named = [c for c, t in titles if any(len(p) >= 3 and p in source for p in t.split("|"))]
+            if named:
+                works = named
+                break
+    if len(works) == 1:
+        if old and old["kind"] == "video" and old["id"] == works[0]["id"]:
+            return dict(old, playing=False)
+        return video(room, works[0])
+    if works:
+        return {"kind": "choices", "title": "動画の一覧",
+                "rows": [{"id": c["id"], "label": c["title"]} for c in works]}
+
+
 def operate(room, old, words, context):
+    # The request can span transcript boundaries and include filler or a trailing question.
+    editor = _editor_request(room, old, words, context)
+    if editor:
+        return editor
     text = (
         re.sub(r"^(?:(?:えっと|じゃあ|あの|ダン|ちょっと)[、 ]*)+", "", norm(words))
         .rstrip("。?!、")
@@ -457,7 +571,7 @@ async def dispatch(router, words):
             if moment[:2] != (snapshot["rev"], snapshot.get("selected", "")):
                 return "選択が変わりました。もう一度番号を指定してください。"
             snapshot["at"] = moment[2]
-        context = norm(" ".join(t["text"] for t in router.dialogue.history[-10:-1]))
+        context = norm(" ".join(t["text"] for t in router.dialogue.history[-10:-1] if t["role"] == "user"))
         try:
             v = await asyncio.to_thread(operate, router.room_id, snapshot, words, context)
         except Changed as exc:
@@ -477,6 +591,8 @@ async def dispatch(router, words):
         v.update(rev=uuid.uuid4().hex, visible=False, index=0)
         v.pop("seen", None)
         stage._apply(v["title"], direct=v)
+        if v["kind"] == "video" and (not old or old.get("id") != v["id"]):
+            return v["title"] + "のタイムラインを通話画面で開きます。"
         if v.get("pending"):
             return v["pending"]["message"] + "この内容で保存しますか？"
         if v["kind"] == "choices":
