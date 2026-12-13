@@ -152,7 +152,10 @@ def run(args, tmp):
 
     with sync_playwright() as pw:
         b = pw.chromium.launch(channel="chrome", args=["--mute-audio"])
-        page = b.new_page(viewport={"width": 1164, "height": 552} if args.editor_case else {"width": 1366, "height": 768}, service_workers="block")
+        viewport = {"width": 1366, "height": 768}
+        if args.editor_case:
+            viewport = {"width": 1163, "height": 727} if args.editor_case == "resume" else {"width": 1164, "height": 552}
+        page = b.new_page(viewport=viewport, service_workers="block")
         page.route("**/*", route)
         page.route_web_socket("**/*", lambda ws: ws.connect_to_server() if "/_next/" in ws.url else None)
         page.on("pageerror", lambda e: print("page error", str(e)[:160]))
@@ -269,12 +272,18 @@ def run(args, tmp):
                 ask(args.request or words[args.editor_case], None, "video-request")
             finally:
                 result = page.evaluate(place_shot.EXPECT_JS,dict(visible=[args.expect_visible], texts=[], noTexts=[]))
-                print("repro=" + ("NO" if result[0]["ok"] else "YES"),result,flush=True)
+                if result[0]["ok"]:
+                    # The editor starts at the top and uses the entire height of the call.
+                    rect = page.locator(args.expect_visible).bounding_box()
+                    result.append(dict(what="editor fills call height", rect=rect,
+                        ok=bool(rect and rect["y"] <= 1 and abs(rect["height"] - page.viewport_size["height"]) <= 1)))
+                    page.get_by_role("button", name="通話を終了").click(trial=True, timeout=2500)
+                print("repro=" + ("NO" if all(r["ok"] for r in result) else "YES"),result,flush=True)
                 page.screenshot(path=str(shots / (args.tag+".png")))
                 (shots / (args.tag+".json")).write_text(json.dumps(result,ensure_ascii=False))
                 if args.tag == "after":
                     place_shot.compare(shots)
-            assert result[0]["ok"]
+            assert all(r["ok"] for r in result), result
             title = page.locator(args.expect_visible).get_attribute("title")
             assert "スヤさん"+expected+"本目" in unicodedata.normalize("NFKC", title), title
             assert stage.direct["visible"] and not stage.direct["playing"]
@@ -288,7 +297,27 @@ def run(args, tmp):
                 clip.click(timeout=3000)
                 page.wait_for_timeout(350)
                 assert stage.direct["selected"] == clip.get_attribute("data-clip-id")
-            print("PASS", title, stage.direct["duration"])
+            duration = stage.direct["duration"]
+            hangup = page.get_by_role("button", name="通話を終了")
+            editor = page.frame_locator(args.expect_visible)
+            export = editor.get_by_role("button", name="MP4で書き出す")
+            export.click(trial=True, timeout=3000)
+            button = hangup.bounding_box()
+            assert button["x"] >= page.viewport_size["width"] - 60 and button["y"] < 16
+            assert export.bounding_box()["x"] + export.bounding_box()["width"] <= button["x"]
+            if args.editor_case == "other":
+                editor.get_by_title("ダンと制作を開く").click(timeout=3000)
+                editor.get_by_title("ダンと制作を閉じる").click(timeout=3000)
+                for width, height in [(687, 492), (390, 844)]:
+                    page.set_viewport_size({"width": width, "height": height})
+                    menu = editor.locator("[data-phone-menu]")
+                    menu.click(trial=True, timeout=5000)
+                    assert menu.bounding_box()["x"] + menu.bounding_box()["width"] <= hangup.bounding_box()["x"]
+                    assert page.locator(args.expect_visible).bounding_box()["height"] == height
+                    page.screenshot(path=str(out / f"{args.tag}-{width}.png"))
+            hangup.click(timeout=3000)
+            empty()
+            print("PASS", title, duration)
             b.close()
             return
 
