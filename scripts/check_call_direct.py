@@ -76,6 +76,7 @@ def run(args, tmp):
     from app.services import call_direct, timeline_authors, timeline_revs
     from app.api import production_asset_routes as assets
 
+    router.editor_only = bool(args.editor_case)
     configure(tmp, room, stage, router)
     timeline_authors.UPLOAD_ROOT = tmp
 
@@ -150,7 +151,7 @@ def run(args, tmp):
 
     with sync_playwright() as pw:
         b = pw.chromium.launch(channel="chrome", args=["--mute-audio"])
-        page = b.new_page(viewport={"width": 1366, "height": 768}, service_workers="block")
+        page = b.new_page(viewport={"width": 1164, "height": 552} if args.editor_case else {"width": 1366, "height": 768}, service_workers="block")
         page.route("**/*", route)
         page.route_web_socket("**/*", lambda ws: ws.connect_to_server() if "/_next/" in ws.url else None)
         page.on("pageerror", lambda e: print("page error", str(e)[:160]))
@@ -214,6 +215,39 @@ def run(args, tmp):
                 page.evaluate("document.activeElement.blur()")
                 page.screenshot(path=str(out / (args.tag + "-" + tag + ".png")))
 
+        if args.editor_case:
+            # A single request in the call must bring up the actual editable work, with a visible
+            # preview, ruler and clips. Never ask for another utterance to recover a missed request.
+            import place_shot
+            shots = Path(".data/place_shots/call")
+            shots.mkdir(exist_ok=True, parents=True)
+            expected = "4" if args.editor_case == "other" else "3"
+            if expected == "3":
+                dialogue.history.extend([
+                    {"role":"user","text":"スヤさんの動画の三本目と四本目、特に先に三本目完成させたい"},
+                    {"role":"assistant","text":"うん"},
+                    {"role":"user","text":"タイムラインに出してほしいですね、あのエディター出してほしい、あの動画の三本目の動画の"},
+                    {"role":"user","text":"あのSNS、買ったSNSを全部公開しますみたいな動画のさ、あの、あれを見たいですね"},
+                ])
+            try:
+                ask("エディター出してくださいまず。おい、早くエディター出せや 聞いてる?おい" if expected == "3"
+                    else "スヤさんの四本目のタイムラインを通話画面に出してほしいです", None, "video-request")
+            finally:
+                result = page.evaluate(place_shot.EXPECT_JS,dict(visible=[args.expect_visible],texts=[],noTexts=[]))
+                print("repro=" + ("NO" if result[0]["ok"] else "YES"),result,flush=True)
+                page.screenshot(path=str(shots / (args.tag+".png")))
+                (shots / (args.tag+".json")).write_text(json.dumps(result,ensure_ascii=False))
+                if args.tag == "after": place_shot.compare(shots)
+            assert result[0]["ok"]
+            title = page.locator(args.expect_visible).get_attribute("title")
+            import unicodedata
+            assert "スヤさん"+expected+"本目" in unicodedata.normalize("NFKC", title), title
+            assert stage.direct["visible"] and not stage.direct["playing"]
+            assert not router.route.await_count
+            print("PASS", title, stage.direct["duration"])
+            b.close()
+            return
+
         ask("まだ送ってないのは誰？", 'tbody tr:has-text("参加者D")', "table")
         page.wait_for_timeout(350)
         assert page.locator("tbody tr").count() == 4
@@ -246,6 +280,8 @@ def configure(tmp, room, stage, router):
     (tmp / room).mkdir()
     for file in ("contents.json", "assets.json"):
         shutil.copyfile(base / file, tmp / room / file)
+    if getattr(router,"editor_only",False):
+        return
     sources = tables.sources()
     meeting, buy = sources
     # Use the four send records, before delivery. Keep no names, links or live credentials.
@@ -363,5 +399,7 @@ if __name__ == "__main__":
     p.add_argument("base")
     p.add_argument("tag")
     p.add_argument("--room", required=True)
+    p.add_argument("--editor-case",choices=("spoken","other"))
+    p.add_argument("--expect-visible", default="[data-direct=video] iframe")
     with tempfile.TemporaryDirectory() as d:
         run(p.parse_args(), Path(d))
