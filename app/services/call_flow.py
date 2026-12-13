@@ -1,6 +1,7 @@
 """Session-local projection of observed call decisions for both screen and speech."""
 
 import re
+import uuid
 from app.services import prompt_store
 
 NODES = {
@@ -188,16 +189,37 @@ def context(stage):
     return result
 
 
+def set_open(stage, desired, version):
+    """Overlay the current scene. A new scene supersedes the map and its return target."""
+    if stage.version != version:
+        return False
+    if opened(stage) == desired:
+        return True
+    if desired:
+        stage.direct = dict(
+            kind="flow", title="指示文 · 会話の流れ", rows=[{"id": k} for k in NODES],
+            rev=uuid.uuid4().hex, visible=False, index=0, underlay=stage.direct,
+        )
+    else:
+        stage.direct = stage.direct.get("underlay")
+        if stage.direct:
+            # Wait for the restored screen to confirm the current row or playhead.
+            stage.direct["visible"] = False
+    stage.dialogue.flow_open = desired
+    # Keep the draft, page or result underneath, without recording a new scene.
+    stage._apply(stage.caption)
+    return True
+
+
 def show(stage, user, session, explain=False):
-    from app.services.call_direct import present, visible
+    from app.services.call_direct import visible
 
     if not active(stage, user, session):
         return dict(displayed=False, message="今の通話画面を確認できません。")
     if explain:
         detail = context(stage)
         return dict(displayed=bool(detail), message=detail or "選択中の場所を確認できません。")
-    if not opened(stage):
-        present(stage, dict(kind="flow", title="指示文 · 会話の流れ", rows=[{"id": k} for k in NODES]))
+    set_open(stage, True, stage.version)
     return dict(displayed=bool(visible(stage.direct)), message="通話画面に指示文の地図を開きます。")
 
 

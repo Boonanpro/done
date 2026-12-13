@@ -134,3 +134,38 @@ def test_map_covers_every_emitted_node():
         assert f"id: '{node}'" in src
     for source in ["heard", "promise"]:
         assert call_flow.history_event(dict(phase="promise_unrouted", why=source))[0] == source
+
+
+def test_map_button_follows_session_and_does_not_restore_over_new_work(call, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api import voicelog_routes
+
+    app = FastAPI()
+    app.include_router(voicelog_routes.router)
+    client = TestClient(app)
+    stage = call.stage
+    user = SimpleNamespace(user_id="u")
+    monkeypatch.setattr(voicelog_routes, "_get_user", lambda _: user)
+    path = "/voicelog/live/backend/stage/r/flow"
+    stage._apply("元の資料", frame="/preview/example")
+    body = {"session_id": "s", "version": stage.version, "opened": True}
+    assert client.post(path, json={**body, "session_id": "old"}).status_code == 403
+    user.user_id = "other"
+    assert client.post(path, json=body).status_code == 403
+    user.user_id = "u"
+    assert not call_flow.opened(stage)
+    assert client.post(path, json=body).json()["accepted"]
+    assert call_flow.opened(stage) and stage.dialogue.flow_open
+    assert stage.direct["underlay"] is None
+    assert stage.frame == "/preview/example"
+    assert not client.post(path, json=body).json()["accepted"]
+    close = {**body, "version": stage.version, "opened": False}
+    assert client.post(path, json=close).json()["accepted"]
+    assert not stage.dialogue.flow_open and stage.frame == "/preview/example"
+    call_flow.show(stage, "u", "s")
+    close["version"] = stage.version
+    stage._apply("新しい資料", frame="/preview/new")
+    assert not client.post(path, json=close).json()["accepted"]
+    assert stage.frame == "/preview/new" and not stage.dialogue.flow_open

@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallEditorCommand } from '../video-review/use-call-editor';
 import { stageHeaders } from './voice-stage';
@@ -8,6 +9,7 @@ import { stageHeaders } from './voice-stage';
 const PromptsScreen = dynamic(()=>import('../prompts/prompts-screen').then(m=>m.PromptsScreen),{ssr:false});
 type Row = { id: string; cells: string[]; start: number; end: number; caption: boolean; label: string };
 export type Direct = {
+  underlay?: Direct;
   rev: string;
   kind: 'table' | 'video' | 'choices' | 'flow';
   title: string;
@@ -25,20 +27,24 @@ export type Direct = {
   notice?: string;
   pending?: { message: string };
 };
-type Props = { view: Direct; room: string; session: string };
+type Props = { covered?: boolean; view: Direct; room: string; session: string };
 type Focus = { flow_turn?:number|null; prompt?:string; selected: string; at: number; playing: boolean; content_id?: string; editor_rev?: string };
 
-function useFocus({ view, room, session }: Props, focus: Focus | null) {
+function useFocus({ view, room, session, covered }: Props, focus: Focus | null) {
   const [offline, setOffline] = useState(false);
   const current = useRef<Focus | null>(null);
   const index = useRef(0);
   const publish = useRef<() => void>(() => {});
   useEffect(() => {
+    if (covered) {
+      publish.current = () => {};
+      return;
+    }
     let stopped = false;
     function report(visible: boolean) {
       const order = ++index.current;
       const state = current.current;
-      void fetch('/api/v1/voicelog/stage/' + encodeURIComponent(room) + '/focus', {
+      void fetch('/api/v1/voicelog/live/backend/stage/' + encodeURIComponent(room) + '/focus', {
         method: 'POST',
         headers: { ...stageHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -67,11 +73,11 @@ function useFocus({ view, room, session }: Props, focus: Focus | null) {
       stopped = true;
       report(false);
     };
-  }, [view.rev, view.kind, room, session]);
+  }, [view.rev, view.kind, room, session, covered]);
   useEffect(() => {
     current.current = focus;
     publish.current();
-  }, [view.rev, focus]);
+  }, [view.rev, focus, covered]);
   return offline;
 }
 
@@ -165,6 +171,44 @@ function CallMap(props: Props) {
     {offline && <p role="status">通話との接続を確認しています</p>}
     <PromptsScreen liveSession={props.session} onFlowFocus={report} place={place.place} id={place.id || ''} onGo={go} />
   </article>;
+}
+
+export function CallMapButton({ room, session, version, opened, compact }: {
+  room: string; session: string; version: number; opened: boolean; compact: boolean;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setError(''); }, [version]);
+  async function toggle() {
+    setPending(true);
+    setError('');
+    try {
+      const response = await fetch('/api/v1/voicelog/live/backend/stage/' + encodeURIComponent(room) + '/flow', {
+        method: 'POST',
+        headers: { ...stageHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: session, version, opened: !opened }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok || !(await response.json()).accepted) setError('画面が変わりました。もう一度押してください。');
+    } catch {
+      setError('通信が途切れました。もう一度押してください。');
+    } finally {
+      setPending(false);
+    }
+  }
+  const Icon = opened ? X : Workflow;
+  return <>
+    <button type="button" aria-label="会話の流れ" aria-pressed={opened} disabled={pending}
+      title={opened ? '地図を閉じて元の画面に戻る' : '指示文の地図で会話の流れを見る'}
+      onClick={toggle}
+      className={`fixed z-50 flex items-center justify-center gap-2 rounded-full bg-teal-950 font-medium text-teal-50 ring-1 ring-inset ring-teal-400/60 hover:bg-teal-900 aria-pressed:bg-teal-200 aria-pressed:text-teal-950 disabled:opacity-60 ${
+        compact ? 'right-[52px] top-1 size-10' : 'right-[174px] top-2 h-12 px-4 text-sm max-[360px]:left-2 max-[360px]:right-auto max-[360px]:px-2'
+      }`}>
+      <Icon aria-hidden className="size-5" />
+      {!compact && <span>会話の流れ</span>}
+    </button>
+    {error && <p role="alert" className="fixed inset-x-2 top-16 z-50 rounded bg-red-950 p-2 text-sm text-white">{error}</p>}
+  </>;
 }
 
 export function CallDirect(props: Props) {

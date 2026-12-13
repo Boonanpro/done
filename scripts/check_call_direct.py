@@ -134,10 +134,20 @@ def run(args, tmp):
             elif path.endswith("/live/session"):
                 assert req.post_data_json["standalone_call"]
                 data = {"session": {"id": "local"}, "transport": {"sdp": "local"}}
+            elif path.endswith("/prompts"):
+                data = {"places": [], "prompts": []}
+            elif path.endswith("/board-layout"):
+                data = {"nodes": {}, "edges": {}, "frames": {}}
+            elif path.endswith("/backend/routing"):
+                data = {"turns": []}
             elif "/voicelog/work/" in path:
                 old_requests.append(path)
-            elif "/voicelog/stage/" in path:
-                if path.endswith("/focus"):
+            elif "/voicelog/stage/" in path or "/live/backend/stage/" in path:
+                if path.endswith("/flow"):
+                    from app.services import call_flow
+                    body = req.post_data_json
+                    data = {"accepted": call_flow.set_open(stage, body["opened"], body["version"])}
+                elif path.endswith("/focus"):
                     data = call_direct.focus(stage, req.post_data_json)
                 else:
                     time.sleep(0.075)
@@ -306,13 +316,31 @@ def run(args, tmp):
             assert button["x"] >= page.viewport_size["width"] - 60 and button["y"] < 16
             assert export.bounding_box()["x"] + export.bounding_box()["width"] <= button["x"]
             if args.editor_case == "other":
+                toggle = page.get_by_role("button", name="会話の流れ")
+                assert export.bounding_box()["x"] + export.bounding_box()["width"] <= toggle.bounding_box()["x"]
+                frame = page.locator(args.expect_visible).element_handle().content_frame()
+                clip = editor.locator("[data-clip-id]").first
+                clip.click(timeout=3000)
+                page.wait_for_timeout(400)
+                assert stage.direct["selected"] == clip.get_attribute("data-clip-id")
+                before = (stage.direct["id"], stage.direct["selected"], stage.direct["at"])
+                toggle.click()
+                page.locator("[data-freeboard]").wait_for(timeout=15000)
+                assert not page.locator(args.expect_visible).is_visible()
+                toggle.click()
+                page.locator(args.expect_visible).wait_for()
+                assert frame == page.locator(args.expect_visible).element_handle().content_frame()
+                page.wait_for_timeout(500)
+                assert stage.direct["visible"]
+                assert before == (stage.direct["id"], stage.direct.get("selected"), stage.direct.get("at"))
                 editor.get_by_title("ダンと制作を開く").click(timeout=3000)
                 editor.get_by_title("ダンと制作を閉じる").click(timeout=3000)
                 for width, height in [(687, 492), (390, 844)]:
                     page.set_viewport_size({"width": width, "height": height})
                     menu = editor.locator("[data-phone-menu]")
                     menu.click(trial=True, timeout=5000)
-                    assert menu.bounding_box()["x"] + menu.bounding_box()["width"] <= hangup.bounding_box()["x"]
+                    assert menu.bounding_box()["x"] + menu.bounding_box()["width"] <= toggle.bounding_box()["x"]
+                    toggle.click(trial=True)
                     assert page.locator(args.expect_visible).bounding_box()["height"] == height
                     page.screenshot(path=str(out / f"{args.tag}-{width}.png"))
             hangup.click(timeout=3000)

@@ -15,9 +15,9 @@ speak: |
   - 通話中は、成果物の本物の画面、番号や選択肢の大きな札、説明の図が出る。
   - 成果物の操作先を声で指定すると、画面のボタンや欄を光らせて操作する。送信などは読み上げと本人の承認を待つ。
   - 外のブラウザやスマホは操作中の実画面を連続表示する。ブラウザは通話画面の幅に合わせて並び直す。映像を指で押す操作には未対応。
-fingerprint: 40e7e45cc7cea16b
+fingerprint: 3bef85fbf897ddb0
 described: 6361b0c3a23c1686
-last_review: "2026-10-31 説明は変えない: 通話中の実ブラウザを画面の幅に合わせる表示修正。操作方法は同じ。"
+last_review: "2026-12-13 説明は変えない: 会話の流れのボタンは部屋を選ばない通話だけに表示し、従来の通話パネルとアプリの資料表示は同じ"
 ---
 # 通話中の画面
 
@@ -66,5 +66,5 @@ last_review: "2026-10-31 説明は変えない: 通話中の実ブラウザを�
 - ラベル: 「送信案の本文」、「通話で届いた資料」
 - 試験の印: 「script-editor」
 
-<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "9f39e3c770", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f", "frontend/src/components/voice/voice-stage.tsx": "8adb6f0e2f"} -->
+<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "9f39e3c770", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f", "frontend/src/components/voice/voice-stage.tsx": "2eed000bd5"} -->
 <!-- place_map:auto:end -->

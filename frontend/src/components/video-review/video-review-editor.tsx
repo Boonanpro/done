@@ -6360,7 +6360,7 @@ export function VideoReviewEditor({
           />
           {phoneControls ? (
             <div className="pointer-events-none absolute inset-0 z-30 text-white" data-phone-overlay>
-              <div className={`pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/70 to-transparent pl-1 pb-5 pt-1 ${inCall ? 'pr-12' : 'pr-1'}`}>
+              <div className={`pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/70 to-transparent pl-1 pb-5 pt-1 ${inCall ? 'pr-24' : 'pr-1'}`}>
                 {backButton}
                 <div className="min-w-0 flex-1 truncate px-1 text-sm font-semibold drop-shadow">{title || '作品'}</div>
                 {phoneLandscape ? landChatButton : null}
@@ -6541,7 +6541,7 @@ export function VideoReviewEditor({
         </>
       ) : null}
       <main className="flex min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+        <div className={`flex shrink-0 items-center gap-2 border-b border-border px-4 py-3 ${inCall ? 'pr-14' : ''}`}>
           {onBack ? (
             <Button variant="ghost" size="sm" onClick={onBack}>
               <ArrowLeft className="h-4 w-4" />

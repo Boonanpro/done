@@ -1,6 +1,6 @@
 'use client';
 
-import { CallDirect } from './call-direct';
+import { CallDirect, CallMapButton } from './call-direct';
 
 /**
  * The stage of a call: the caption 「今の話: …」 and the scene the server draws while Dan talks (app/services/voice_stage.py).
@@ -259,16 +259,13 @@ export function VoiceStage({ roomId, active, className = '', onShown, session: e
     });
     if (!r.ok) throw new Error(String(r.status));
   }, [roomId]);
-  if (expectedSession) {
-    if (!state?.active || state.session_id !== expectedSession) return null;
-    const direct = state.direct;
-    if (direct) return <CallDirect key={direct.kind === 'video' ? direct.id : direct.rev} view={direct} room={roomId} session={expectedSession} />;
-    if (!drawable) return null;
-  }
-  if (!shown) return null;
+  const flow = state?.direct?.kind === 'flow' ? state.direct : undefined;
+  const direct = flow ? flow.underlay : state?.direct;
+  if (expectedSession && (!state?.active || state.session_id !== expectedSession)) return null;
+  if (!shown && !expectedSession) return null;
   // Filling a screen with a page (the phone): the page takes all the height; the caption gives way to the page's own status.
   const pageFill = fill && (page || scene?.kind === 'cue');
-  return (
+  const content = !shown || (expectedSession && !drawable) ? null : (
     <div ref={viewportRef} className={`flex flex-col gap-2 ${pageFill ? 'min-h-0 flex-1' : ''} ${className}`} data-voice-stage={state?.version} data-stage-scene-key={key}>
       {state?.caption && !pageFill && !expectedSession ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground" data-stage-caption>
@@ -328,6 +325,17 @@ export function VoiceStage({ roomId, active, className = '', onShown, session: e
       ) : null}
     </div>
   );
+  if (!expectedSession || !state) return content;
+  // Keep the editor iframe mounted (including hand edits) while the map is open.
+  return <>
+    <CallMapButton room={roomId} session={expectedSession} version={state.version}
+      opened={!!flow} compact={!flow && direct?.kind === 'video'} />
+    <div data-call-editor={!flow && direct?.kind === 'video' ? '' : undefined} className={flow ? 'hidden' : 'contents'} inert={!!flow}>
+      {direct ? <CallDirect key={direct.kind === 'video' ? direct.id : direct.rev}
+        view={direct} room={roomId} session={expectedSession} covered={!!flow} /> : content}
+    </div>
+    {flow && <CallDirect key={flow.rev} view={flow} room={roomId} session={expectedSession} />}
+  </>;
 }
 
 function StageScreenImage({src,alt}: {src:string;alt:string}) {
