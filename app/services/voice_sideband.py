@@ -95,7 +95,7 @@ class Dialogue:
         self.actions = None
         self.prefetch = None   # voice_prefetch.Prefetch while this server answers the call
         self.history = []      # full transcript for this bounded (MAX_SECONDS) call; never written to logs
-        self.routing_events = deque(maxlen=100)  # owner-visible decisions for this call, never sent to the speech model
+        self.routing_events = deque(maxlen=320)  # bounded to this session, shared with the map
         self.history_chars = 0
         self.history_complete = True
         self.failure_notices = set()
@@ -227,7 +227,7 @@ async def execute_call(item, user_id, room_id, dialogue, record, delegation_id, 
                 if item.get('name') == 'steer_job' and args.get('kind', 'update') == 'update':
                     args = {**args, 'instruction': str(args.get('instruction') or '') + reference}
         if getattr(dialogue, 'standalone_call', False) and item.get('name') in (
-                'show_editor_on_stage', 'show_in_chat', 'open_on_pc', 'show_page_on_stage',
+                'call_flow', 'show_editor_on_stage', 'show_in_chat', 'open_on_pc', 'show_page_on_stage',
                 'show_external_screen', 'run_in_background', 'compare_pages_on_stage'):
             context = dialogue  # keep the originating session id even if this room starts another call
         if item.get('name') == 'start_work' and getattr(dialogue, 'request_words', ''):
@@ -238,6 +238,9 @@ async def execute_call(item, user_id, room_id, dialogue, record, delegation_id, 
         output = (search_output(early, str(args.get('query') or '')) if item.get('name') == 'web_search' else early) if early is not None else await run_function(item.get('name'), args, user_id, room_id, context, speak=speak)
     except Exception as exc:
         output = {'error': f'{type(exc).__name__}: {str(exc)[:200]}'}
+    if getattr(dialogue, 'standalone_call', False):
+        from app.services import call_flow
+        call_flow.tool_event(dialogue, item.get('name'), output)
     if dialogue.actions is not None:
         dialogue.actions.observe(output)
     if (dialogue.intake is not None and item.get('name') == 'start_work'

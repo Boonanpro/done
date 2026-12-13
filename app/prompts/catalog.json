@@ -177,6 +177,17 @@
    ]
   },
   {
+   "id": "call/flow",
+   "title": "通話中に指示文を開いて質問する",
+   "place": "voice",
+   "reader": "通話のダンと振り分け、判断役",
+   "when": "通話の開始時と、会話の流れを見たり直したりする時",
+   "source": "app/services/call_flow.py",
+   "why": "発言が届いた場所と選んだ理由を同じ画面で確認するため。",
+   "kind": "sections",
+   "keys": ["speech", "flow", "explain", "revise", "backend", "tool"]
+  },
+  {
    "id": "call/show-editor",
    "title": "通話画面で話題の動画を開く",
    "place": "voice",

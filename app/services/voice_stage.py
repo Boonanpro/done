@@ -710,7 +710,7 @@ class Stage:
     def _live(self):
         """What the owner is working on by voice right now (the server listens to their words for it): 'card' while a
         draft is pending, 'doc' while a document is a draft, 'media' while a picture is on the stage; '' otherwise."""
-        if self.direct and self.direct.get('kind') == 'video': return 'direct'
+        if self.direct and self.direct.get('kind') in ('video', 'flow'): return 'direct'
         if self.card and self.card.get('status') == 'pending': return 'card'
         if self.doc and self.doc.get('status') in ('draft', 'failed'): return 'doc'
         if self.media: return 'media'
@@ -732,6 +732,8 @@ class Stage:
         self.at = datetime.now(timezone.utc).isoformat()
         if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
             self.direct = direct
+            if getattr(self.dialogue,'standalone_call',False):
+                self.dialogue.flow_open = (direct or {}).get('kind') == 'flow'
             self._owner_asked = False
             self._external_browser_room = None
             self._external_job_id = None

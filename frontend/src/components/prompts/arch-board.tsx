@@ -111,8 +111,14 @@ type Gesture =
   | { kind: 'frame'; id: string; x: number; y: number; box: Box; inside: Record<string, Box>; via: Record<string, Pt[]>; moved: boolean }
   | { kind: 'point'; key: string; index: number; x: number; y: number; start: Pt; via: Pt[] | null; seg: number; moved: boolean };
 
-export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPick, toolbar, annotation, marks }: {
-  trace?: Trace; skills: PromptSummary[]; onSkills: (reader: string, id?: string) => void;
+// A call opens the voice part of this board. Its temporary layout never overwrites the owner's.
+const CALL_POS: Record<string, [number, number]> = {
+  voice:[0,192], prefetch:[265,24], promise:[265,136], heard:[265,248], shortcut:[575,360],
+  router:[575,136], parallel:[910,24], backend:[910,136], lookup:[910,248], stage:[910,360], reply:[910,472],
+};
+
+export function ArchBoard({ callLabel, trace, skills, onSkills, counts, active, glow, onPick, toolbar, annotation, marks }: {
+  callLabel?: string; trace?: Trace; skills: PromptSummary[]; onSkills: (reader: string, id?: string) => void;
   counts: Record<string, number>; active: string; glow?: string; onPick: (id: string) => void;
   /** 右上の操作の帯の左に足す物（スキルを探す など） */
   toolbar?: ReactNode;
@@ -120,6 +126,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
   /** チャットの直す案（部品 MapPlan）の番号。箱の左上に紫の丸で出す（lib/map-focus.ts） */
   marks?: PlanMark[];
 }) {
+  const live = callLabel !== undefined;
   const port = useRef<HTMLDivElement>(null);
   const marker = useId().replace(/:/g, '');
   const [layout, setLayout] = useState<BoardLayout>(EMPTY);
@@ -137,19 +144,21 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
   // 並べ方を読む・保存する（動かし終わってから少し待って1回）
   useEffect(() => {
     let live = true;
+    if (live) return;
     promptRequest<BoardLayout>('/board-layout').then(got => { if (live) { setLayout({ ...EMPTY, ...got }); loaded.current = true; } })
       .catch(() => { loaded.current = true; });
     return () => { live = false; };
-  }, []);
+  }, [live]);
   const commit = useCallback((next: BoardLayout) => {
+    if (live) return;
     setLayout(next);
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => { void promptRequest('/board-layout', next as unknown as Record<string, unknown>).catch(() => undefined); }, 500);
-  }, []);
+  }, [live]);
   const layoutRef = useRef(layout);
   useLayoutEffect(() => { layoutRef.current = layout; }, [layout]);
 
-  const boxOf = useCallback((n: ArchNode): Box => layout.nodes[n.id] || { x: n.x, y: n.y, w: n.w, h: n.height ?? BOX_H }, [layout]);
+  const boxOf = useCallback((n: ArchNode): Box => live && CALL_POS[n.id] ? {x: CALL_POS[n.id][0], y: CALL_POS[n.id][1], w: 216, h: BOX_H} : layout.nodes[n.id] || { x: n.x, y: n.y, w: n.w, h: n.height ?? BOX_H }, [layout,live]);
   const frameOf = useCallback((id: string): Box => {
     const f = layout.frames[id] || FRAMES[id];
     return { x: f.x, y: f.y, w: f.w, h: f.h };
@@ -158,43 +167,52 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
   const edges = useMemo(() => BOARD_EDGES.flatMap(e => {
     const a = BY_ID.get(e.from), b = BY_ID.get(e.to);
     if (!a || !b) return [];
-    const sa = e.a || 'b', sb = e.b || 't';
+    const key = edgeKey(e);
+    if (live && (!CALL_POS[e.from] || !CALL_POS[e.to] || (!trace?.lines.has(key) &&
+        !['voice/prefetch','voice/promise','voice/heard','voice/shortcut','router/parallel','router/backend','router/lookup','shortcut/stage','shortcut/reply','promise/router','heard/router'].includes(key)))) return [];
+    const sa = live ? 'r' : e.a || 'b', sb = live ? 'l' : e.b || 't';
     const p = anchor(boxOf(a), sa === 'b' && hasStrip(a.id) ? STRIP : 0, sa, e.ax);
     const q = anchor(boxOf(b), sb === 'b' && hasStrip(b.id) ? STRIP : 0, sb, e.bx);
-    const key = edgeKey(e);
     const custom = layout.edges[key];
-    const via = custom || e.via || autoVia(p, sa, q, sb);
+    const via: Pt[] = live ? key==='prefetch/promise' ? [[503,p[1]],[503,q[1]-55],[244,q[1]-55],[244,q[1]]] :
+      key==='prefetch/heard' ? [[500,p[1]],[500,q[1]+54],[245,q[1]+54],[245,q[1]]] :
+      key==='voice/shortcut' ? [[234,p[1]],[234,q[1]]] :
+      key==='voice/router' ? [[234,p[1]],[234,230],[530,230],[530,q[1]]] :
+      e.from==='backend' || key==='reply/parallel' ? [[1150,p[1]],[1150,q[1]+60],[875,q[1]+60],[875,q[1]]] :
+      autoVia(p,sa,q,sb) : custom || e.via || autoVia(p, sa, q, sb);
     const pts = [p, ...via, q];
-    return [{ e, key, pts, custom: !!custom || !!e.via, d: pathOf(pts), label: e.label ? pointAt(pts, e.at ?? 0.5) : null, via: custom || e.via || null }];
-  }), [boxOf, layout.edges]);
+    return [{ e, key, pts, custom: !!custom || !!e.via, d: pathOf(pts), label: live ? (trace?.lines.has(key) && e.to===trace?.current && (e.from==='router'||e.from==='shortcut') ? [p[0]+59,p[1]] : null) : e.label ? pointAt(pts, e.at ?? 0.5) : null, via: custom || e.via || null }];
+  }), [boxOf, layout.edges,live,trace]);
 
   // 図全体の広さ（全体を表示の時に使う）
   const bounds = useMemo(() => {
+    if (live) return {x:0,y:-45,w:1150,h:608};
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const add = (x: number, y: number) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
     for (const n of BOARD_NODES) { const b = boxOf(n); add(b.x, b.y); add(b.x + b.w, b.y + b.h + (hasStrip(n.id) ? STRIP : 0) + (n.id === 'reply' ? 220 : 0)); }
     for (const id of Object.keys(FRAMES)) { const f = frameOf(id); add(f.x, f.y); add(f.x + f.w, f.y + f.h); }
     for (const { pts } of edges) for (const [x, y] of pts) add(x, y);
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }, [boxOf, frameOf, edges]);
+  }, [boxOf, frameOf, edges,live]);
 
   const fit = useCallback(() => {
     const el = port.current;
     if (!el || !el.clientWidth) return;
-    const m = 24, s = Math.min((el.clientWidth - m * 2) / bounds.w, (el.clientHeight - m * 2) / bounds.h);
+    const m = live ? 8 : 24, s = Math.min((el.clientWidth - m * 2) / bounds.w, (el.clientHeight - m * 2) / bounds.h);
     setView({ s, tx: (el.clientWidth - bounds.w * s) / 2 - bounds.x * s, ty: (el.clientHeight - bounds.h * s) / 2 - bounds.y * s });
-  }, [bounds]);
+  }, [bounds.x,bounds.y,bounds.w,bounds.h,live]);
 
   useEffect(() => {
-    if (!view) return;
+    if (!view || live) return;
     const t = setTimeout(() => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* 保存できなくても見るのは困らない */ } }, 300);
     return () => clearTimeout(t);
-  }, [view]);
+  }, [view,live]);
   // 最初は前に見ていた所、無ければ全体。枠の大きさが 0 の間に開いた時（隠れたタブなど）は、見えた時に決める
   useEffect(() => {
     const el = port.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
+      if (live) {fit(); return;}
       if (viewRef.current || !el.clientWidth) return;
       try {
         const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null') as View | null;
@@ -204,7 +222,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fit]);
+  }, [fit,live]);
 
   const zoomAt = useCallback((cx: number, cy: number, factor: number) => {
     setView(v => {
@@ -268,7 +286,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
     }
     if (ev.button !== 0) return;
     const t = ev.target as Element;
-    const mouse = ev.pointerType === 'mouse' || ev.pointerType === 'pen';
+    const mouse = !live && (ev.pointerType === 'mouse' || ev.pointerType === 'pen');
     const resize = t.closest<HTMLElement>('[data-resize]');
     const point = t.closest<SVGElement>('[data-waypoint]');
     const hit = t.closest<SVGElement>('[data-edge-hit]');
@@ -376,6 +394,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
   })), [skills]);
 
   const s = view?.s ?? 1;
+  const compact = live && s < .72;
   let grid = 18 * s;
   while (grid < 12) grid *= 4;
   while (grid > 72) grid /= 4;
@@ -403,7 +422,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
         onClickCapture={e => { if (swallowClick.current) { swallowClick.current = false; e.stopPropagation(); e.preventDefault(); } }}>
         {view && <div className="absolute left-0 top-0" style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.s})`, transformOrigin: '0 0' }}>
           {/* 枠（作業の部屋・動画を作る・直す時）。題を押したまま動かすと中の箱ごと動く */}
-          {Object.entries(FRAMES).map(([id, f]) => {
+          {!live && Object.entries(FRAMES).map(([id, f]) => {
             const b = frameOf(id);
             return <div key={id} className="group absolute rounded-2xl border-2 border-dashed border-stone-300 bg-stone-50/80" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
               <span data-frame-grip={id} className="absolute left-3 top-1.5 cursor-move text-[13px] font-bold text-stone-600">{f.name}</span>
@@ -413,7 +432,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
             </div>;
           })}
 
-          {BOARD_NODES.map(n => {
+          {BOARD_NODES.filter(n=>!live || CALL_POS[n.id]).map(n => {
             const b = boxOf(n), on = n.id === active, count = counts[n.id] || 0;
             const pick = () => { const visit = trace?.visits.get(n.id); if (visit != null) trace?.inspect?.(n.id, visit); onPick(n.id); };
             const state = trace?.current === n.id ? 'current' : trace?.visits.has(n.id) ? 'visited' : undefined;
@@ -452,17 +471,17 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                   {trace?.visits.has(n.id) && <span className={cn('absolute -right-1.5 -top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold text-white', trace.current === n.id && trace.failed ? 'bg-rose-800' : 'bg-emerald-800')}>
                     {trace.current === n.id ? (trace.failed ? '失敗 ' : '現在 ') : ''}{trace.visits.get(n.id)! + 1}</span>}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {Logo ? <span data-logo={n.logo} className={cn('flex aspect-square h-full max-h-[56px] shrink-0 items-center justify-center rounded-full text-white', n.logo === 'voice' ? 'bg-sky-600' : 'bg-emerald-600')}>
+                  {!compact && (Logo ? <span data-logo={n.logo} className={cn('flex aspect-square h-full max-h-[56px] shrink-0 items-center justify-center rounded-full text-white', n.logo === 'voice' ? 'bg-sky-600' : 'bg-emerald-600')}>
                     <Logo size={28} strokeWidth={2.2} /></span>
-                    : <img src={`/prompts/arch/${n.icon}.webp`} alt="" draggable={false} className="aspect-square h-full max-h-[60px] shrink-0 rounded-lg object-cover" />}
+                    : <img src={`/prompts/arch/${n.icon}.webp`} alt="" draggable={false} className="aspect-square h-full max-h-[60px] shrink-0 rounded-lg object-cover" />)}
                   <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 block text-[14px] font-bold leading-tight text-stone-900">{n.name}</span>
-                    <span className="mt-0.5 block truncate text-[11px] leading-tight text-stone-500">{n.model}</span>
-                    {count ? <span className="mt-1 inline-block rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900">指示文 {count}</span>
+                    <span className={compact?'block text-center text-[23px] font-bold leading-tight text-stone-900':'line-clamp-2 block text-[14px] font-bold leading-tight text-stone-900'}>{n.name}</span>
+                    {!compact && <span className="mt-0.5 block truncate text-[11px] leading-tight text-stone-500">{live && n.id==='stage'?'通話画面':n.model}</span>}
+                    {compact ? null : count ? <span className="mt-1 inline-block rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900">指示文 {count}</span>
                       : n.same ? <span className="mt-1 inline-block text-[11px] text-stone-400">{BY_ID.get(n.same)?.name}と同じ文</span> : null}
                   </span>
                 </Box>}
-                {hasStrip(n.id) && <div style={{ top: b.h, height: STRIP }}
+                {!live && hasStrip(n.id) && <div style={{ top: b.h, height: STRIP }}
                   className="absolute inset-x-[3px] flex flex-col justify-center rounded-b-xl border border-t-0 border-teal-300 bg-teal-50 px-2 text-teal-950">
                   {n.id === 'voice' ? <button type="button" className="text-left hover:underline" onClick={() => onSkills('parallel')}>
                     <span className="block text-[12px]">通話で制作を頼んだ時</span><span className="text-[14px] font-bold">並行作業でスキルを読む →</span>
@@ -486,8 +505,8 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
                 {trace?.current === n.id && trace.activity && <span data-flow-bubble title={trace.activity}
                   className="pointer-events-none absolute z-10 max-w-[260px] truncate rounded-lg bg-emerald-950 px-3 py-1.5 text-xs font-semibold text-white shadow"
                   style={b.x + b.w / 2 < bounds.x + bounds.w / 2 ? { left: b.w + 7, top: 16 } : { right: b.w + 7, top: 16 }}>{trace.activity}</span>}
-                <span data-resize={n.id} title="引いて大きさを変える" className="absolute bottom-0 right-0 z-20 hidden cursor-nwse-resize rounded-sm border border-stone-500 bg-white shadow group-hover:block"
-                  style={{ width: handle, height: handle, transform: 'translate(50%,50%)' }} />
+                {!live && <span data-resize={n.id} title="引いて大きさを変える" className="absolute bottom-0 right-0 z-20 hidden cursor-nwse-resize rounded-sm border border-stone-500 bg-white shadow group-hover:block"
+                  style={{ width: handle, height: handle, transform: 'translate(50%,50%)' }} />}
               </div>
             );
           })}
@@ -511,7 +530,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
               const line = trace?.lines.get(key), hot = hover === key;
               const arrow = 'url(#' + marker + (line ? '-trace' : hot ? '-on' : '') + ')';
               return <g key={key} onPointerEnter={() => setHover(key)} onPointerLeave={() => setHover(h => (h === key ? '' : h))}>
-                <path d={d} data-edge-hit={key} fill="none" stroke="transparent" strokeWidth={hitWidth} style={{ pointerEvents: 'stroke', cursor: 'move' }} />
+                <path d={d} data-edge-hit={key} fill="none" stroke="transparent" strokeWidth={hitWidth} style={{ pointerEvents: live ? 'none':'stroke', cursor: 'move' }} />
                 <path d={d} data-flow-path={key} data-trace-edge={line ? key : undefined}
                   fill="none" stroke={line ? '#68a891' : hot ? '#d97706' : '#a8a29e'} strokeWidth={line ? 4 : hot ? 3 : 2}
                   strokeDasharray={line ? (line.inferred ? '6 5' : undefined) : e.dashed ? '6 5' : undefined}
@@ -526,7 +545,7 @@ export function ArchBoard({ trace, skills, onSkills, counts, active, glow, onPic
           </svg>
           {edges.filter(x => x.label).map(({ e, key, label }) => (
             <span key={'l-' + key} className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-white/95 px-1 text-[11px] leading-tight text-stone-600 shadow-[0_0_0_1px_rgba(0,0,0,0.04)]"
-              style={{ left: label![0], top: label![1] }}>{e.label}</span>
+              style={{ left: label![0], top: label![1] }}>{live ? <strong className="rounded bg-emerald-900 px-2 py-1 text-sm text-white">{callLabel}</strong> : e.label}</span>
           ))}
         </div>}
       </div>

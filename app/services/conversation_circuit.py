@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.paths import LIVE_ROOT
-from app.services import command_job_state, voice_calls, voice_sideband
+from app.services import command_job_state, voice_calls, voice_sideband, call_flow
 from app.agent.activity_line import activity_phrase
 from app.services.run_service import background
 
@@ -61,7 +61,7 @@ def _voice_file(path, stamp, size):
             except ValueError:
                 continue
             phase = row.get('phase')
-            if phase not in VOICE and phase != 'speech_start':
+            if phase not in VOICE and phase != 'speech_start' and not call_flow.history_event(row):
                 continue
             session = row.get('session_id')
             if not session or not row.get('at'):
@@ -95,15 +95,17 @@ def voice_steps(rows, jobs):
             events.append(step(at, 'owner' if owner else 'voice', '本人の発話' if owner else 'ダンの発話',
                                activity='みきさんが話し始めました。' if owner else 'ダンが話し始めました。'))
             continue
-        node, label = VOICE[phase]
+        branch=call_flow.history_event(row)
+        node, label = branch or VOICE[phase]
         detail = row.get('route') or row.get('name') or row.get('model') or ''
         detail = ROUTES.get(detail, detail)
         calls = row.get('calls')
         if isinstance(calls, list):
             detail = ' · '.join(filter(None, [detail, *map(str, calls)]))
         activity = VOICE_ACTIVITY.get(phase, label)
-        if phase == 'route_chosen':
-            activity = f'依頼を「{detail}」に振り分けました。'
+        if branch:
+            detail=call_flow.history_detail(row)
+            activity=label+' · '+detail
         if phase == 'function_done':
             node = 'base'
             activity = row.get('activity') or activity_phrase(row.get('name') or '', {}) or '道具から結果が返りました。'

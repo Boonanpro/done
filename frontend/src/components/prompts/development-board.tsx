@@ -4,18 +4,19 @@ import { useEffect, useState } from 'react';
 import { promptRequest } from '@/lib/prompts-api';
 
 export type Change = { id: number; node: string; phase: string; text: string; at: string };
-type Decision = { words: string; route: string; preliminary?: boolean; look: boolean | null; reason: string; criterion: string; ms: number | null; model: string };
+export type Decision = { node: string; probability?: number | null; recorded_at?: string; words: string; route: string; preliminary?: boolean; look: boolean | null; reason: string; criterion: string; ms: number | null; model: string };
 export type Turn = { turn: number; words: string; decisions: Decision[] };
 type Development = { changes: Change[]; session: string };
 const empty: Development = { changes: [], session: '' };
 
-export function useDevelopmentBoard(enabled: boolean) {
-  const [board, setBoard] = useState(empty);
+export function useDevelopmentBoard(enabled: boolean, session = '') {
+  const [saved, setBoard] = useState(empty);
+  const board = session ? {session, changes: []} : saved;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [error, setError] = useState('');
   const [routingError, setRoutingError] = useState('');
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || session) return;
     let active = true, timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
@@ -31,26 +32,28 @@ export function useDevelopmentBoard(enabled: boolean) {
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [enabled]);
+  }, [enabled,session]);
   useEffect(() => {
     if (!enabled || !board.session) return;
     setTurns([]); setRoutingError('');
+    let revision = '';
     let active = true, timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
         if (!document.hidden) {
-          const data = await promptRequest<{ turns: Turn[] }>('/live/backend/routing?session_id=' + encodeURIComponent(board.session), undefined, '/api/v1/voicelog');
+          const data = await promptRequest<{ turns?: Turn[]; revision?: string }>('/live/backend/routing?session_id=' + encodeURIComponent(board.session) + '&after=' + encodeURIComponent(revision), undefined, '/api/v1/voicelog');
           if (active) {
-            setTurns(previous => JSON.stringify(previous) === JSON.stringify(data.turns) ? previous : data.turns);
+            revision=data.revision || '';
+            if (data.turns) setTurns(data.turns);
             setRoutingError('');
           }
         }
       } catch { if (active) setRoutingError('通話の判断を取得できませんでした。'); }
-      finally { if (active) timer = setTimeout(refresh, 650); }
+      finally { if (active) timer = setTimeout(refresh, revision ? 60 : 400); }
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [enabled, board.session]);
+  }, [enabled, board.session,session]);
   return { ...board, turns, error: error || (board.session ? routingError : '') };
 }
 
@@ -79,7 +82,7 @@ export function TurnDecision({ turns, live, baseline, setBaseline }: { turns: Tu
 }
 
 function DecisionText({turn}: {turn: Turn}) {
-  const decision = [...turn.decisions].reverse().find(d => !d.preliminary) || turn.decisions.at(-1);
+  const decision = [...turn.decisions].reverse().find(d => d.node === 'router') || [...turn.decisions].reverse().find(d => !d.preliminary) || turn.decisions.at(-1);
   const time = (value: number) => Number((value / 1000).toFixed(3)) + '秒';
   return <div className="space-y-1">
     <blockquote className="border-l-2 border-teal-500 pl-2 text-sm">{turn.words}</blockquote>

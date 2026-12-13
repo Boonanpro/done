@@ -60,6 +60,12 @@ def focus(stage, body):
         if view["kind"] == "video":
             view.update(index=body["index"], visible=False)
         return {"accepted": False}
+    if view["kind"] == "flow":
+        from app.services import prompt_store
+        pid = body.get("prompt", "")
+        if pid and not any(item["id"] == pid for item in prompt_store.catalog()["prompts"]):
+            return {"accepted": False}
+        view.update(prompt=pid, flow_turn=body.get("flow_turn"))
     at = body.get("at", 0)
     if not math.isfinite(at) or not 0 <= at <= view.get("duration", 0) + 0.1:
         return {"accepted": False}
@@ -633,7 +639,7 @@ async def dispatch(router, words):
         if for_room(router.room_id) is not stage:
             return None
         old = stage.direct
-        snapshot = dict(old) if old else None
+        snapshot = dict(old) if old and old["kind"] != "flow" else None
         moment = getattr(router.dialogue, "direct_moment", None)
         if (
             snapshot

@@ -18,6 +18,7 @@ import { promptsApi, type PromptItem, type PromptSummary, type PromptVersion, ty
 import { cn } from '@/lib/utils';
 import { BOARD_NODES, NODE_ALIAS, NODES, VIDEO_NODES, type ArchNode } from './architecture';
 import { useCall } from '@/components/voice/call-provider';
+import { CallHeader, callTrace } from './call-map';
 import { useDevelopmentBoard, TurnDecision, type Turn } from './development-board';
 import { TextChange } from '@/components/chat/map-plan';
 import { ArchBoard } from './arch-board';
@@ -488,8 +489,8 @@ const GLOW_CSS = `
 .dan-working-glow { animation: dan-working-ring 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .dan-working-line, .dan-working-glow, .dan-changed-line { animation: none; background-color: rgba(167, 139, 250, 0.3); } }
 `;
-export function PromptsScreen({ place, id, onGo, embedded = false }: {
-  place: string; id: string; onGo: (next: { place: string; id?: string }) => void; embedded?: boolean;
+export function PromptsScreen({ place, id, onGo, embedded = false, liveSession = '', onFlowFocus }: {
+  place: string; id: string; onGo: (next: { place: string; id?: string }) => void; embedded?: boolean; liveSession?: string; onFlowFocus?: (selected:string,turn:number|null,prompt:string,visible:boolean)=>void;
 }) {
   const [conversation, setConversation] = useState({ room: '', development: false });
   const onRoom = useCallback((room: string, development: boolean) => setConversation({room, development}), []);
@@ -498,7 +499,15 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
   useEffect(() => {
     if (conversation.development) setFocus(conversation.room);
   }, [conversation, setFocus]);
-  const board = useDevelopmentBoard(conversation.development);
+  const board = useDevelopmentBoard(conversation.development || !!liveSession,liveSession);
+  const [full, setFull] = useState(false);
+  const [pinned, pin] = useState<number|null>(null);
+  const liveTurn = pinned===null ? board.turns[0] : board.turns.find(t=>t.turn===pinned);
+  const current = useMemo(()=>callTrace(liveTurn),[liveTurn]);
+  const hasTurn = !!liveTurn && !board.error;
+  useEffect(()=>{
+    if(liveSession) onFlowFocus?.(place,pinned,id,hasTurn);
+  },[liveSession,hasTurn,place,pinned,id,onFlowFocus]);
   const [baseline, setBaseline] = useState<Turn | null>(null);
   const [showLastCall, setShowLastCall] = useState(false);
   const [hiddenActivity, setHiddenActivity] = useState('');
@@ -643,6 +652,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
     if (shown && open.draft !== shown.text && next.id !== id &&
       !window.confirm('保存していない書きかけがあります。閉じますか？')) return false;
     onGo(next);
+    if (liveSession && !next.place) pin(null);
     return true;
   };
   useLayoutEffect(() => { navigateRef.current = navigate; });
@@ -653,9 +663,10 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
   // 直す案はチャットの MapPlan が地図の番号と箱の中身に出す。ここに残すのは通話の振り分けの判断だけ
   const activityNode = showingCall ? 'router' : '';
   const activityKey = 'voice/'+board.session;
-  const showActivity = !place && !id && activityNode && hiddenActivity !== activityKey;
+  const showActivity = !liveSession && !place && !id && activityNode && hiddenActivity !== activityKey;
   const renderDiagram = (trace?: Trace) => <div className={trace ? 'h-[min(70dvh,760px)]' : 'absolute inset-0'}>
-    <ArchBoard trace={trace}
+    <ArchBoard key={liveSession && !full?'call':'all'} callLabel={liveSession && !full && !trace ? current.label : undefined}
+      trace={trace || (board.session ? current.trace : undefined)}
       annotation={!trace && showActivity ? {
         node: activityNode,
         title: 'Jevの判断',
@@ -664,12 +675,12 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
         open: () => navigate({place: activityNode}),
       } : undefined} skills={skills} onSkills={(name, pid) => navigate({ place: 'reader-' + name, id: pid })} counts={counts}
       active={place === 'video' ? 'v-owner' : library ? 'skills' : node?.id || ''} glow={work?.state === 'editing' ? workNode : ''} marks={planMarks}
-      onPick={p => { navigate({ place: p }); }}
+      onPick={p => { if(navigate({ place: p }) && liveSession && liveTurn) pin(liveTurn.turn); }}
       toolbar={<>
       {conversation.development && <button type="button" aria-label={call.room ? '通話を切る' : '指示文の見直しで通話する'}
         className="rounded-md border border-teal-800 bg-teal-800 px-3 py-1.5 text-xs font-semibold text-white"
         onClick={() => call.room ? call.end() : call.start(conversation.room, {chatTitle:'指示文の見直し'})}>{call.room ? '通話を切る' : '通話する'}</button>}
-      {!trace && (board.session || board.turns.length > 0) && <select aria-label="構成図に表示する通話の判断"
+      {!liveSession && !trace && (board.session || board.turns.length > 0) && <select aria-label="構成図に表示する通話の判断"
         className="max-w-36 rounded-md border bg-white px-1 py-1.5 text-xs" value="" onChange={e => {
           const value = e.target.value;
           if (!value || !navigate({place:''})) return;
@@ -710,11 +721,11 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
   );
 
   return (
-    <div className="lg:flex lg:h-full lg:min-h-0">
+    <div className={liveSession?'flex h-full min-h-0':'lg:flex lg:h-full lg:min-h-0'}>
     <style>{GLOW_CSS}</style>
     {/* 左: 図・一覧・全文。PC はここだけがスクロールする */}
     {/* 左: 構成図のボードが欄いっぱい（2026-11-24 本人「表示領域を最大限でかく」。題と下の隙間を外した）。選んだ箱の中身はボードの上に下から重ねる */}
-    <div className="relative flex min-h-0 flex-col gap-1.5 p-1.5 lg:min-w-0 lg:flex-1" onClick={onBlank} data-prompts-left>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 p-1.5"  onClick={onBlank} data-prompts-left>
       {error ? (
         <p className="rounded-md bg-rose-50 p-3 text-sm text-rose-800">
           {error} <a className="underline" href="/login?redirect=/prompts" target="_top">ログインする</a>
@@ -729,11 +740,13 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
         </div>
       ) : null}
       {board.error && <p role="status" className="text-xs text-amber-800">{board.error}</p>}
+      {liveSession && <CallHeader turns={board.turns} pinned={pinned} pin={pin} full={full} toggle={()=>setFull(!full)} />}
+      {liveSession && !full ? <div className="relative min-h-0 flex-1">{renderDiagram()}</div> :
       <div ref={circuit} className="flex min-h-[calc(100dvh-12px)] flex-1 flex-col lg:min-h-0"><ConversationCircuit controls={trial} visible onEdit={p => { if (navigate({place:p})) requestAnimationFrame(() => list.current?.scrollIntoView({block:"start"})); }} renderDiagram={renderDiagram}
         onPrompt={(pid, source) => {
           const owner = NODES.find(n => n.id === source && n.prompts?.includes(pid)) || NODES.find(n => n.prompts?.includes(pid));
           navigate({place: pid.startsWith('skill/') ? 'skills' : owner?.id || source, id: pid});
-        }} /></div>
+        }} /></div>}
 
 
       {(place || id) && <section aria-label="選んだ場所の中身" className="absolute inset-x-1.5 bottom-1.5 z-30 max-h-[50%] overflow-auto overscroll-contain rounded-xl border border-stone-300 bg-white p-3 shadow-lg">
@@ -806,6 +819,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
       </section>}
     </div>
     {/* 右: ダンとの会話。PC は右に常にいて、境目を引いて幅を変える。スマホは下から出す。中身は1つだけ置く（会話の線を2本にしない） */}
+    {!liveSession && <>
     <section ref={talkRef} aria-label="ダンと話す" style={side.style}
       className={cn(
         'z-50 flex-col overflow-hidden bg-white',
@@ -821,7 +835,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false }: {
           </div>
         )} />
     </section>
-      {!talkOpen ? <div className="lg:hidden"><TalkButton onOpen={() => setTalkOpen(true)} lift={lift} busy={talkBusy} /></div> : null}
+      {!talkOpen ? <div className="lg:hidden"><TalkButton onOpen={() => setTalkOpen(true)} lift={lift} busy={talkBusy} /></div> : null}</>}
     </div>
   );
 }

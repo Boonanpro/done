@@ -1,0 +1,14 @@
+{
+  "calls": 22,
+  "spoken": 15,
+  "utterances": 426,
+  "requests": 73,
+  "current": {
+    "missed": 35,
+    "repeated": 15
+  },
+  "single": {
+    "missed": 12,
+    "repeated": 133
+  }
+}

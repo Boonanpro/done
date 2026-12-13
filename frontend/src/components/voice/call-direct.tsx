@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallEditorCommand } from '../video-review/use-call-editor';
 import { stageHeaders } from './voice-stage';
 
+const PromptsScreen = dynamic(()=>import('../prompts/prompts-screen').then(m=>m.PromptsScreen),{ssr:false});
 type Row = { id: string; cells: string[]; start: number; end: number; caption: boolean; label: string };
 export type Direct = {
   rev: string;
-  kind: 'table' | 'video' | 'choices';
+  kind: 'table' | 'video' | 'choices' | 'flow';
   title: string;
   selected?: string;
   rows: Row[];
@@ -24,7 +26,7 @@ export type Direct = {
   pending?: { message: string };
 };
 type Props = { view: Direct; room: string; session: string };
-type Focus = { selected: string; at: number; playing: boolean; content_id?: string; editor_rev?: string };
+type Focus = { flow_turn?:number|null; prompt?:string; selected: string; at: number; playing: boolean; content_id?: string; editor_rev?: string };
 
 function useFocus({ view, room, session }: Props, focus: Focus | null) {
   const [offline, setOffline] = useState(false);
@@ -151,7 +153,22 @@ function CallVideo(props: Props) {
   );
 }
 
+function CallMap(props: Props) {
+  const [place, go] = useState<{place:string;id?:string}>({place:''});
+  const [focus,setFocus]=useState<Focus|null>(null);
+  const offline=useFocus(props, focus);
+  const report=useCallback((selected:string,flow_turn:number|null,prompt:string,visible:boolean)=>{
+    if (!visible) { setFocus(null); return; }
+    setFocus({selected:props.view.rows.some(r=>r.id===selected)?selected:'',at:0,playing:false,flow_turn,prompt});
+  },[props.view.rows]);
+  return <article className="relative min-h-0 w-full flex-1 overflow-hidden bg-stone-50 text-stone-900" aria-label="指示文の地図">
+    {offline && <p role="status">通話との接続を確認しています</p>}
+    <PromptsScreen liveSession={props.session} onFlowFocus={report} place={place.place} id={place.id || ''} onGo={go} />
+  </article>;
+}
+
 export function CallDirect(props: Props) {
+  if (props.view.kind==='flow') return <CallMap {...props}/>;
   return props.view.kind === 'video' ? <CallVideo {...props} /> : <CallList {...props} />;
 }
 

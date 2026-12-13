@@ -68,6 +68,13 @@ def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None
     from app.services import voice_router
     if standalone_call:
         from app.services import prompt_store
+        flow = prompt_store.sections('call/flow')
+        instructions += chr(10) + flow['speech']
+        backend['responses']['instructions'] += chr(10) + flow['backend']
+        backend['responses']['tools'].append({
+            'type':'function', 'name':'call_flow', 'description':flow['tool'],
+            'parameters':{'type':'object','properties':{'action':{'type':'string','enum':['open','explain']}},
+                          'required':['action'],'additionalProperties':False}})
         editor = prompt_store.sections('call/show-editor')
         instructions += chr(10) + editor['speech']
         backend['responses']['instructions'] += chr(10) + editor['backend']
