@@ -6,14 +6,15 @@ ready: 'main[aria-label="ダンとの通話"] button'
 reach: ダンに電話する
 watches:
   - frontend/src/app/call/page.tsx
+  - frontend/src/app/call/call.module.css
   - frontend/src/components/voice/voice-session.tsx
   - frontend/src/components/video-review/use-call-editor.ts
   - frontend/src/components/voice/call-direct.tsx
 speak: |
   - 通話前と終了後は黒い画面の中央に「ダンに電話する」だけがある。通話中は右上の「通話を終了」と、頼んだ実物だけが出る。
-  - 動画は制作エディターで開き、クリックしたクリップや再生位置を声で指定できる。表は行番号で選ぶ。
-fingerprint: 0e8f0d49a685dd4c
-described: 0e79cd84078b2bcb
+  - 動画は画面の上端から下端まで制作エディターで開き、右上の赤い受話器で通話を終了できる。クリックしたクリップや再生位置を声で指定できる。表は行番号で選ぶ。
+fingerprint: 85d28b0c51483f75
+described: 8056de07ad3aed7e
 last_review: "2026-12-12 説明は変えない: 声で移動した時、指定した秒に合わせる"
 ---
 # 通話画面
@@ -40,8 +41,8 @@ last_review: "2026-12-12 説明は変えない: 声で移動した時、指定�
 
 `python scripts/place_map.py stamp call` が書き直す。手で直さない。
 
-- 見張るファイル: `frontend/src/app/call/page.tsx`, `frontend/src/components/video-review/use-call-editor.ts`, `frontend/src/components/voice/call-direct.tsx`, `frontend/src/components/voice/voice-session.tsx`
+- 見張るファイル: `frontend/src/app/call/call.module.css`, `frontend/src/app/call/page.tsx`, `frontend/src/components/video-review/use-call-editor.ts`, `frontend/src/components/voice/call-direct.tsx`, `frontend/src/components/voice/voice-session.tsx`
 - ラベル: 「ダンとの通話」、「音声モードを閉じる」、「通話の資料」
 
-<!-- place_map:files {"frontend/src/app/call/page.tsx": "cb78ba7488", "frontend/src/components/video-review/use-call-editor.ts": "8522739ded", "frontend/src/components/voice/call-direct.tsx": "b47dacceea", "frontend/src/components/voice/voice-session.tsx": "28e92ffb7b"} -->
+<!-- place_map:files {"frontend/src/app/call/call.module.css": "0264fb144e", "frontend/src/app/call/page.tsx": "8b4750d130", "frontend/src/components/video-review/use-call-editor.ts": "8522739ded", "frontend/src/components/voice/call-direct.tsx": "b47dacceea", "frontend/src/components/voice/voice-session.tsx": "f130e9ba54"} -->
 <!-- place_map:auto:end -->

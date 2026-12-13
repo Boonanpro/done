@@ -6360,7 +6360,7 @@ export function VideoReviewEditor({
           />
           {phoneControls ? (
             <div className="pointer-events-none absolute inset-0 z-30 text-white" data-phone-overlay>
-              <div className="pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/70 to-transparent px-1 pb-5 pt-1">
+              <div className={`pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/70 to-transparent pl-1 pb-5 pt-1 ${inCall ? 'pr-12' : 'pr-1'}`}>
                 {backButton}
                 <div className="min-w-0 flex-1 truncate px-1 text-sm font-semibold drop-shadow">{title || '作品'}</div>
                 {phoneLandscape ? landChatButton : null}
