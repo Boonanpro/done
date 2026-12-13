@@ -74,10 +74,10 @@ async def test_no_delegation_and_no_second_request(call):
     for fragment in ("画面を、", "エディターを。", "早く出せや"):
         d.add("user", fragment)
     d.heard_at -= 1
-    assert call.unrouted_editor()
+    assert call.unrouted_display()
     call.start_promised("editor")
     await asyncio.gather(*call.tasks)
-    assert call.stage.direct["id"] == "3" and not call.unrouted_editor()
+    assert call.stage.direct["id"] == "3" and not call.unrouted_display()
     assert call.stage.version == 1
 
 
