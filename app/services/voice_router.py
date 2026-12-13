@@ -28,7 +28,7 @@ import json
 import os
 import re
 import time
-from app.services import prompt_store
+from app.services import prompt_store, call_flow
 from app.services.call_send import send_jobs, wants_send
 
 ACK_DELAY_MS = 800        # the longest wait the API allows before it asks the speech model for an acknowledgement itself
@@ -89,6 +89,10 @@ def label_of(text, limit=24):
 def route_options(dialogue):
     options = dict(_PROMPTS['ROUTES']())
     if getattr(dialogue, 'standalone_call', False):
+        flow = prompt_store.sections('call/flow')
+        options['flow'] = flow['flow']
+        if getattr(dialogue, 'flow_open', False):
+            options.update(explain=flow['explain'], revise=flow['revise'])
         options['editor'] = prompt_store.sections('call/show-editor')['editor']
     return options
 
@@ -146,8 +150,8 @@ def route_choice(answers, running, threshold):
     """Return the effective route and the precise question/option that determined it."""
     # Asking to see a timeline is not a revision of a running editing job.
     choice, confidence = chosen(answers, 'route')
-    if choice == 'editor' and confidence >= threshold:
-        return 'editor', confidence, 'route', choice
+    if choice in ('editor', 'flow', 'explain', 'revise') and confidence >= threshold:
+        return choice, confidence, 'route', choice
     best = None
     statuses = []
     for i, work in enumerate(running):
@@ -260,9 +264,9 @@ class Router:
         while not self.closed:
             await asyncio.sleep(.4)
             try:
-                if self.unrouted_editor():
+                if self.unrouted_display():
                     self.heard_handed = self.dialogue.heard_at
-                    self.start_promised('editor')
+                    self.start_promised('display')
                 elif self.unrouted_promise() is not None:
                     self.start_promised('promise')
                 elif self.unrouted_request():
@@ -271,7 +275,7 @@ class Router:
             except Exception as exc:
                 self.record('promise_watch_failed', error_type=type(exc).__name__)
 
-    def unrouted_editor(self):
+    def unrouted_display(self):
         """Live can acknowledge without delegating. Only act on a settled, still unclaimed display request."""
         d = self.dialogue
         now = time.monotonic()
@@ -283,12 +287,14 @@ class Router:
         words = [t['text'].strip() for t in self.since_mark() if t['role'] == 'user']
         if not words:
             return False
+        if call_flow.command(words[-1], call_flow.opened(self.stage)) in ('flow','explain'):
+            return True
         if editor_request(words[-1]):
             return True
         judged = getattr(getattr(d, 'prefetch', None), 'route_answer', None)
         if judged and judged[0] == words[-1] and judged[1].get('available'):
             route, p = chosen(judged[1].get('answers'), 'route')
-            return route == 'editor' and p >= .85
+            return route in ('editor','flow','explain') and p >= .85
         return False
 
     def unrouted_promise(self):
@@ -330,7 +336,9 @@ class Router:
     def start_promised(self, why):
         """Route the owner's words the way a delegation would be routed, without one: what is said goes in as commentary
         with no delegation id."""
-        self.record('promise_unrouted', why=why)
+        if why in ('promise','heard'):
+            call_flow.observe(self.dialogue,why,'dispatch',call_flow.NODES[why][1])
+            self.record('promise_unrouted', why=why)
         created = time.monotonic() - ACK_DELAY_MS / 1000   # past the acknowledgement: a notice of work begun goes in silently
         task = asyncio.ensure_future(self.answer('auto-' + str(time.time_ns()), created, auto=True))
         self.tasks.add(task); task.add_done_callback(self.tasks.discard)
@@ -362,6 +370,25 @@ class Router:
         self.marked_at = time.monotonic()
         return window
 
+    def branch(self,node,route,reason):
+        call_flow.observe(self.dialogue,node,route,reason)
+        self.record('call_branch',node=node,route=route.split(':')[0],reason=reason)
+
+    async def flow_action(self,action,words,delegation_id,created):
+        if action == 'revise':
+            detail = call_flow.context(self.stage) if call_flow.active(self.stage,self.user_id,self.session_id) else ''
+            if not detail:
+                return await self.reply(delegation_id,created,'変更したい場所を選んでください。')
+            moment = getattr(self.dialogue, 'direct_moment', None)
+            if moment and moment[:2] != (self.stage.direct['rev'], self.stage.direct.get('selected','')):
+                return await self.reply(delegation_id,created,'選択が変わりました。直したい場所をもう一度指定してください。')
+            self.dialogue.request_words, self.dialogue.request_from = words, self.mark
+            return await self.to_chat_dan(words,'dan',delegation_id,created,carried=detail)
+        result=call_flow.show(self.stage,self.user_id,self.session_id,action=='explain')
+        self.branch('stage' if action=='flow' else 'reply',action,
+                    '通話画面で構成図を開きます。' if action=='flow' else '表示中の判断を読みます。')
+        return await self.reply(delegation_id,created,result['message'])
+
     async def answer(self, delegation_id, created, auto=False):
         try:
             await self._settle(created)
@@ -369,14 +396,24 @@ class Router:
             if window is None:
                 return await self.reply(delegation_id, created, '', spoken=False)
             words = window.request_words()
+            window.dialogue.flow_open = call_flow.opened(window.stage)
             if not wants_send(words) and getattr(window.dialogue, 'standalone_call', False):
                 from app.services.call_direct import dispatch, editor_request, owner_context
+                latest = next((t['text'] for t in reversed(window.since_mark()) if t['role']=='user'), '')
+                action = call_flow.command(latest, window.dialogue.flow_open)
+                if action:
+                    window.branch('shortcut',action,'通話画面の操作を直接受け付けました。')
+                    return await window.flow_action(action,latest,delegation_id,created)
                 if editor_request(words, owner_context(window.dialogue.history[:-1])):
+                    window.branch('shortcut','editor','編集画面を開く頼みを直接受け付けました。')
                     return await window.open_editor(words, delegation_id, created)
                 direct = await dispatch(window, words)
                 if direct is not None:
+                    window.branch('shortcut','direct','資料の操作を直接受け付けました。')
+                    window.branch('stage','direct','通話画面の操作結果を返します。')
                     return await window.reply(delegation_id, created, direct, spoken=True)
             if wants_send(words):
+                window.branch('shortcut','message','送信の依頼を検出しました。送信の許可は別に確認します。')
                 return await window.run('message', '', '', delegation_id, created)
             if self.judge is None:
                 from app.services.jev_decisions import Decisions
@@ -384,8 +421,10 @@ class Router:
             window.judge = self.judge
             with prompt_store.observed_reads() as reads:
                 route, target, span, probability, elapsed = await window.route()
-            self.record('route_chosen', delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=window.look,
+            self.record('route_chosen', reason=getattr(window,'decision_reason',''), delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=window.look,
                         prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), **({'auto': True} if auto else {}))
+            if route in ('flow','explain','revise'):
+                return await window.flow_action(route,words,delegation_id,created)
             if auto and route in ('status', 'end'):
                 return
             words = window.request_words()
@@ -404,6 +443,7 @@ class Router:
                 self.dialogue.routing_until = 0
 
     async def open_editor(self, words, delegation_id, created):
+        self.branch('stage','editor','話題の作品を通話画面で開きます。')
         from app.services.call_direct import show_editor
         async with self.stage_requests:
             result = await show_editor(self.stage, self.user_id, self.session_id, words, history=self.dialogue.history)
@@ -489,14 +529,15 @@ class Router:
         if self.judge is None:
             self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=200, retry_transient_after=10)
         words = self.request_words()
-        turn = next((i for i in range(len(self.dialogue.history) - 1, -1, -1) if self.dialogue.history[i]['role'] == 'user'), -1)
+        turn = call_flow.turn_of(self.dialogue)
         threshold = float(prompt_store.text('call/router-threshold'))
         model = prompt_store.text('call/router-model').strip()
 
         def observed(result, reason, decision_ms=None, criterion=''):
             route = result[0]
             look = False if route.startswith(NO_LOOK) else self.look
-            decision = dict(words=words, route=route, look=look, reason=reason, criterion=criterion,
+            self.decision_reason = reason
+            decision = dict(node='router',probability=result[3] if result[3] and decision_ms is not None else None, words=words, route=route, look=look, reason=reason, criterion=criterion,
                             ms=decision_ms, turn=turn, model=model)
             if turn >= 0:
                 self.dialogue.routing_events.append(decision)
@@ -506,7 +547,7 @@ class Router:
         self.look = None   # not asked yet (a drawing on the board goes to the backend without Jev)
         if sketch and sketch.frames:
             # The text-only fast routes cannot resolve a pointing gesture. The normal visual backend has the same work tools.
-            return observed(('other', '', '', 1.0, 0), '手描きボードの絵があり、画像を読める判断役に直接渡しました。')
+            return observed(('other', '', '', 1.0, 0), '手描きボードの絵があるため、文字だけでの振り分けを省きました。')
         running = self.running()
         early = self.early_route(running, threshold, model)
         if early is not None:
@@ -533,7 +574,7 @@ class Router:
         if route == 'other' and key.startswith('work_'):
             reason = '複数の作業が訂正・停止の候補に当たり、依頼全体を判断役に渡しました。'
         elif key == 'route' and probability < threshold:
-            reason = f'行き先の確率が{probability:.0%}で下限の{threshold:.0%}に届かず、判断役に渡しました。'
+            reason = f'候補「{call_flow.label(answer)}」は{probability:.0%}で下限の{threshold:.0%}に届かず、採用しませんでした。'
         if route.startswith(NO_LOOK):
             reason += ' この行き先は通話の情報だけで答えるため、画面を使いません。'
         elif LOOK_ASKED.search(words):
@@ -592,10 +633,13 @@ class Router:
         if route == 'editor':
             return await self.open_editor(words, delegation_id, created)
         if route == 'status':
+            self.branch('reply',route,'作業記録を読んで進み具合を答えます。')
             return await self.reply(delegation_id, created, await asyncio.to_thread(self.status_text), spoken=True)
         if route == 'clock':
+            self.branch('reply',route,'通話中の時刻を確認します。')
             return await self.reply(delegation_id, created, clock_text(), spoken=True)
         if route == 'reply':
+            self.branch('reply',route,'質問への返事として受け付けました。')
             return await self.replied(words, delegation_id, created)
         self.last_words = words
         if route in ('message', 'document', 'lookup', 'make', 'other'):
@@ -604,6 +648,7 @@ class Router:
             return await self.luna(delegation_id, created, route=route)
         route = await self.look_at_screen(route, target, span, words)
         if route == 'calendar' and span in ('today', 'tomorrow', 'week'):
+            self.branch('reply',route,'指定された期間の予定を読みます。')
             return await self.reply(delegation_id, created, await self.calendar_text(span), spoken=True)
         if route == 'show' and target:
             return await self.show(target, delegation_id, created)
@@ -612,6 +657,7 @@ class Router:
         if route in TO_CHAT_DAN:
             return await self.to_chat_dan(words, route, delegation_id, created)
         if route == 'end':
+            self.branch('reply',route,'通話を終了します。')
             await self.reply(delegation_id, created, '通話はここで終わる。', spoken=True)
             if self.end_call is not None: await self.end_call()
             return
@@ -729,6 +775,7 @@ class Router:
         return f'{when}の予定（カレンダーを今読んだ）: ' + '、'.join(rows) + ('（読めなかったアカウントがある）' if read.get('not_read') else '')
 
     async def lookup(self, words, delegation_id, created):
+        self.branch('lookup','lookup','調べものを始めます。')
         from app.services import voice_lookup
         call = voice_lookup.for_call(self.user_id, self.room_id)
         if call is None or call.closed:
@@ -743,6 +790,7 @@ class Router:
         await self.reply(delegation_id, created, f'調べもの「{label}」を裏で調べ始めた。答えはまだ出ていない。', spoken=False)
 
     async def show(self, target, delegation_id, created):
+        self.branch('stage','show','指定された画面を開きます。')
         if self.stage is None:
             return await self.reply(delegation_id, created, 'この通話には画面がついていないので、出せない。')
         out = await self.stage.show_page(target)
@@ -754,6 +802,7 @@ class Router:
         return await self.luna(delegation_id, created)
 
     async def to_chat_dan(self, words, route, delegation_id, created, carried=''):
+        self.branch('parallel',route,'本人の依頼を並行作業に渡します。')
         label = label_of(words)
         target = work_room(self.dialogue, self.room_id)
         with prompt_store.observed_reads() as reads:
@@ -782,6 +831,7 @@ class Router:
 
     async def stop(self, route, delegation_id, created):
         _, kind, work_id = route.split(':', 2)
+        self.branch('lookup' if kind=='lookup' else 'parallel',route,'選んだ作業に停止の指示を渡します。')
         if kind == 'lookup':
             from app.services import voice_lookup
             call = voice_lookup.for_call(self.user_id, self.room_id)
@@ -794,6 +844,7 @@ class Router:
 
     async def change(self, route, words, delegation_id, created):
         _, kind, work_id = route.split(':', 2)
+        self.branch('lookup' if kind=='lookup' else 'parallel',route,'選んだ作業に追加の指示を渡します。')
         if kind == 'lookup':
             from app.services import voice_lookup
             call = voice_lookup.for_call(self.user_id, self.room_id)
@@ -850,6 +901,7 @@ class Router:
     async def luna(self, delegation_id, created, *, route=None):
         """Keep quick answers inline. Release a slow delegation after Live's own acknowledgement,
         then deliver its answer as new commentary on the same call."""
+        self.branch('backend',route or 'other','判断役に渡しました。')
         from app.services.voice_say import say
         if not self.backend:
             return await self.reply(delegation_id, created, '今の頼みはうまく受け取れなかった。もう一度言ってほしい。')

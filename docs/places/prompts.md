@@ -3,9 +3,10 @@ place: prompts
 name: ダンを動かしている指示文
 open: /prompts
 ready: 'textarea, button:has(img[src^="/prompts/arch/"])'
-watches: [frontend/src/components/prompts/development-board.tsx, frontend/src/components/prompts/arch-board.tsx, frontend/src/app/prompts/page.tsx, frontend/src/components/prompts/prompts-screen.tsx, frontend/src/components/prompts/prompts-chat.tsx, frontend/src/components/prompts/reader-skills.tsx, frontend/src/components/prompts/skill-library.tsx, frontend/src/components/prompts/line-diff.ts, frontend/src/components/prompts/architecture.ts, frontend/src/components/prompts/architecture-trace.ts, frontend/src/components/prompts/conversation-circuit.tsx, frontend/src/components/prompts/request-playback.tsx, frontend/src/app/prompts/circuit/page.tsx, frontend/src/lib/prompts-api.ts, app/api/prompts_screen.py, app/services/prompt_store.py, app/prompts/catalog.json]
+watches: [frontend/src/components/prompts/call-map.tsx, frontend/src/components/prompts/call-comparison.json, frontend/src/components/prompts/development-board.tsx, frontend/src/components/prompts/arch-board.tsx, frontend/src/app/prompts/page.tsx, frontend/src/components/prompts/prompts-screen.tsx, frontend/src/components/prompts/prompts-chat.tsx, frontend/src/components/prompts/reader-skills.tsx, frontend/src/components/prompts/skill-library.tsx, frontend/src/components/prompts/line-diff.ts, frontend/src/components/prompts/architecture.ts, frontend/src/components/prompts/architecture-trace.ts, frontend/src/components/prompts/conversation-circuit.tsx, frontend/src/components/prompts/request-playback.tsx, frontend/src/app/prompts/circuit/page.tsx, frontend/src/lib/prompts-api.ts, app/api/prompts_screen.py, app/services/prompt_store.py, app/prompts/catalog.json]
 errors: [ログインが切れています, 失敗しました]
 speak: |
+  - 通話のダンから振り分けまでの処理は「話し途中の聞き取り」「約束の拾い上げ」「頼みの拾い上げ」「言葉の近道」の箱でも追える。通話画面の「会話の流れ」には通った順番と、判断の記録がある時は行き先、確かさ、理由が出る。
   - 構成図は左の欄いっぱいの自由なボードです。左に切り抜いたみきさんの姿、その右にPC・スマホ・エディター・ダンピン（切り抜き）の4つの入口があり、PC・スマホ・エディターは「チャット」へ、4つ全部が「音声」へつながります。どちらも「ダンの本体」（画面を届ける・中継・チャットの係・通話の係の4つを1箱にまとめた所。2026-11-28 本人「コードとか実装とかは全部外そう」）を通り、チャットは上の段（チャットのダン・エディターのダンと制作）、音声は下の段（通話のダン→振り分け→係）へ進み、右に「届いた返事」と「作業の部屋」、下に「動画を作る・直す時」の枠があります。ホイールで寄る・引く（6000%まで。PC・スマホの画面の中身が読めます）、空いた所を押したまま動かすと移動、箱や枠は押したまま動かすと位置が、右下の角を引くと大きさが、線は途中を押したまま動かすと曲がります（点を2回押すと消える）。並べ方は保存され、「元の並べ方」で戻せます。スマホは指1本で移動、2本でつまんで寄る・引く。再生すると、記録のある依頼と返答を「この依頼の会話」で読めます。
   - 構成図の上の「今動いている依頼」で見たいチャット・通話・並行作業を押すと、その依頼だけの作業が箱の横と「作業の様子」に出ます。「前の会話を流し直す」で部屋と依頼を選び、図の下の「流れを再生」で再生・一時停止・コマ送り・速度変更ができます。光った箱を押すと、その段階で記録された指示文・渡した本文・秒数が開きます。「依頼を試す」で渡す直前までか実際に進めるかを選べます。
   - 構成図の緑の枝には、ダンがどんな依頼で読むスキルかが出ます。「すべて」でそのダンの頼み別の枝を開けます。通話で制作を頼んだ時は並行作業につながります。
@@ -15,9 +16,9 @@ speak: |
   - ダンの各係が読む指示文を、みきさんが読んで直し、前の版に戻す画面です。
   - 試す時は DAN_PROMPTS_DIR を一時の場所にして、本物の指示文を書き換えません。
 shows: []
-fingerprint: de372a039817aeb2
-described: 1932df4a22a83476
-last_review: "2026-11-28 箱の中身からコードの欄を外し、裏方4箱をダンの本体にまとめた（説明の9行目・24行目を直した）"
+fingerprint: 2929a2740f0eb369
+described: 68bfcf8e9b771ad9
+last_review: "2026-12-13 説明は変えない: 箱を選んだ時に閉じるボタンと見出しが重ならない余白だけを追加"
 ---
 # ダンを動かしている指示文
 
@@ -67,11 +68,11 @@ last_review: "2026-11-28 箱の中身からコードの欄を外し、裏方4箱
 
 `python scripts/place_map.py stamp prompts` が書き直す。手で直さない。
 
-- 見張るファイル: `app/api/prompts_screen.py`, `app/prompts/catalog.json`, `app/services/prompt_store.py`, `frontend/src/app/prompts/circuit/page.tsx`, `frontend/src/app/prompts/page.tsx`, `frontend/src/components/prompts/arch-board.tsx`, `frontend/src/components/prompts/architecture-trace.ts`, `frontend/src/components/prompts/architecture.ts`, `frontend/src/components/prompts/conversation-circuit.tsx`, `frontend/src/components/prompts/development-board.tsx`, `frontend/src/components/prompts/line-diff.ts`, `frontend/src/components/prompts/prompts-chat.tsx`, `frontend/src/components/prompts/prompts-screen.tsx`, `frontend/src/components/prompts/reader-skills.tsx`, `frontend/src/components/prompts/request-playback.tsx`, `frontend/src/components/prompts/skill-library.tsx`, `frontend/src/lib/prompts-api.ts`
-- ラベル: 「図の説明を閉じる」、「引く」、「寄る」、「確認する発言」、「ダンに書く」、「止める」、「送る」、「作業中」、「この箱の直す案」、「閉じる」、「構成図に表示する通話の判断」、「選んだ場所の中身」、「ダンと話す」、「会話を閉じる」、「依頼の流れ」、「時間順の作業」、「再生の操作」、「1段戻る」、「1段進む」、「再生位置」、「再生速度」、「この依頼の会話」、「スキル一覧」、「スキル・参考ページを検索」
-- 試験の印: 「dan-change」、「dan-working」、「dan-working-elsewhere」、「node-facts」
+- 見張るファイル: `app/api/prompts_screen.py`, `app/prompts/catalog.json`, `app/services/prompt_store.py`, `frontend/src/app/prompts/circuit/page.tsx`, `frontend/src/app/prompts/page.tsx`, `frontend/src/components/prompts/arch-board.tsx`, `frontend/src/components/prompts/architecture-trace.ts`, `frontend/src/components/prompts/architecture.ts`, `frontend/src/components/prompts/call-comparison.json`, `frontend/src/components/prompts/call-map.tsx`, `frontend/src/components/prompts/conversation-circuit.tsx`, `frontend/src/components/prompts/development-board.tsx`, `frontend/src/components/prompts/line-diff.ts`, `frontend/src/components/prompts/prompts-chat.tsx`, `frontend/src/components/prompts/prompts-screen.tsx`, `frontend/src/components/prompts/reader-skills.tsx`, `frontend/src/components/prompts/request-playback.tsx`, `frontend/src/components/prompts/skill-library.tsx`, `frontend/src/lib/prompts-api.ts`
+- ラベル: 「図の説明を閉じる」、「引く」、「寄る」、「表示する発言」、「閉じる」、「確認する発言」、「ダンに書く」、「止める」、「送る」、「作業中」、「この箱の直す案」、「構成図に表示する通話の判断」、「選んだ場所の中身」、「ダンと話す」、「会話を閉じる」、「依頼の流れ」、「時間順の作業」、「再生の操作」、「1段戻る」、「1段進む」、「再生位置」、「再生速度」、「この依頼の会話」、「スキル一覧」、「スキル・参考ページを検索」
+- 試験の印: 「dan-change」、「dan-working」、「dan-working-elsewhere」、「node-book」、「node-facts」
 - ボタンの字: 「×」
 - 見出し: 「チャットの直す案のうち、この箱で直すこと」、「プログラムの中にあった頃に直された日」、「動作の設定」、「作業の様子」
 
-<!-- place_map:files {"app/api/prompts_screen.py": "71ed6d9ca9", "app/prompts/catalog.json": "76c1128646", "app/services/prompt_store.py": "3f32aa2266", "frontend/src/app/prompts/circuit/page.tsx": "f366dafdc9", "frontend/src/app/prompts/page.tsx": "0fb7f5fefc", "frontend/src/components/prompts/arch-board.tsx": "49d6c447c3", "frontend/src/components/prompts/architecture-trace.ts": "432890d263", "frontend/src/components/prompts/architecture.ts": "bdd27616ab", "frontend/src/components/prompts/conversation-circuit.tsx": "5f7ab329b4", "frontend/src/components/prompts/development-board.tsx": "21886e59dd", "frontend/src/components/prompts/line-diff.ts": "dd4af75399", "frontend/src/components/prompts/prompts-chat.tsx": "3cbc21d822", "frontend/src/components/prompts/prompts-screen.tsx": "b71109c2ff", "frontend/src/components/prompts/reader-skills.tsx": "0619791b29", "frontend/src/components/prompts/request-playback.tsx": "d084b2ce2a", "frontend/src/components/prompts/skill-library.tsx": "d4ed9b43e6", "frontend/src/lib/prompts-api.ts": "b703f67e84"} -->
+<!-- place_map:files {"app/api/prompts_screen.py": "71ed6d9ca9", "app/prompts/catalog.json": "a66df7c394", "app/services/prompt_store.py": "3f32aa2266", "frontend/src/app/prompts/circuit/page.tsx": "f366dafdc9", "frontend/src/app/prompts/page.tsx": "0fb7f5fefc", "frontend/src/components/prompts/arch-board.tsx": "a10de0df9c", "frontend/src/components/prompts/architecture-trace.ts": "432890d263", "frontend/src/components/prompts/architecture.ts": "c4c25daa3d", "frontend/src/components/prompts/call-comparison.json": "f4b35a359e", "frontend/src/components/prompts/call-map.tsx": "7e442d7d43", "frontend/src/components/prompts/conversation-circuit.tsx": "86013f4a32", "frontend/src/components/prompts/development-board.tsx": "5d1191888f", "frontend/src/components/prompts/line-diff.ts": "dd4af75399", "frontend/src/components/prompts/prompts-chat.tsx": "3cbc21d822", "frontend/src/components/prompts/prompts-screen.tsx": "630e159708", "frontend/src/components/prompts/reader-skills.tsx": "0619791b29", "frontend/src/components/prompts/request-playback.tsx": "d084b2ce2a", "frontend/src/components/prompts/skill-library.tsx": "d4ed9b43e6", "frontend/src/lib/prompts-api.ts": "b703f67e84"} -->
 <!-- place_map:auto:end -->

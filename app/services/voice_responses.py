@@ -347,6 +347,9 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
     from app.services import voice_parts as parts
     from app.services.command_job_state import list_owned
     from app.services.jev_decisions import Decisions
+    if name == 'call_flow':
+        from app.services import call_flow, voice_stage
+        return call_flow.show(voice_stage.for_room(room_id), user_id, getattr(dialogue, 'session_id', ''), args.get('action')=='explain')
     if name == 'show_editor_on_stage':
         from app.services import call_direct, voice_stage
         return await call_direct.show_editor(voice_stage.for_room(room_id), user_id, getattr(dialogue, 'session_id', ''),

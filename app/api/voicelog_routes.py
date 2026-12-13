@@ -184,6 +184,8 @@ async def call_screen_image(room_id: str, filename: str, request: Request):
 
 
 class CallFocus(BaseModel):
+    flow_turn: Optional[int] = Field(default=None, ge=0)
+    prompt: str = Field(default='', max_length=150)
     content_id: str = Field(default='', max_length=150)
     editor_rev: str = Field(default='', max_length=64)
     session_id: str = Field(max_length=100)
@@ -529,32 +531,26 @@ async def receive_owner_screen(room_id: str, body: ScreenPictures, request: Requ
 
 
 @router.get('/live/backend/routing')
-async def live_routing(session_id: str, request: Request):
-    """Read observations in the process that owns this call. Never send them into its conversation."""
+async def live_routing(session_id: str, request: Request, after: str = ""):
+    """Read the same session-local decisions used by the call map."""
     from app.services import voice_live
-    from app.services.conversation_circuit import ROUTES
+    from app.services.call_flow import snapshot
     state = voice_live.get_session(session_id, _get_user(request).user_id)
     if not state:
         raise HTTPException(404, 'この通話は終了しました。')
     dialogue = state.get('dialogue')
     if dialogue is None:
         return {'turns': []}
-    rows = []
-    for i in range(len(dialogue.history)-1, -1, -1):
-        turn = dialogue.history[i]
-        if turn['role'] != 'user':
-            continue
-        decisions = []
-        for event in dialogue.routing_events:
-            if event['turn'] != i:
-                continue
-            route = event['route'] or ''
-            label = {'change': '進行中の作業を変更', 'stop': '進行中の作業を停止'}.get(route.split(':')[0])
-            decisions.append({**event, 'route': label or ROUTES.get(route, route)})
-        rows.append({'turn': i, 'words': turn['text'][-2000:], 'decisions': decisions})
-        if len(rows) >= 20:
-            break
-    return {'turns': rows}
+    # Wait only while the transcript and the last observed decision are unchanged.
+    import asyncio
+    def revision():
+        last = dialogue.routing_events[-1] if dialogue.routing_events else None
+        return f"{len(dialogue.history)}-{dialogue.history_chars}-{len(dialogue.routing_events)}-{hash(str(last))}"
+    for _ in range(80):
+        if revision() != after:
+            return {**snapshot(dialogue), "revision": revision()}
+        await asyncio.sleep(.075)
+    return {"revision": after}
 
 
 class LiveFocus(BaseModel):
