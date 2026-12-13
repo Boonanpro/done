@@ -373,7 +373,8 @@ async def create_live_session(request: Request, body: LiveSessionRequest):
     await asyncio.to_thread(voice_editor.call_editor, body.room_id)
     from app.services import prompt_store
     with prompt_store.observed_reads() as reads:
-        config = session_config(history, timezone=body.timezone, files=files, room_id=body.room_id, user_id=user.user_id)
+        config = session_config(history, timezone=body.timezone, files=files, room_id=body.room_id,
+                                user_id=user.user_id, standalone_call=body.standalone_call and not body.preview_only)
     if body.standalone_call:
         from app.services.voice_live import speech_wake
         config.update(speech_wake(body.microphone))

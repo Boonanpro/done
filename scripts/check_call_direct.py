@@ -69,7 +69,8 @@ def run(args, tmp):
     )
     router.mark = (1, len(dialogue.history[-1]["text"]))
     router.reply = AsyncMock()
-    router._settle = AsyncMock()
+    if not args.request:
+        router._settle = AsyncMock()
     router.route = AsyncMock(return_value=("status", "", "", 1, 0))
     router.judge = True
     router.status_text = lambda: "確認しています"
@@ -180,6 +181,7 @@ def run(args, tmp):
             if words:
                 dialogue.history.append({"role": "user", "text": words})
             stamp = time.monotonic()
+            dialogue.heard_at = stamp
 
             async def answer():
                 await router.answer("check-" + str(len(dialogue.history)), stamp)
@@ -247,7 +249,9 @@ def run(args, tmp):
                     "other": "スヤさんの四本目のタイムラインを通話画面に出してほしいです",
                     "resume": "",
                 }
-                ask(words[args.editor_case], None, "video-request")
+                if args.request:
+                    router.mark = (len(dialogue.history) - 1, len(dialogue.history[-1]["text"]))
+                ask(args.request or words[args.editor_case], None, "video-request")
             finally:
                 result = page.evaluate(place_shot.EXPECT_JS,dict(visible=[args.expect_visible], texts=[], noTexts=[]))
                 print("repro=" + ("NO" if result[0]["ok"] else "YES"),result,flush=True)
@@ -262,6 +266,13 @@ def run(args, tmp):
             if args.editor_case == "resume":
                 assert not path.exists() and not router.reply.await_count
             assert not router.route.await_count
+            if args.request:
+                ask("1番のクリップを選んで", None)
+                assert stage.direct["selected"] == stage.direct["rows"][0]["id"]
+                clip = page.frame_locator(args.expect_visible).locator("[data-clip-id]").first
+                clip.click(timeout=3000)
+                page.wait_for_timeout(350)
+                assert stage.direct["selected"] == clip.get_attribute("data-clip-id")
             print("PASS", title, stage.direct["duration"])
             b.close()
             return
@@ -417,6 +428,7 @@ if __name__ == "__main__":
     p.add_argument("base")
     p.add_argument("tag")
     p.add_argument("--room", required=True)
+    p.add_argument("--request", help="An isolated display request after the owner identified the work")
     p.add_argument("--editor-case",choices=("spoken", "other", "resume"))
     p.add_argument("--expect-visible", default="[data-direct=video] iframe")
     with tempfile.TemporaryDirectory() as d:

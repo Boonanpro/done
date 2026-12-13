@@ -277,7 +277,9 @@ def browser_lock(user_id, room_id):
 async def read_page(user_id, room_id, url):
     """A page by its URL, the way chat Dan reads one: the reader first; a page it cannot get (a site that refuses fetchers,
     a page behind a login) through Dan's own logged-in browser."""
-    from app.services import voice_tools
+    from app.services import call_direct, voice_stage, voice_tools
+    if call_direct.editor_url(url) and getattr(voice_stage.for_room(room_id), 'direct_allowed', False):
+        return {'error': '動画のエディターは通話画面専用です。'}
     host = voice_tools.host(user_id, room_id)
     text = await host.ask('call', name='read_url', arguments={'url': url})
     if len((text or '').strip()) >= 400 and not re.search(r'失敗|エラー|error|denied|forbidden|403|429|ログイン|log ?in|sign ?in', (text or '')[:300], re.I):
@@ -345,6 +347,25 @@ async def run_function(name, args, user_id, room_id, dialogue, speak=None, *, in
     from app.services import voice_parts as parts
     from app.services.command_job_state import list_owned
     from app.services.jev_decisions import Decisions
+    if name == 'show_editor_on_stage':
+        from app.services import call_direct, voice_stage
+        return await call_direct.show_editor(voice_stage.for_room(room_id), user_id, getattr(dialogue, 'session_id', ''),
+                                             str(args.get('work') or '')[:300], history=getattr(dialogue, 'history', []))
+    if name in ('open_on_pc', 'show_in_chat', 'start_work', 'run_in_background', 'show_external_screen', 'compare_pages_on_stage', 'show_page_on_stage'):
+        from app.services import call_direct, voice_stage
+        stage = voice_stage.for_room(room_id)
+        if stage and getattr(getattr(stage, 'dialogue', None), 'standalone_call', False):
+            history = getattr(dialogue, 'history', dialogue) or []
+            latest = next((t['text'] for t in reversed(history) if t.get('role') == 'user'), '')
+            target = str(args.get('target') or args.get('url') or '').strip()
+            task = str(args.get('task') or '')
+            links = [target, *(args.get('urls') or []), *(args.get('files') or [])]
+            url = next((link for link in links if call_direct.editor_url(link)), '')
+            if (url or call_direct.editor_request(target or task)
+                    or (name == 'open_on_pc' and re.search(r'動画エディタ|編集画面|^エディター?$', target))
+                    or call_direct.editor_request(latest, call_direct.owner_context(history[:-1]))):
+                return await call_direct.show_editor(stage, user_id, getattr(dialogue, 'session_id', ''), latest,
+                                                     history=history, url=url)
     if name == 'read_many':
         return await read_many(args.get('requests'), user_id, room_id, dialogue)
     if name == 'get_saved_information':

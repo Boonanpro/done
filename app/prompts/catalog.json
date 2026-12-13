@@ -177,6 +177,17 @@
    ]
   },
   {
+   "id": "call/show-editor",
+   "title": "通話画面で話題の動画を開く",
+   "place": "voice",
+   "reader": "通話のダンと頼みの振り分け",
+   "when": "通話を始める時と、動画を見たいと頼まれた時",
+   "source": "app/services/voice_live.py と voice_router.py",
+   "why": "12/13、エディターを頼まれても別のパソコンで開き、本人の通話画面に出なかった。",
+   "kind": "sections",
+   "keys": ["speech", "editor", "tool"]
+  },
+  {
    "id": "call/router-routes",
    "title": "頼みの行き先の一覧（15か所）",
    "place": "router",

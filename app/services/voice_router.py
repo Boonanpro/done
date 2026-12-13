@@ -86,11 +86,18 @@ def label_of(text, limit=24):
     return (text[:limit] + '…') if len(text) > limit else text
 
 
-def questions(running, targets):
+def route_options(dialogue):
+    options = dict(_PROMPTS['ROUTES']())
+    if getattr(dialogue, 'standalone_call', False):
+        options['editor'] = prompt_store.sections('call/show-editor')['editor']
+    return options
+
+
+def questions(running, targets, dialogue=None):
     """The route, the calendar span, the page to show, and for each running piece of work what the owner's
     words do to it. Asked as one more question per work: as route options, corrections such as 「ホットペッパーで確認するんだって」
     went to a new site job, and 「でもこれ四十キロじゃん」 to a lookup (scripts/voice_route_eval.py, 38 of 50 at first)."""
-    out = {'route': {'type': 'choice', 'criteria': dict(_PROMPTS['ROUTES']()), 'instructions': _PROMPTS['ASK']()},
+    out = {'route': {'type': 'choice', 'criteria': route_options(dialogue), 'instructions': _PROMPTS['ASK']()},
            'reply': {'type': 'choice', 'criteria': _PROMPTS['REPLY'](), 'instructions': '最後の本人の言葉は、ダンにしてほしいことがあるのか、ダンに頼まれたことへの返事・報告だけか。'},
            'calendar': {'type': 'choice', 'criteria': _PROMPTS['CALENDAR'](), 'instructions': '予定を聞いている時、どの期間か。'},
            'look': look_question()}
@@ -137,6 +144,10 @@ def decide(answers, running, threshold=CONFIDENT):
 
 def route_choice(answers, running, threshold):
     """Return the effective route and the precise question/option that determined it."""
+    # Asking to see a timeline is not a revision of a running editing job.
+    choice, confidence = chosen(answers, 'route')
+    if choice == 'editor' and confidence >= threshold:
+        return 'editor', confidence, 'route', choice
     best = None
     statuses = []
     for i, work in enumerate(running):
@@ -249,13 +260,36 @@ class Router:
         while not self.closed:
             await asyncio.sleep(.4)
             try:
-                if self.unrouted_promise() is not None:
+                if self.unrouted_editor():
+                    self.heard_handed = self.dialogue.heard_at
+                    self.start_promised('editor')
+                elif self.unrouted_promise() is not None:
                     self.start_promised('promise')
                 elif self.unrouted_request():
                     self.heard_handed = self.dialogue.heard_at
                     self.start_promised('heard')
             except Exception as exc:
                 self.record('promise_watch_failed', error_type=type(exc).__name__)
+
+    def unrouted_editor(self):
+        """Live can acknowledge without delegating. Only act on a settled, still unclaimed display request."""
+        d = self.dialogue
+        now = time.monotonic()
+        if (not getattr(d, 'standalone_call', False) or not getattr(self.stage, 'direct_allowed', False)
+                or d.heard_at <= max(self.heard_handed, self.marked_at) or d.routing_until > now
+                or now - d.heard_at < SETTLE_S):
+            return False
+        from app.services.call_direct import editor_request
+        words = [t['text'].strip() for t in self.since_mark() if t['role'] == 'user']
+        if not words:
+            return False
+        if editor_request(words[-1]):
+            return True
+        judged = getattr(getattr(d, 'prefetch', None), 'route_answer', None)
+        if judged and judged[0] == words[-1] and judged[1].get('available'):
+            route, p = chosen(judged[1].get('answers'), 'route')
+            return route == 'editor' and p >= .85
+        return False
 
     def unrouted_promise(self):
         """The index of Dan's last turn when it ends with a promise to do something that no request carried: the owner
@@ -336,7 +370,9 @@ class Router:
                 return await self.reply(delegation_id, created, '', spoken=False)
             words = window.request_words()
             if not wants_send(words) and getattr(window.dialogue, 'standalone_call', False):
-                from app.services.call_direct import dispatch
+                from app.services.call_direct import dispatch, editor_request, owner_context
+                if editor_request(words, owner_context(window.dialogue.history[:-1])):
+                    return await window.open_editor(words, delegation_id, created)
                 direct = await dispatch(window, words)
                 if direct is not None:
                     return await window.reply(delegation_id, created, direct, spoken=True)
@@ -366,6 +402,12 @@ class Router:
         finally:
             if self.dialogue.routing_until <= created + ACK_DELAY_MS / 1000 + SETTLE_MAX_S:
                 self.dialogue.routing_until = 0
+
+    async def open_editor(self, words, delegation_id, created):
+        from app.services.call_direct import show_editor
+        async with self.stage_requests:
+            result = await show_editor(self.stage, self.user_id, self.session_id, words, history=self.dialogue.history)
+        return await self.reply(delegation_id, created, result['message'], spoken=True)
 
     async def _settle(self, created):
         while time.monotonic() - created < SETTLE_MAX_S and time.monotonic() - self.dialogue.heard_at < SETTLE_S:
@@ -477,7 +519,7 @@ class Router:
         place = await asyncio.to_thread(screen_place, self.dialogue)
         if place:   # the work in the editor or the room on his screen: 「この字幕」 is there (voice_editor, Dialogue.place)
             state['call_place'] = place
-        asked = questions(running, {name: f'「{name}」' for name in targets})
+        asked = questions(running, {name: f'「{name}」' for name in targets}, self.dialogue)
         fit(state, asked)
         got = await self.judge.choose(state, asked, model=model)
         if not got.get('available'):
@@ -516,7 +558,7 @@ class Router:
         if judged[1].get('requested_model', 'jev-latest') != model:
             return None
         if 'route_question' in judged[1] and (judged[1]['route_question'] != _PROMPTS['ASK']()
-                or judged[1]['route_criteria'] != _PROMPTS['ROUTES']() or judged[1]['look_question'] != look_question()):
+                or judged[1]['route_criteria'] != route_options(self.dialogue) or judged[1]['look_question'] != look_question()):
             return None
         if not route or probability < max(.85, threshold) or route in ('show', 'calendar'):
             return None
@@ -547,6 +589,8 @@ class Router:
                 if matches:
                     return await self.change('change:job:' + matches[0]['id'], words, delegation_id, created)
                 return await self.to_chat_dan(words, 'message', delegation_id, created)
+        if route == 'editor':
+            return await self.open_editor(words, delegation_id, created)
         if route == 'status':
             return await self.reply(delegation_id, created, await asyncio.to_thread(self.status_text), spoken=True)
         if route == 'clock':
