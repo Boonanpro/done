@@ -483,7 +483,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       )}
 
       {standalone && status === 'connected' && callSession && (
-        <section aria-label="通話の資料" className="fixed inset-x-0 bottom-0 top-16 flex flex-col overflow-auto bg-black text-white">
+        <section aria-label="通話の資料" className="fixed inset-x-0 bottom-0 top-16 flex flex-col overflow-auto bg-black text-white has-[[data-direct=video]]:top-0">
           <VoiceStage key={callSession} roomId={roomId} active session={callSession} fill className="w-full" />
         </section>
       )}

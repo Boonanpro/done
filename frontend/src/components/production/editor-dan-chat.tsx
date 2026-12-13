@@ -113,6 +113,9 @@ export function ProductionStudio({ roomId }: { roomId: string }) {
   useRoomFeed(true);   // ダンの返事と作業中の表示をすぐ届ける（ダン本体の画面と同じ受け口）
   const [contentId, setContentId] = useState<string | null>(() =>
     typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('content_id'));
+  // Reserve only the top of the chat rail for the parent call's hang-up button.
+  const inCall = typeof window !== 'undefined' && window !== window.parent &&
+    new URLSearchParams(window.location.search).get('call') === '1';
   const [open, setOpen] = useState(true);
   // 欄の幅: 境目をつかんで左右に動かす（2026-11-13 本人「チャットとタイムライン・プレビューの大きさを調整したい」）。
   const [width, setWidth] = useState(WIDTH);
@@ -204,7 +207,7 @@ export function ProductionStudio({ roomId }: { roomId: string }) {
         />
       </div>
       {!contentId ? null : open ? (
-        <aside ref={asideRef} className="relative flex h-full shrink-0 flex-col border-l border-border" style={{ width }} aria-label="ダンと制作">
+        <aside ref={asideRef} className={`relative flex h-full shrink-0 flex-col border-l border-border ${inCall ? 'pt-12' : ''}`} style={{ width }} aria-label="ダンと制作">
           <div
             role="separator"
             aria-orientation="vertical"
@@ -230,7 +233,7 @@ export function ProductionStudio({ roomId }: { roomId: string }) {
         <button
           type="button"
           onClick={() => toggle(true)}
-          className="flex h-full w-9 shrink-0 flex-col items-center gap-2 border-l border-border bg-muted/30 pt-4 text-xs font-medium text-foreground hover:bg-muted"
+          className={`flex shrink-0 flex-col items-center gap-2 border-l border-border bg-muted/30 pt-4 text-xs font-medium text-foreground hover:bg-muted ${inCall ? 'mt-12 w-12' : 'h-full w-9'}`}
           title="ダンと制作を開く"
         >
           <MessageSquare className="h-4 w-4 text-primary" />

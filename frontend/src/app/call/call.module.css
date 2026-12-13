@@ -1,0 +1,20 @@
+/* Keep the real call control above the editor, even while the frame loads. */
+body:has([data-direct="video"]) .hangup {
+  position: fixed;
+  z-index: 50;
+  top: 4px;
+  right: 4px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+body:has([data-direct="video"]) .hangup span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

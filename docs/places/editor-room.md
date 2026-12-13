@@ -18,8 +18,9 @@ watches:
   - frontend/src/components/production/production-workspace.tsx
   - frontend/src/components/production/editor-dan-chat.tsx
   - frontend/src/app/production-workspace/page.tsx
-fingerprint: 9c6fb25f40249788
+fingerprint: fe5c81547f7d95c0
 described: 6cadb54ab3cb2cba
+last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだときだけ右上を終了ボタン用に空ける。制作の窓の操作は同じ。"
 ---
 # エディターの中の「ダンと制作」
 
@@ -65,5 +66,5 @@ described: 6cadb54ab3cb2cba
 - ラベル: 「ダンと制作」、「欄の幅を変える」、「素材」、「素材のフォルダ」、「作品の一覧」、「作品の名前」、「作品の操作」
 - 試験の印: 「content-cover」
 
-<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "47f011fcee", "frontend/src/components/production/production-workspace.tsx": "66ce03537f"} -->
+<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "0a586771d8", "frontend/src/components/production/production-workspace.tsx": "66ce03537f"} -->
 <!-- place_map:auto:end -->
