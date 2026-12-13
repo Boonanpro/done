@@ -749,7 +749,7 @@ export function PromptsScreen({ place, id, onGo, embedded = false, liveSession =
         }} /></div>}
 
 
-      {(place || id) && <section aria-label="選んだ場所の中身" className="absolute inset-x-1.5 bottom-1.5 z-30 max-h-[50%] overflow-auto overscroll-contain rounded-xl border border-stone-300 bg-white p-3 shadow-lg">
+      {(place || id) && <section aria-label="選んだ場所の中身" className="absolute inset-x-1.5 bottom-1.5 z-30 max-h-[50%] scroll-pt-12 overflow-auto overscroll-contain rounded-xl border border-stone-300 bg-white p-3 shadow-lg">
       <div className="sticky top-0 z-10 mb-2 flex justify-end gap-2 bg-white">
         <button type="button" aria-label="閉じる" title="閉じる" className="rounded-full p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900" onClick={() => navigate({place:''})}><X className="h-5 w-5" /></button></div>
       {reader && <div ref={mapTop}>{id

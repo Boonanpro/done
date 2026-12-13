@@ -94,6 +94,8 @@ async def classify(judge, n, turns, events):
         history.append(dict(role="user" if human else "assistant", text=text))
         if not human or str(k) in cache:
             continue
+        if "--classify" not in sys.argv:
+            raise SystemExit("発話の判断記録が不足しています。再計測時のみ --classify を指定してください。")
         # Use the same prior work labels and conversation in both paths.
         jobs = [e for e in events if e["at"] <= at and e["phase"] == "route_job_started"]
         running = [dict(label="直前の" + e["route"], kind="job", id=e["job_id"]) for e in jobs[-2:]]

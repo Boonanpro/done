@@ -16,9 +16,9 @@ speak: |
   - ダンの各係が読む指示文を、みきさんが読んで直し、前の版に戻す画面です。
   - 試す時は DAN_PROMPTS_DIR を一時の場所にして、本物の指示文を書き換えません。
 shows: []
-fingerprint: 534e40bbec81e661
+fingerprint: 2929a2740f0eb369
 described: 68bfcf8e9b771ad9
-last_review: "2026-11-28 箱の中身からコードの欄を外し、裏方4箱をダンの本体にまとめた（説明の9行目・24行目を直した）"
+last_review: "2026-12-13 説明は変えない: 箱を選んだ時に閉じるボタンと見出しが重ならない余白だけを追加"
 ---
 # ダンを動かしている指示文
 
@@ -74,5 +74,5 @@ last_review: "2026-11-28 箱の中身からコードの欄を外し、裏方4箱
 - ボタンの字: 「×」
 - 見出し: 「チャットの直す案のうち、この箱で直すこと」、「プログラムの中にあった頃に直された日」、「動作の設定」、「作業の様子」
 
-<!-- place_map:files {"app/api/prompts_screen.py": "71ed6d9ca9", "app/prompts/catalog.json": "a66df7c394", "app/services/prompt_store.py": "3f32aa2266", "frontend/src/app/prompts/circuit/page.tsx": "f366dafdc9", "frontend/src/app/prompts/page.tsx": "0fb7f5fefc", "frontend/src/components/prompts/arch-board.tsx": "a10de0df9c", "frontend/src/components/prompts/architecture-trace.ts": "432890d263", "frontend/src/components/prompts/architecture.ts": "c4c25daa3d", "frontend/src/components/prompts/call-comparison.json": "f4b35a359e", "frontend/src/components/prompts/call-map.tsx": "7e442d7d43", "frontend/src/components/prompts/conversation-circuit.tsx": "86013f4a32", "frontend/src/components/prompts/development-board.tsx": "5d1191888f", "frontend/src/components/prompts/line-diff.ts": "dd4af75399", "frontend/src/components/prompts/prompts-chat.tsx": "3cbc21d822", "frontend/src/components/prompts/prompts-screen.tsx": "75f62d7435", "frontend/src/components/prompts/reader-skills.tsx": "0619791b29", "frontend/src/components/prompts/request-playback.tsx": "d084b2ce2a", "frontend/src/components/prompts/skill-library.tsx": "d4ed9b43e6", "frontend/src/lib/prompts-api.ts": "b703f67e84"} -->
+<!-- place_map:files {"app/api/prompts_screen.py": "71ed6d9ca9", "app/prompts/catalog.json": "a66df7c394", "app/services/prompt_store.py": "3f32aa2266", "frontend/src/app/prompts/circuit/page.tsx": "f366dafdc9", "frontend/src/app/prompts/page.tsx": "0fb7f5fefc", "frontend/src/components/prompts/arch-board.tsx": "a10de0df9c", "frontend/src/components/prompts/architecture-trace.ts": "432890d263", "frontend/src/components/prompts/architecture.ts": "c4c25daa3d", "frontend/src/components/prompts/call-comparison.json": "f4b35a359e", "frontend/src/components/prompts/call-map.tsx": "7e442d7d43", "frontend/src/components/prompts/conversation-circuit.tsx": "86013f4a32", "frontend/src/components/prompts/development-board.tsx": "5d1191888f", "frontend/src/components/prompts/line-diff.ts": "dd4af75399", "frontend/src/components/prompts/prompts-chat.tsx": "3cbc21d822", "frontend/src/components/prompts/prompts-screen.tsx": "630e159708", "frontend/src/components/prompts/reader-skills.tsx": "0619791b29", "frontend/src/components/prompts/request-playback.tsx": "d084b2ce2a", "frontend/src/components/prompts/skill-library.tsx": "d4ed9b43e6", "frontend/src/lib/prompts-api.ts": "b703f67e84"} -->
 <!-- place_map:auto:end -->
