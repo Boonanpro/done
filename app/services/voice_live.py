@@ -70,6 +70,7 @@ def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None
         from app.services import prompt_store
         editor = prompt_store.sections('call/show-editor')
         instructions += chr(10) + editor['speech']
+        backend['responses']['instructions'] += chr(10) + editor['backend']
         backend['responses']['tools'].append({
             'type': 'function', 'name': 'show_editor_on_stage', 'description': editor['tool'],
             'parameters': {'type': 'object', 'properties': {'work': {'type': 'string'}},

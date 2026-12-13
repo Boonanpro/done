@@ -184,6 +184,21 @@ def run(args, tmp):
             dialogue.heard_at = stamp
 
             async def answer():
+                if args.no_delegation and words == args.request:
+                    # Simulate an acknowledgement with no delegation, exercising the call's own watch.
+                    dialogue.heard_at = stamp
+                    router.spoke["dan_words"] = stamp
+                    monitor = asyncio.create_task(router.watch_promises())
+                    try:
+                        for _ in range(60):
+                            await asyncio.sleep(.025)
+                            if router.reply.await_count:
+                                break
+                        assert router.reply.await_count == 1
+                    finally:
+                        monitor.cancel()
+                        await asyncio.gather(monitor, return_exceptions=True)
+                    return
                 await router.answer("check-" + str(len(dialogue.history)), stamp)
 
             import concurrent.futures
@@ -429,6 +444,7 @@ if __name__ == "__main__":
     p.add_argument("tag")
     p.add_argument("--room", required=True)
     p.add_argument("--request", help="An isolated display request after the owner identified the work")
+    p.add_argument("--no-delegation", action="store_true")
     p.add_argument("--editor-case",choices=("spoken", "other", "resume"))
     p.add_argument("--expect-visible", default="[data-direct=video] iframe")
     with tempfile.TemporaryDirectory() as d:

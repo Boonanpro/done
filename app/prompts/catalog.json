@@ -185,7 +185,7 @@
    "source": "app/services/voice_live.py と voice_router.py",
    "why": "12/13、エディターを頼まれても別のパソコンで開き、本人の通話画面に出なかった。",
    "kind": "sections",
-   "keys": ["speech", "editor", "tool"]
+   "keys": ["speech", "editor", "tool", "backend"]
   },
   {
    "id": "call/router-routes",

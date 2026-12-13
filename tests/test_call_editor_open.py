@@ -42,6 +42,7 @@ def call(tmp_path, monkeypatch):
 def test_editor_capability_only_on_the_standalone_call(call):
     config = voice_live.session_config(standalone_call=True)
     assert "タイムライン" in config["instructions"]
+    assert "show_editor_on_stage" in config["_backend"]["instructions"]
     tools = config["_backend"]["tools"]
     assert [t["name"] for t in tools].count("show_editor_on_stage") == 1
     assert not any(t["name"] == "show_editor_on_stage" for t in voice_live.session_config()["_backend"]["tools"])
