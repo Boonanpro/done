@@ -710,6 +710,7 @@ class Stage:
     def _live(self):
         """What the owner is working on by voice right now (the server listens to their words for it): 'card' while a
         draft is pending, 'doc' while a document is a draft, 'media' while a picture is on the stage; '' otherwise."""
+        if self.direct and self.direct.get('kind') == 'video': return 'direct'
         if self.card and self.card.get('status') == 'pending': return 'card'
         if self.doc and self.doc.get('status') in ('draft', 'failed'): return 'doc'
         if self.media: return 'media'
@@ -784,6 +785,10 @@ class Stage:
         it was checked against the owner's conditions and found buyable (voice_page_check)."""
         started = time.monotonic()
         target, title = await resolve_page(self.user_id, url, artifact)
+        if getattr(self.dialogue, 'standalone_call', False):
+            from app.services.call_direct import editor_url, show_editor
+            if editor_url(target):
+                return await show_editor(self, self.user_id, self.session_id, url=target)
         if not target:
             self.record('stage_page_failed', reason='not_found', elapsed_ms=round((time.monotonic() - started) * 1000))
             return {'shown': False, 'reason': f'「{artifact or url}」という成果物やページが見つからなかった。'}

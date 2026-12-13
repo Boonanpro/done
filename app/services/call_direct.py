@@ -355,22 +355,29 @@ def change_video(view, room, words):
     return revised
 
 
-def _editor_request(room, old, words, context):
-    """Resolve a request to display a saved timeline only. Never infer an edit."""
+def editor_request(words, context=""):
+    """Fast path for obvious requests, independent of sentence boundaries. Other wording goes to the intent router."""
     text = re.sub(r"\s+", "", norm(words))
-    action = r"(?:出して|出せ|開いて|見せて|表示して)"
-    target = r"(?:エディター?|タイムライン|動画の編集画面)"
-    call_screen = r"通話(?:の)?(?:この)?画面に"
-    if not (re.search(target + rf"(?:[をにで、]|{call_screen}|ここに){{0,5}}" + action, text)
-            or (re.search(call_screen + action, text) and re.search(target, context))):
-        return
     if re.search(
         r"出さない|出すな|開かない|しないで|やめて|取り消|切って|切れ|送信|送って|公開して|投稿して|保存して|削除して"
-        r"|出してほしくない|出していい|開いていい|(?:PC|パソコン)(?:の方)?(?:に|で)(?:出|開)|(?:コード|画像|テキスト)エディタ",
+        r"|(?:出して|見せて|開いて)(?:ほしくない|いい|はいけない|どう|くれないで)|見せない|見せるな|見せんな|直して|変えて"
+        r"|(?:PC|パソコン)(?:の方)?(?:に|で)(?:出|開)|(?:コード|画像|テキスト|文章|音声)エディタ|(?:X|SNS)の?タイムライン",
         text, re.I,
     ):
-        return
+        return False
+    target = r"(?:エディター?|タイムライン|編集画面)"
+    action = r"(?:出して|出せ(?!る|ない)|開いて|開け(?!る|ない)|見せて|見せろ|表示して)"
+    screen = r"通話(?:の)?(?:この)?画面に"
+    return bool(re.search(target + rf"(?:[をにで、。!?]|ごと|{screen}|ここに|早く){{0,8}}" + action, text)
+                or (re.search(screen + action, text) and re.search(target, context)))
+
+
+def editor_view(room, old, words, context, content_id=""):
+    """Resolve a saved work only within this call's room. Never interpret tool arguments as edits."""
     works = videos(room)
+    if content_id:
+        works = [c for c in works if c["id"] == content_id]
+        return video(room, works[0]) if works else None
     if not works:
         return
 
@@ -379,11 +386,17 @@ def _editor_request(room, old, words, context):
             r"[一二三四五六七八九](?=本目)",
             lambda m: str("〇一二三四五六七八九".index(m[0])), norm(value)))
 
-    current = normalize(text)
+    current = normalize(words)
     recent = normalize(context)
     titles = [(c, normalize(c["title"])) for c in works]
     # An ordinal in this request wins over earlier planning (e.g. discussing 3 and 4).
     explicit = re.findall(r"\d+本目", current)
+    # Explicit names and a visible timeline take precedence over stale ordinal mentions.
+    named = [c for c, t in titles if any(len(p) >= 3 and p in current for p in t.split("|"))]
+    if not explicit and len(named) == 1:
+        return video(room, named[0])
+    if not explicit and old and old["kind"] == "video" and visible(old):
+        return dict(old)
     numbers = explicit or re.findall(r"\d+本目", recent)
     priority = re.search(r"(?:先に|まず|特に).{0,12}?(\d+本目)", current)
     if len(set(explicit)) > 1 and not priority:
@@ -402,8 +415,6 @@ def _editor_request(room, old, words, context):
             if named:
                 works = named
                 break
-    elif old and old["kind"] == "video" and visible(old):
-        works = [c for c in works if c["id"] == old["id"]]
     else:
         for source in (current, recent):
             named = [c for c, t in titles if any(len(p) >= 3 and p in source for p in t.split("|"))]
@@ -421,9 +432,8 @@ def _editor_request(room, old, words, context):
 
 def operate(room, old, words, context):
     # The request can span transcript boundaries and include filler or a trailing question.
-    editor = _editor_request(room, old, words, context)
-    if editor:
-        return editor
+    if editor_request(words, context):
+        return editor_view(room, old, words, context)
     text = (
         re.sub(r"^(?:(?:えっと|じゃあ|あの|ダン|ちょっと)[、 ]*)+", "", norm(words))
         .rstrip("。?!、")
@@ -481,10 +491,6 @@ def operate(room, old, words, context):
             ]
             view["filter"] = "日時確定・連絡日の記録なし"
         return view
-    # An editor request follows the same project lookup as a video request.
-    text = re.sub(
-        r"(?:を|の)?(?:動画)?エディター?(?:で|を)?(?=開いて$|出して$|見せて$)", "動画を", text
-    )
     if re.search(r"動画|\d+本目|作品", text) and re.search(
         r"見せて$|様子(?:は|どう)?$|進捗(?:は|どう)?$|どうなった$|出して$|開いて$|どんな感じ$", text
     ):
@@ -549,6 +555,72 @@ def operate(room, old, words, context):
         return change_video(view, room, text)
 
 
+def owner_context(history):
+    return norm(" ".join(t["text"] for t in history[-20:] if t["role"] == "user"))
+
+
+def editor_url(value):
+    from urllib.parse import urlsplit
+    try:
+        return urlsplit(str(value or "")).path.rstrip("/") == "/production-workspace"
+    except ValueError:
+        return False
+
+
+async def show_editor(stage, user_id, session_id, words="", *, history=None, url=""):
+    """Publish a room-local timeline. Only the foreground editor's focus event proves delivery."""
+    from app.services.voice_stage import for_room
+    from urllib.parse import parse_qs, urlsplit
+
+    def failed(message):
+        return {"shown": False, "displayed": False, "message": message}
+
+    if not (stage and user_id and stage.user_id == user_id and stage.session_id == session_id
+            and getattr(stage, "direct_allowed", False) and getattr(stage.dialogue, "standalone_call", False)
+            and for_room(stage.room_id) is stage):
+        return failed("この通話画面でエディターを開けません。")
+    query = parse_qs(urlsplit(url).query) if url else {}
+    if query.get("room_id", [stage.room_id]) != [stage.room_id]:
+        return failed("別の部屋の作品です。")
+    old = stage.direct
+    version = stage.version
+    context = owner_context(history if history is not None else stage.dialogue.history)
+    try:
+        view = await asyncio.to_thread(editor_view, stage.room_id, old, words, context,
+                                       query.get("content_id", [""])[0])
+    except Exception as exc:
+        stage.record("editor_unavailable", error_type=type(exc).__name__)
+        return failed("編集中の作品を読み込めませんでした。")
+    if not view:
+        return failed("この通話で開ける作品に見つかりませんでした。")
+    if for_room(stage.room_id) is not stage or stage.version != version:
+        return failed("通話画面が切り替わりました。")
+    if view["kind"] == "choices":
+        present(stage, view)
+        return failed(choice_message(view))
+    if not old or old.get("id") != view["id"] or not visible(old):
+        present(stage, view)
+    else:
+        view = old
+    title = view["title"]
+    displayed = bool(visible(view))
+    return {"requested": True, "shown": displayed, "displayed": displayed, "title": title,
+            "message": title + ("のタイムラインが通話画面に出ています。" if displayed
+                                else "のタイムラインを通話画面で開いています。")}
+
+
+def present(stage, view):
+    view.update(rev=uuid.uuid4().hex, visible=False, index=0)
+    view.pop("seen", None)
+    stage._apply(view["title"], direct=view)
+
+
+def choice_message(view):
+    return "作品の番号を指定してください。" + "、".join(
+        f"{i}番 {r['label']}" for i, r in enumerate(view["rows"][:6], 1)
+    )
+
+
 async def dispatch(router, words):
     stage = router.stage
     if not stage or not getattr(router.dialogue, "standalone_call", False) or stage.user_id != router.user_id:
@@ -588,15 +660,11 @@ async def dispatch(router, words):
 
         if for_room(router.room_id) is not stage or stage.direct is not old:
             return "画面が切り替わりました。現在の内容を確認してください。"
-        v.update(rev=uuid.uuid4().hex, visible=False, index=0)
-        v.pop("seen", None)
-        stage._apply(v["title"], direct=v)
+        present(stage, v)
         if v["kind"] == "video" and (not old or old.get("id") != v["id"]):
             return v["title"] + "のタイムラインを通話画面で開きます。"
         if v.get("pending"):
             return v["pending"]["message"] + "この内容で保存しますか？"
         if v["kind"] == "choices":
-            return "作品の番号を指定してください。" + "、".join(
-                f"{i}番 {r['label']}" for i, r in enumerate(v["rows"][:6], 1)
-            )
+            return choice_message(v)
         return v.get("notice", "") + " " + summary(v)

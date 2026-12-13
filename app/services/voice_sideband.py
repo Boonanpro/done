@@ -226,6 +226,10 @@ async def execute_call(item, user_id, room_id, dialogue, record, delegation_id, 
                 context[-1]['screen_reference'] = reference
                 if item.get('name') == 'steer_job' and args.get('kind', 'update') == 'update':
                     args = {**args, 'instruction': str(args.get('instruction') or '') + reference}
+        if getattr(dialogue, 'standalone_call', False) and item.get('name') in (
+                'show_editor_on_stage', 'show_in_chat', 'open_on_pc', 'show_page_on_stage',
+                'show_external_screen', 'run_in_background', 'compare_pages_on_stage'):
+            context = dialogue  # keep the originating session id even if this room starts another call
         if item.get('name') == 'start_work' and getattr(dialogue, 'request_words', ''):
             from copy import copy
             bounded = copy(dialogue)

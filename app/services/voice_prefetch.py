@@ -246,7 +246,7 @@ class Prefetch:
         if voice_router.enabled():
             # The same choice of where the request goes that the delegation makes (voice_router.ROUTES), in the same call:
             # when the owner's finished words are these, the delegation takes this answer instead of asking again.
-            asked['route'] = {'type': 'choice', 'criteria': dict(voice_router.ROUTES), 'instructions': voice_router.ASK}
+            asked['route'] = {'type': 'choice', 'criteria': voice_router.route_options(self.dialogue), 'instructions': voice_router.ASK}
             asked['look'] = voice_router.look_question()   # does it need his screen (voice_router.looks)
         history = getattr(self.dialogue, 'history', [])
         turn = next((i for i in range(len(history)-1, -1, -1) if history[i]['role'] == 'user'), -1)

@@ -41,7 +41,7 @@ def speech_wake(microphone):
     return {}
 
 
-def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None, user_id=None, title=''):
+def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None, user_id=None, title='', standalone_call=False):
     """The Live session: the speech model's instructions with the local clock, the room's earlier conversation, and the
     Responses delegation (its tools come from voice_responses)."""
     try:
@@ -66,6 +66,16 @@ def session_config(history=None, timezone='Asia/Tokyo', files=None, room_id=None
     instructions = voice_plain.instructions() if voice_plain.enabled() else INSTRUCTIONS
     backend = delegation(room_id, user_id, title, records, settings=settings)
     from app.services import voice_router
+    if standalone_call:
+        from app.services import prompt_store
+        editor = prompt_store.sections('call/show-editor')
+        instructions += chr(10) + editor['speech']
+        backend['responses']['instructions'] += chr(10) + editor['backend']
+        backend['responses']['tools'].append({
+            'type': 'function', 'name': 'show_editor_on_stage', 'description': editor['tool'],
+            'parameters': {'type': 'object', 'properties': {'work': {'type': 'string'}},
+                           'additionalProperties': False},
+        })
     if voice_router.enabled():
         # The server answers each delegation (voice_router): Jev picks where it goes; the Responses spec stays with the
         # server for what has no fixed route ('_backend' is taken out before the session is created).
