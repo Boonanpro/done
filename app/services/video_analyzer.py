@@ -1,24 +1,5 @@
-"""
-Video analysis service using Gemini (agentic video understanding).
-
-Sends video files to Gemini for multimodal understanding
-(visual content, audio, screen operations, human movements, etc.)
-and returns a text description.
-
-2026-09-03: switched from static 1fps processing (generate_content on
-gemini-3.1-pro-preview) to *agentic* video understanding via the
-Interactions API (`processing: "agentic"`). The model navigates the
-video itself (frames / audio / transcript on demand) instead of
-ingesting every frame — up to 88% fewer tokens on long videos.
-Agentic mode is only offered on Flash-family models, hence the model
-change. Single code path by design (no length-based branching); if the
-agentic call fails we fall back to static processing on the same model.
-Requires google-genai >= 2.3.0 (Interactions API v2 schema).
-
-Supports:
-- Local file paths (upload to Gemini Files API)
-- YouTube URLs (native Gemini support, no download needed)
-- Loom URLs (download via Loom API, then upload to Gemini)
+"""Video and audio analysis. YouTube URLs use Gemini's native support.
+Use Astra for video checks. Audio-only, oversize and YouTube inputs use Gemini.
 """
 
 import asyncio
@@ -32,9 +13,12 @@ import requests
 from google import genai
 
 from app.config import settings
+from app.services.astra_media import MAX_VIDEO_BYTES
 
 logger = logging.getLogger(__name__)
 
+VIDEO_PROVIDER = "openai"
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".aac", ".flac")
 MODEL = "gemini-3.8-flash"
 # "agentic" = model-driven navigation of the video (Flash models only).
 VIDEO_PROCESSING = "agentic"
@@ -66,12 +50,14 @@ TOOL = {
                     'captions: YouTube が保存している字幕を全文そのまま返す（約30秒ごとの時刻つき）。動画は見ないので数秒で、何分の動画でも同じ。無料。'
                     '投稿者が付けた字幕か、YouTube が音声から自動で作った字幕かは結果に書く。自動の字幕は所々聞き取りを間違える。'
                     '字幕を持っているのは YouTube だけで、無い動画もある。\n'
-                    'ask: Gemini が映像と音声を実際に見て question に答える。YouTube / Loom の URL と動画ファイルに使える。'
-                    '1回ごとに料金がかかり、同じ質問でも毎回ばらつく（14分の動画の30秒の区間を4回聞いて22〜91秒・1〜12円）。'
+                    'ask: 映像と音声を実際に見て question に答える。YouTube / Loom の URL と動画・音声ファイルに使える。'
+                    '1回ごとに料金がかかる。'
                     '字幕からは分からないこと（画面の操作・表情・テロップ・編集）、字幕の無い動画、字幕の言葉を確かめたい時に。'),
     'input_schema': {'type': 'object', 'properties': {
         'action': {'type': 'string', 'enum': ['captions', 'ask']},
-        'source': {'type': 'string', 'description': 'YouTube / Loom の URL、または動画ファイル（絶対パス、添付動画の名前や /api/v1/files/… の URL）'},
+        'source': {'type': 'string', 'description': 'YouTube / Loom の URL、または動画・音声ファイル（絶対パス、添付動画の名前や /api/v1/files/… の URL）'},
+        'provider': {'type': 'string', 'enum': ['gemini', 'openai'],
+                     'description': '省略時は動画とLoomがGPT-6.3 Astra。音声のみ・512MB超・YouTube URLはGemini。YouTube URLはGemini専用。'},
         'question': {'type': 'string', 'description': 'ask の時: 動画について知りたいこと。時刻や場面を絞って具体的に書くほど答えも具体的になる'},
     }, 'required': ['action', 'source'], 'additionalProperties': False},
 }
@@ -158,8 +144,11 @@ async def tool(params: dict) -> dict:
         return {"success": False, "error": "action は captions か ask"}
     if not question:
         return {"success": False, "error": "ask には question が要る"}
-    if not settings.GOOGLE_GEMINI_API_KEY:
-        return {"success": False, "error": "GOOGLE_GEMINI_API_KEY が設定されていない"}
+    provider = params.get("provider")
+    if provider not in (None, "openai", "gemini"):
+        return {"success": False, "error": "解析先は gemini か openai を指定してください"}
+    if youtube and provider == "openai":
+        return {"success": False, "error": "YouTube の URL は Gemini で確認できます"}
     if youtube:
         look = (_analyze_youtube_sync, youtube.group(0))
     elif loom:
@@ -167,17 +156,55 @@ async def tool(params: dict) -> dict:
     else:
         path = _local_video(source)
         if not path:
-            return {"success": False, "error": f"動画が見つからない: {source}（YouTube / Loom の URL か、この PC 上の動画ファイルを渡す）"}
+            return {"success": False, "error": f"動画・音声が見つからない: {source}"}
         look = (_analyze_file_sync, path)
-    answer = ""
-    for _ in range(2):   # an empty answer is asked once more; a second empty one is reported, not hidden
-        try:
-            answer = _final_answer(await asyncio.to_thread(*look, question + ANSWER_MARKS))
-        except Exception as e:
-            return {"success": False, "error": f"Gemini が動画を見られなかった: {e}"}
+    try:
+        if youtube:
+            answer = await asyncio.to_thread(_ask_gemini, *look, question)
+        else:
+            answer = await asyncio.to_thread(*look, question, provider=provider, ask=True)
+    except Exception as exc:
+        return {"success": False, "error": f"映像・音声を確認できませんでした: {exc}"}
+    if not answer:
+        return {"success": False, "error": "Gemini が2回とも答えを返さなかった"}
+    return {"success": True, "output": answer}
+
+
+def _ask_gemini(reader, source: str, question: str) -> str:
+    for _ in range(2):
+        answer = _final_answer(reader(source, question + ANSWER_MARKS))
         if answer:
-            return {"success": True, "output": answer}
-    return {"success": False, "error": "Gemini が2回とも答えを返さなかった"}
+            return answer
+    return ""
+
+
+def provider_for(path: str, provider: Optional[str] = None) -> str:
+    if provider is not None:
+        if provider not in ("gemini", "openai"):
+            raise ValueError("解析先が不明です")
+        return provider
+    if (str(path).lower().endswith(AUDIO_EXTENSIONS) or not settings.OPENAI_API_KEY
+            or os.path.getsize(path) > MAX_VIDEO_BYTES):
+        return "gemini"
+    return VIDEO_PROVIDER
+
+
+def _analyze_file_sync(file_path: str, prompt: str, *, provider: Optional[str] = None,
+                       ask: bool = False) -> Optional[str]:
+    """Choose once before uploading. Never resend media to a different service on error."""
+    if provider_for(file_path, provider) == "openai":
+        from app.services.astra_media import read_media
+        try:
+            return read_media(file_path, prompt, audio=str(file_path).lower().endswith(AUDIO_EXTENSIONS))
+        except Exception as exc:
+            # Do not expose SDK request details or signed media URLs.
+            reason = str(exc) if type(exc) in (ValueError, RuntimeError) else getattr(exc, "code", None)
+            raise RuntimeError(f"OpenAI（{reason or type(exc).__name__}）") from None
+    if not settings.GOOGLE_GEMINI_API_KEY:
+        raise ValueError("Gemini の鍵がありません")
+    if ask:
+        return _ask_gemini(_gemini_file_sync, file_path, prompt)
+    return _gemini_file_sync(file_path, prompt)
 
 
 def _download_loom_video(video_id: str) -> str:
@@ -199,13 +226,16 @@ def _download_loom_video(video_id: str) -> str:
         raise RuntimeError("Loom API returned no URL")
 
     logger.info("Downloading Loom video: %s", video_id)
-    video_resp = requests.get(mp4_url, timeout=300, stream=True)
-    video_resp.raise_for_status()
-
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    for chunk in video_resp.iter_content(chunk_size=8192):
-        tmp.write(chunk)
-    tmp.close()
+    with requests.get(mp4_url, timeout=300, stream=True) as video_resp:
+        if not video_resp.ok:
+            raise RuntimeError(f"Loom の取得に失敗しました（{video_resp.status_code}）")
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+            try:
+                for chunk in video_resp.iter_content(chunk_size=8192):
+                    tmp.write(chunk)
+            except BaseException:
+                os.unlink(tmp.name)
+                raise
     logger.info("Loom video downloaded: %s (%d bytes)", tmp.name, os.path.getsize(tmp.name))
     return tmp.name
 
@@ -275,14 +305,24 @@ def _run_interaction(client: "genai.Client", uri: str, mime_type: Optional[str],
         return _extract_text(interaction)
 
 
-def _analyze_file_sync(file_path: str, prompt: str) -> Optional[str]:
+def _gemini_file_sync(file_path: str, prompt: str) -> Optional[str]:
     """Upload a local file to Gemini Files API and analyze (agentic)."""
-    import time
-
     client = genai.Client(api_key=settings.GOOGLE_GEMINI_API_KEY)
 
     logger.info("Uploading video to Gemini: %s", file_path)
     video_file = client.files.upload(file=file_path)
+
+    try:
+        return _read_uploaded(client, video_file, file_path, prompt)
+    finally:
+        try:
+            client.files.delete(name=video_file.name)
+        except Exception:
+            logger.warning("Temporary Gemini media will expire automatically")
+
+
+def _read_uploaded(client, video_file, file_path: str, prompt: str) -> Optional[str]:
+    import time
 
     # Large files (hundreds of MB, 1h+) can take several minutes to become ACTIVE.
     for _ in range(300):
@@ -296,40 +336,44 @@ def _analyze_file_sync(file_path: str, prompt: str) -> Optional[str]:
     else:
         raise RuntimeError(f"Video file did not become ACTIVE after 600s (state: {video_file.state.name})")
 
+    if (video_file.mime_type or "").startswith("audio/") or str(file_path).lower().endswith(AUDIO_EXTENSIONS):
+        return _extract_text(client.interactions.create(
+            model=MODEL,
+            input=[{"type": "audio", "uri": video_file.uri, "mime_type": video_file.mime_type},
+                   {"type": "text", "text": prompt}],
+        ))
     logger.info("Analyzing video with %s/%s (file: %s)", MODEL, VIDEO_PROCESSING, video_file.name)
     return _run_interaction(client, video_file.uri, video_file.mime_type, prompt, os.path.basename(file_path))
 
 
 def _analyze_youtube_sync(video_url: str, prompt: str) -> Optional[str]:
     """Analyze YouTube video by passing URL directly to Gemini (no download)."""
+    if not settings.GOOGLE_GEMINI_API_KEY:
+        raise ValueError("Gemini の鍵がありません")
     client = genai.Client(api_key=settings.GOOGLE_GEMINI_API_KEY)
 
     logger.info("Analyzing YouTube video with %s/%s: %s", MODEL, VIDEO_PROCESSING, video_url)
     return _run_interaction(client, video_url, None, prompt, video_url)
 
 
-def _analyze_loom_sync(video_id: str, prompt: str) -> Optional[str]:
-    """Download Loom video, upload to Gemini, and analyze."""
+def _analyze_loom_sync(video_id: str, prompt: str, **options) -> Optional[str]:
+    """Download once and release the temporary copy after analysis."""
     tmp_path = None
     try:
         tmp_path = _download_loom_video(video_id)
-        return _analyze_file_sync(tmp_path, prompt)
+        return _analyze_file_sync(tmp_path, prompt, **options)
     finally:
         if tmp_path and os.path.exists(tmp_path):
             os.unlink(tmp_path)
 
 
 async def analyze_video(file_path: str, prompt: str = ANALYSIS_PROMPT) -> Optional[str]:
-    """Analyze a local video file using Gemini.
+    """Analyze a local video file.
 
     Args:
         file_path: Absolute path to the video file on disk.
         prompt: Analysis prompt to send with the video.
     """
-    if not settings.GOOGLE_GEMINI_API_KEY:
-        logger.warning("GOOGLE_GEMINI_API_KEY not set, skipping video analysis")
-        return None
-
     if not os.path.exists(file_path):
         logger.error("Video file not found: %s", file_path)
         return None
@@ -352,10 +396,6 @@ async def analyze_video_url(platform: str, video_id: str, url: str, prompt: str 
         url: Original URL
         prompt: Analysis prompt
     """
-    if not settings.GOOGLE_GEMINI_API_KEY:
-        logger.warning("GOOGLE_GEMINI_API_KEY not set, skipping video analysis")
-        return None
-
     try:
         if platform == "youtube":
             result = await asyncio.to_thread(_analyze_youtube_sync, url, prompt)

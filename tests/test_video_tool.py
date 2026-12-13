@@ -62,7 +62,8 @@ async def test_ask_has_gemini_answer_that_question_about_a_url_or_an_attachment(
     asked = []
     monkeypatch.setattr(video_analyzer.settings, 'GOOGLE_GEMINI_API_KEY', 'k')
     monkeypatch.setattr(video_analyzer, '_analyze_youtube_sync', lambda url, q: asked.append((url, q)) or '答え')
-    monkeypatch.setattr(video_analyzer, '_analyze_file_sync', lambda path, q: asked.append((path, q)) or 'ファイルの答え')
+    monkeypatch.setattr(video_analyzer.settings, 'OPENAI_API_KEY', '')
+    monkeypatch.setattr(video_analyzer, '_gemini_file_sync', lambda path, q: asked.append((path, q)) or 'ファイルの答え')
     assert (await video_analyzer.tool({'action': 'ask', 'source': 'https://youtu.be/abc', 'question': '冒頭30秒の構成は'}))['output'] == '答え'
     (tmp_path / 'clip.mp4').write_bytes(b'x')
     monkeypatch.setattr(video_analyzer, 'UPLOADS_DIR', str(tmp_path))

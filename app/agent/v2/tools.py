@@ -1299,13 +1299,14 @@ STUDIO_PROBE_TOOL = {
 
 STUDIO_EVALUATE_TOOL = {
     "name": "studio_evaluate",
-    "description": """完成動画をGemini APIに送り、指定した基準で品質を評価する。
+    "description": """完成動画を指定した基準で評価する。
 各基準についてOK/NG判定とタイムスタンプ付きの具体的な指摘を返す。
 send_fileでユーザーに送る前に必ず実行し、NGがあれば修正してから送ること。""",
     "input_schema": {
         "type": "object",
         "properties": {
             "video_path": {"type": "string", "description": "評価対象の動画ファイルパス（MP4）"},
+            "provider": {"type": "string", "enum": ["gemini", "openai"], "description": "解析先。OpenAI は GPT-6.3 Astra。"},
             "criteria": {"type": "string", "description": "評価基準（例: '1. 実写映像が5箇所で使われている 2. テキストが読める大きさ 3. トランジションが滑らか'）"},
         },
         "required": ["video_path", "criteria"],
