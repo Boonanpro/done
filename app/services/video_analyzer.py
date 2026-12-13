@@ -1,24 +1,5 @@
-"""
-Video analysis service using Gemini (agentic video understanding).
-
-Sends video files to Gemini for multimodal understanding
-(visual content, audio, screen operations, human movements, etc.)
-and returns a text description.
-
-2026-09-03: switched from static 1fps processing (generate_content on
-gemini-3.1-pro-preview) to *agentic* video understanding via the
-Interactions API (`processing: "agentic"`). The model navigates the
-video itself (frames / audio / transcript on demand) instead of
-ingesting every frame — up to 88% fewer tokens on long videos.
-Agentic mode is only offered on Flash-family models, hence the model
-change. Single code path by design (no length-based branching); if the
-agentic call fails we fall back to static processing on the same model.
-Requires google-genai >= 2.3.0 (Interactions API v2 schema).
-
-Supports:
-- Local file paths (upload to Gemini Files API)
-- YouTube URLs (native Gemini support, no download needed)
-- Loom URLs (download via Loom API, then upload to Gemini)
+"""Video and audio analysis. YouTube URLs use Gemini's native support.
+Local media and downloaded Loom recordings can also use OpenAI Responses.
 """
 
 import asyncio
@@ -35,6 +16,8 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_PROVIDER = "gemini"
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".m4a", ".ogg", ".aac", ".flac")
 MODEL = "gemini-3.8-flash"
 # "agentic" = model-driven navigation of the video (Flash models only).
 VIDEO_PROCESSING = "agentic"
@@ -66,12 +49,14 @@ TOOL = {
                     'captions: YouTube が保存している字幕を全文そのまま返す（約30秒ごとの時刻つき）。動画は見ないので数秒で、何分の動画でも同じ。無料。'
                     '投稿者が付けた字幕か、YouTube が音声から自動で作った字幕かは結果に書く。自動の字幕は所々聞き取りを間違える。'
                     '字幕を持っているのは YouTube だけで、無い動画もある。\n'
-                    'ask: Gemini が映像と音声を実際に見て question に答える。YouTube / Loom の URL と動画ファイルに使える。'
-                    '1回ごとに料金がかかり、同じ質問でも毎回ばらつく（14分の動画の30秒の区間を4回聞いて22〜91秒・1〜12円）。'
+                    'ask: 映像と音声を実際に見て question に答える。YouTube / Loom の URL と動画・音声ファイルに使える。'
+                    '1回ごとに料金がかかる。'
                     '字幕からは分からないこと（画面の操作・表情・テロップ・編集）、字幕の無い動画、字幕の言葉を確かめたい時に。'),
     'input_schema': {'type': 'object', 'properties': {
         'action': {'type': 'string', 'enum': ['captions', 'ask']},
-        'source': {'type': 'string', 'description': 'YouTube / Loom の URL、または動画ファイル（絶対パス、添付動画の名前や /api/v1/files/… の URL）'},
+        'source': {'type': 'string', 'description': 'YouTube / Loom の URL、または動画・音声ファイル（絶対パス、添付動画の名前や /api/v1/files/… の URL）'},
+        'provider': {'type': 'string', 'enum': ['gemini', 'openai'],
+                     'description': 'ask の解析先。YouTube の URL は Gemini のみ。OpenAI は GPT-6.3 Astra。'},
         'question': {'type': 'string', 'description': 'ask の時: 動画について知りたいこと。時刻や場面を絞って具体的に書くほど答えも具体的になる'},
     }, 'required': ['action', 'source'], 'additionalProperties': False},
 }
@@ -158,6 +143,29 @@ async def tool(params: dict) -> dict:
         return {"success": False, "error": "action は captions か ask"}
     if not question:
         return {"success": False, "error": "ask には question が要る"}
+    provider = params.get("provider", DEFAULT_PROVIDER)
+    if provider not in ("openai", "gemini"):
+        return {"success": False, "error": "解析先は gemini か openai を指定してください"}
+    if provider == "openai":
+        if youtube:
+            return {"success": False, "error": "YouTube の URL は Gemini で確認できます"}
+        from app.services.astra_media import read_media
+        path = None
+        try:
+            path = (await asyncio.to_thread(_download_loom_video, loom.group(1))
+                                      if loom else _local_video(source))
+            if not path:
+                return {"success": False, "error": "動画・音声が見つからない"}
+            answer = await asyncio.to_thread(read_media, path, question,
+                                             audio=path.lower().endswith(AUDIO_EXTENSIONS))
+            return {"success": True, "output": answer}
+        except Exception as exc:
+            # SDK exceptions may contain request details. Never return credentials.
+            reason = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else getattr(exc, "code", None)
+            return {"success": False, "error": f"OpenAI で確認できませんでした（{reason or type(exc).__name__}）"}
+        finally:
+            if loom and path and os.path.isfile(path):
+                os.unlink(path)
     if not settings.GOOGLE_GEMINI_API_KEY:
         return {"success": False, "error": "GOOGLE_GEMINI_API_KEY が設定されていない"}
     if youtube:
@@ -277,12 +285,22 @@ def _run_interaction(client: "genai.Client", uri: str, mime_type: Optional[str],
 
 def _analyze_file_sync(file_path: str, prompt: str) -> Optional[str]:
     """Upload a local file to Gemini Files API and analyze (agentic)."""
-    import time
-
     client = genai.Client(api_key=settings.GOOGLE_GEMINI_API_KEY)
 
     logger.info("Uploading video to Gemini: %s", file_path)
     video_file = client.files.upload(file=file_path)
+
+    try:
+        return _read_uploaded(client, video_file, file_path, prompt)
+    finally:
+        try:
+            client.files.delete(name=video_file.name)
+        except Exception:
+            logger.warning("Temporary Gemini media will expire automatically")
+
+
+def _read_uploaded(client, video_file, file_path: str, prompt: str) -> Optional[str]:
+    import time
 
     # Large files (hundreds of MB, 1h+) can take several minutes to become ACTIVE.
     for _ in range(300):
@@ -296,6 +314,12 @@ def _analyze_file_sync(file_path: str, prompt: str) -> Optional[str]:
     else:
         raise RuntimeError(f"Video file did not become ACTIVE after 600s (state: {video_file.state.name})")
 
+    if (video_file.mime_type or "").startswith("audio/") or file_path.lower().endswith(AUDIO_EXTENSIONS):
+        return _extract_text(client.interactions.create(
+            model=MODEL,
+            input=[{"type": "audio", "uri": video_file.uri, "mime_type": video_file.mime_type},
+                   {"type": "text", "text": prompt}],
+        ))
     logger.info("Analyzing video with %s/%s (file: %s)", MODEL, VIDEO_PROCESSING, video_file.name)
     return _run_interaction(client, video_file.uri, video_file.mime_type, prompt, os.path.basename(file_path))
 
