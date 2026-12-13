@@ -197,6 +197,7 @@ class CallFocus(BaseModel):
     visible: bool
 
 
+@router.post('/live/backend/stage/{room_id}/focus')
 @router.post('/stage/{room_id}/focus')
 async def call_focus(room_id: str, request: Request, body: CallFocus):
     from app.services import voice_stage, call_direct
@@ -205,6 +206,22 @@ async def call_focus(room_id: str, request: Request, body: CallFocus):
     if not stage or stage.user_id != user.user_id or not getattr(stage, 'direct_allowed', False):
         raise HTTPException(403, 'この通話は終了しています。')
     return call_direct.focus(stage, body.model_dump())
+
+
+class CallMapView(BaseModel):
+    session_id: str = Field(min_length=1, max_length=100)
+    version: int = Field(ge=0)
+    opened: bool
+
+
+@router.post('/live/backend/stage/{room_id}/flow')
+async def call_map_view(room_id: str, request: Request, body: CallMapView):
+    from app.services import voice_stage, call_flow
+    user = _get_user(request)
+    stage = voice_stage.for_room(room_id)
+    if not call_flow.active(stage, user.user_id, body.session_id):
+        raise HTTPException(403, 'この通話を確認できません。')
+    return {'accepted': call_flow.set_open(stage, body.opened, body.version)}
 
 
 class StageViewport(BaseModel):

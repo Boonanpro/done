@@ -1,5 +1,5 @@
 /* Keep the real call control above the editor, even while the frame loads. */
-body:has([data-direct="video"]) .hangup {
+body:has([data-call-editor]) .hangup {
   position: fixed;
   z-index: 50;
   top: 4px;
@@ -10,7 +10,7 @@ body:has([data-direct="video"]) .hangup {
   justify-content: center;
 }
 
-body:has([data-direct="video"]) .hangup span {
+body:has([data-call-editor]) .hangup span {
   position: absolute;
   width: 1px;
   height: 1px;
