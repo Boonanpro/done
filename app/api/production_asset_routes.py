@@ -1219,6 +1219,37 @@ def _focus_chain(video_in: str, idx: int | str, x: int, y: int, w: int, h: int,
     return filt, out
 
 
+def _box_chain(video_in: str, idx: int | str, x: int, y: int, w: int, h: int,
+               frame_w: int, frame_h: int, start: float, end: float, style: str,
+               clip: dict[str, Any]) -> tuple[str, str]:
+    """frame = 範囲の外側に色の線（太さ effect_strength、1080の高さの画素・既定4）、
+    solid = 範囲を色で塗る。色は effect_color（frame 既定 #ffe14d・solid 既定 #000000）、
+    不透明度 effect_opacity。画面の drawRegionEffect と同じ決まり。"""
+    out = f"vbox{idx}"
+    en = f"enable='between(t\\,{start:.3f}\\,{end:.3f})'"
+    color = str(clip.get("effect_color") or "").strip()
+    if not re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})", color):
+        color = "#ffe14d" if style == "frame" else "#000000"
+    if len(color) == 4:
+        color = "#" + "".join(ch * 2 for ch in color[1:])
+    try:
+        op = float(clip.get("effect_opacity")) if clip.get("effect_opacity") is not None else 1.0
+    except (TypeError, ValueError):
+        op = 1.0
+    op = max(0.0, min(1.0, op))
+    col = f"0x{color[1:]}@{op:.3f}"
+    if style == "solid":
+        return f"[{video_in}]drawbox=x={x}:y={y}:w={w}:h={h}:color={col}:t=fill:{en}[{out}]", out
+    try:
+        th_raw = float(clip.get("effect_strength") or 4)
+    except (TypeError, ValueError):
+        th_raw = 4.0
+    th = max(1, round(max(1.0, min(24.0, th_raw)) * frame_h / 1080))
+    bx, by = x - th, y - th
+    bw, bh = w + 2 * th, h + 2 * th
+    return f"[{video_in}]drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={col}:t={th}:{en}[{out}]", out
+
+
 def _kf_expr(keys: list[tuple[float, float]], scale: int, maxv: int, tvar: str = "t") -> str:
     """Piecewise-linear ffmpeg expression over time variable `tvar` (t for overlay/crop,
     T for geq) from (abs_time, normalized_value) keyframes. Ends clamp to first/last key.
@@ -2699,6 +2730,13 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
         # 注目演出（マーカー/スポットライト/ズーム）: 静的矩形で適用（プレビュー同等）。
         # キーフレームは v1 では基準矩形にフォールバック。
         style_s = str(spec.get("style") or "").lower()
+        if style_s in ("frame", "solid"):
+            # 枠（強調の線）と塗り: 画面（region-effect.ts）と同じ形で描く。以前はここに来ず
+            # ぼかしとして書き出され、画面で見た赤い枠・下線が書き出しでぼけていた（2026-12-13）
+            filt, video_out = _box_chain(video_out, bi, x, y, w, h, output_width, output_height,
+                                         start, end, style_s, eclip or {})
+            filters.append(filt)
+            return
         if style_s in ("marker", "spotlight", "zoom"):
             filt, video_out = _focus_chain(
                 video_out, bi, x, y, w, h, output_width, output_height, start, end,
