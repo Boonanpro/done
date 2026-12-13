@@ -286,7 +286,8 @@ def tool_definitions() -> list[types.Tool]:
         _tool("validate_draft", "ドラフト全体を検証して問題リストを返す。作業の締めに必ず実行し、空になるまで直すこと。", {}),
         _tool("watch_video", "指定範囲の映像を『動画として』視聴する（動き・テンポ・話し方・音声込み。静止画のrender_frameでは分からないもの用）。"
               "questionに知りたいことを書くと視聴結果を答える。1回1〜2分かかるので範囲は要点に絞る（最大120秒）。",
-              {"t0": _NUM, "t1": _NUM, "question": _STR}, ["t0", "t1"]),
+              {"t0": _NUM, "t1": _NUM, "question": _STR,
+               "provider": {"type": "string", "enum": ["gemini", "openai"]}}, ["t0", "t1"]),
         # ---- layers: region effects, generic clip edits, layering, speech, captions ----
         _tool("editor_state", "ユーザーが開いているエディタの『今』（開いているコンテンツ・再生位置・選択中クリップ）。"
               "『ここ』『このクリップ』『いま見ているところ』はこれで解決する。作業開始時に必ず一度読む。", {}),
@@ -352,9 +353,10 @@ def tool_definitions() -> list[types.Tool]:
                "styles": {"type": "object", "description": "強調の種類ごとの見た目 {key:{font,color,fontSize,…}, neg:{…}}"},
                "max_chars": _NUM, "max_lines": _NUM,
                "replace": {"type": "boolean"}, "words": {"type":"array","items":{"type":"array"}}}, ["segments"]),
-        _tool("watch_render", "指定範囲を『合成後の完成映像として』書き出してGeminiに視聴させる（ぼかし・枠・字幕・重ね全部込み、音声込み）。"
+        _tool("watch_render", "指定範囲を『合成後の完成映像として』書き出して確認する（ぼかし・枠・字幕・重ね全部込み、音声込み）。"
               "watch_videoは素材だけを見るが、こちらは視聴者が見るものそのもの。仕上がり検品に使う。1分の範囲で約1〜2分。",
-              {"t0": _NUM, "t1": _NUM, "question": _STR}, ["t0", "t1"]),
+              {"t0": _NUM, "t1": _NUM, "question": _STR,
+               "provider": {"type": "string", "enum": ["gemini", "openai"]}}, ["t0", "t1"]),
     ]
 
 
@@ -705,10 +707,10 @@ async def _dispatch(name: str, a: dict) -> list:
 
     if name == "watch_video":
         return _ok(_watch_video(seq, assets, float(a["t0"]), float(a["t1"]),
-                                str(a.get("question") or "")))
+                                str(a.get("question") or ""), provider=a.get("provider")))
 
     if name == "watch_render":
-        return _ok(_watch_render(seq, float(a["t0"]), float(a["t1"]), str(a.get("question") or "")))
+        return _ok(_watch_render(seq, float(a["t0"]), float(a["t1"]), str(a.get("question") or ""), provider=a.get("provider")))
 
     if name == "editor_state":
         return _ok(_editor_state(seq, assets))
@@ -1389,9 +1391,9 @@ def _auto_captions(draft: dict, seq: dict, assets: dict, segments: list, style: 
     return out
 
 
-def _watch_render(seq: dict, t0: float, t1: float, question: str) -> dict:
+def _watch_render(seq: dict, t0: float, t1: float, question: str, provider: str | None = None) -> dict:
     """Export [t0,t1] of the DRAFT with the preview-parity native compositor (blur, frames,
-    captions, overlays, audio) and let Gemini watch the result — the viewer's truth."""
+    captions, overlays, audio) and check the result — the viewer's truth."""
     if t1 <= t0:
         return {"ok": False, "error": "t1 must be > t0"}
     if t1 - t0 > 120:
@@ -1418,16 +1420,16 @@ def _watch_render(seq: dict, t0: float, t1: float, question: str) -> dict:
               f"時刻はこの切り出し内の相対秒で述べてください。\n\n"
               + (question or "字幕と発話のタイミングのずれ、隠すべき情報（ナンバー・番号・社名）の露出、"
                              "音の切れ・不自然な繋ぎ、絵と話の食い違いを、時刻つきで列挙してください。問題が無ければ無いと言ってください。"))
-    text = _analyze_file_sync(str(path), prompt)
+    text = _analyze_file_sync(str(path), prompt, provider=provider)
     if not text:
-        return {"ok": False, "error": "Gemini returned empty response"}
+        return {"ok": False, "error": "動画の確認結果が空でした"}
     return {"ok": True, "t0": t0, "t1": t1, "answer": text, "file": str(path),
             "note": "answer内の時刻は範囲先頭からの相対秒"}
 
 
-def _watch_video(seq: dict, assets: dict, t0: float, t1: float, question: str) -> dict:
-    """Gemini's eyes on the timeline: cut the base-lane footage for [t0,t1] into a
-    small 640p mp4 (original audio included) and have Gemini watch it. This is the
+def _watch_video(seq: dict, assets: dict, t0: float, t1: float, question: str, provider: str | None = None) -> dict:
+    """Cut the base-lane footage for [t0,t1] into a
+    small 640p mp4 (original audio included) and review it. This is the
     agent's only way to perceive MOTION and SOUND — render_frame only shows stills."""
     if t1 <= t0:
         return {"ok": False, "error": "t1 must be > t0"}
@@ -1485,9 +1487,9 @@ def _watch_video(seq: dict, assets: dict, t0: float, t1: float, question: str) -
             f"時刻に言及する時はこの切り出し内の相対秒で述べてください。\n\n"
             + (question or "この映像の内容（動き・話し方・音声・テンポ）を簡潔に説明してください。")
         )
-        text = _analyze_file_sync(str(clip_path), prompt)
+        text = _analyze_file_sync(str(clip_path), prompt, provider=provider)
         if not text:
-            return {"ok": False, "error": "Gemini returned empty response"}
+            return {"ok": False, "error": "動画の確認結果が空でした"}
         return {"ok": True, "t0": t0, "t1": t1, "answer": text,
                 "note": "answer内の時刻は範囲先頭からの相対秒"}
     except subprocess.TimeoutExpired:

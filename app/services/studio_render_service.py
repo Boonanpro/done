@@ -242,7 +242,7 @@ class StudioRenderService:
         prompt = f"この動画を以下の基準で評価してください。各基準について「OK」「NG」を判定し、NGの場合は具体的にどのタイムスタンプで何が問題かを指摘してください。\n\n評価基準:\n{criteria}"
         result = await video_analyzer.tool({
             "action": "ask", "source": os.path.abspath(video_path), "question": prompt,
-            "provider": provider if provider is not None else video_analyzer.DEFAULT_PROVIDER,
+            "provider": provider,
         })
         if not result["success"]:
             return result
