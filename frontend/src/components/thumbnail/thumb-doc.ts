@@ -29,6 +29,7 @@ export type ThumbImagePart = ThumbBase & {
 };
 
 export type ThumbTextPart = ThumbBase & {
+  colorSpans?: { s: number; e: number; color?: string; scale?: number }[];
   type: 'text';
   text: string;          // 改行で複数行
   x: number;             // 1行目の左端

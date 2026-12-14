@@ -205,7 +205,7 @@ function EditableCaption({ cap, style, edit }: { cap: RenderCaption; style: CSSP
     const caret = pendingCaret.current;
     pendingCaret.current = null;
     const selection = caret == null ? offsets(el) : [caret, caret];
-    const children: Node[] = textRuns(cap.text, cap.design?.colorSpans).map(run => {
+    const children: Node[] = textRuns(cap.text, cap.design?.colorSpans ?? []).map(run => {
       if (!run.style) return document.createTextNode(run.text);
       const span = document.createElement('span');
       span.textContent = run.text;

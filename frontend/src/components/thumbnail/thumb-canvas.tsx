@@ -34,13 +34,13 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
   // 外の縁（二重の縁の外側。11/20 中村さんのサムネ「白と黒の二重の縁」）。内の縁より太い時だけ見える
   const ow = Math.max(0, p.outline_width || 0);
   const pad = Math.max(sw, ow);
-  const key = `${p.text}|${p.font}|${p.size}|${p.letter_spacing}|${lh}`;
+  const key = `${p.text}|${p.font}|${p.size}|${p.letter_spacing}|${lh}|${JSON.stringify(p.colorSpans)}`;
   // 文字の幅（背景の札の大きさと、選んだ時の枠に使う）。書体が読み終わった時にも測り直す
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measure = () => {
-      const spans = Array.from(el.querySelectorAll('tspan'));
+      const spans = Array.from(el.querySelectorAll<SVGTSpanElement>(':scope > tspan'));
       const ws = spans.map((s) => { try { return s.getComputedTextLength(); } catch { return 0; } });
       setWidths((prev) => (prev && prev.length === ws.length && prev.every((v, i) => Math.abs(v - ws[i]) < 0.01) ? prev : ws));
       try {
@@ -64,6 +64,29 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
     return () => { stop = true; document.fonts?.removeEventListener?.('loadingdone', onFonts); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, p.x, p.y, pad, p.id, p.bg?.left, p.bg?.right, p.bg?.top, p.bg?.bottom]);
+
+  // Keep each line positioned as a unit. Nested runs inherit the outer stroke,
+  // and the second outline uses the exact same advances as the foreground.
+  function renderLines(outline: boolean) {
+    let offset = 0;
+    return ls.map((line, i) => {
+      const start = offset;
+      offset += line.length + 1;
+      const runs: ReactNode[] = [];
+      let cursor = 0;
+      for (const span of p.colorSpans ?? []) {
+        const s = Math.max(cursor, span.s - start);
+        const e = Math.min(line.length, span.e - start);
+        if (s >= e) continue;
+        if (cursor < s) runs.push(line.slice(cursor, s));
+        runs.push(<tspan key={s} fill={outline ? undefined : span.color}
+          fontSize={span.scale == null ? undefined : p.size * span.scale}>{line.slice(s, e)}</tspan>);
+        cursor = e;
+      }
+      if (cursor < line.length) runs.push(line.slice(cursor));
+      return <tspan key={i} x={p.x} y={p.y + i * lh}>{line ? runs : ' '}</tspan>;
+    });
+  }
 
   const shadow = p.shadow;
   const filterId = shadow ? `ts_${p.id}` : undefined;
@@ -111,9 +134,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
           filter={filterId ? `url(#${filterId})` : undefined}
           style={{ letterSpacing: `${p.letter_spacing || 0}px`, fontKerning: 'none', whiteSpace: 'pre', userSelect: 'none' }}
         >
-          {ls.map((t, i) => (
-            <tspan key={i} x={p.x} y={p.y + i * lh}>{t || ' '}</tspan>
-          ))}
+          {renderLines(true)}
         </text>
       ) : null}
       <text
@@ -132,9 +153,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
         filter={filterId && ow <= 0 ? `url(#${filterId})` : undefined}
         style={{ letterSpacing: `${p.letter_spacing || 0}px`, fontKerning: 'none', whiteSpace: 'pre', userSelect: 'none' }}
       >
-        {ls.map((t, i) => (
-          <tspan key={i} x={p.x} y={p.y + i * lh}>{t || ' '}</tspan>
-        ))}
+        {renderLines(false)}
       </text>
     </g>
   );

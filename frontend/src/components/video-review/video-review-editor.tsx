@@ -68,7 +68,7 @@ import { MotionPanel } from './motion-panel';
 import { isOneForm, motionAt, setKeyAt, sortedKeys, type MotionKey } from './placement';
 import { AdobeFontChoices } from './adobe-font-choices';
 import { isRetiredFont } from './adobe-fonts';
-import { CaptionEditContext, moveWordStyles, styleWords, type WordLook, type WordRange } from './caption-word-edit';
+import { CaptionEditContext, moveWordStyles, styleWords, WordSelection, type WordLook, type WordRange } from './caption-word-edit';
 import { CaptionLayer, type RenderCaption } from './caption-layer';
 import { applyOwnStep, rebaseSequence, type HistSnapshot, type HistStep } from './undo-history';
 import { retimeCaptionCuts } from './caption-cut-timing';
@@ -3766,7 +3766,7 @@ export function VideoReviewEditor({
   useEffect(() => {
     if (!inlineCaption && !activeWords) return;
     const outside = (event: PointerEvent) => {
-      if ((event.target as Element)?.closest('[data-caption-design], [contenteditable], textarea[placeholder="テロップ本文"]')) return;
+      if ((event.target as Element)?.closest('[data-clip-inspector], [contenteditable]')) return;
       setInlineCaption(null);
       setWordSelection(null);
     };
@@ -3791,9 +3791,9 @@ export function VideoReviewEditor({
   function setCaptionLetters(patch: WordLook, whole: Partial<CaptionStyle> = patch) {
     if (!selectedSequenceClip) return;
     if (activeWords) {
-      const style = selectedSequenceClip.style || {};
-      updateSequenceClip(selectedSequenceClip.id, { style: { ...style,
-        colorSpans: styleWords(style.colorSpans, activeWords, patch) } });
+      updateSequenceClips(new Set([selectedSequenceClip.id]), clip => ({
+        style: { ...clip.style, colorSpans: styleWords(clip.style?.colorSpans, activeWords, patch) },
+      }));
       return;
     }
     // Keep unrelated emphasis and each selected caption's own base design.
@@ -6601,7 +6601,7 @@ export function VideoReviewEditor({
               {stageNode}
             </div>
             {showInspector && !compact ? (
-            <aside className="flex w-[360px] shrink-0 flex-col overflow-y-auto border-l border-border bg-background" aria-label="選んだ物の調整">
+            <aside data-clip-inspector className="flex w-[360px] shrink-0 flex-col overflow-y-auto border-l border-border bg-background" aria-label="選んだ物の調整">
               <div className={sidePanelTop || pendingAnnotation ? 'p-3' : 'hidden'}>
                 {sidePanelTop}
                 {pendingAnnotation ? (
@@ -7224,6 +7224,8 @@ export function VideoReviewEditor({
                         onChange={e => editCaptionText(e.target.value)}
                         onFocus={e => { setInlineCaption(null); selectWords(e.currentTarget); }}
                         onSelect={e => selectWords(e.currentTarget)}
+                        onPointerUp={e => selectWords(e.currentTarget)}
+                        onKeyUp={e => selectWords(e.currentTarget)}
                         onBlur={e => {
                           if ((e.relatedTarget as Element | null)?.closest('[data-caption-design]')) {
                             setWordSelection({ id: selectedSequenceClip.id, s: e.currentTarget.selectionStart, e: e.currentTarget.selectionEnd });
@@ -7378,6 +7380,7 @@ export function VideoReviewEditor({
                                 影
                               </label>
                             </div>
+                            {activeWords && <WordSelection text={selectedSequenceClip.text || ''} range={activeWords} clear={exitCaptionEdit} />}
                             <div className="grid grid-cols-2 gap-2">
                               <label className="flex items-center gap-2 text-xs">
                                 文字色
