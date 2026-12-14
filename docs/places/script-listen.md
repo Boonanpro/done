@@ -9,9 +9,9 @@ speak: |
   - 台本室。台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
-fingerprint: 767c6ec4abbf1bd2
+fingerprint: 11e17c0a751ea377
 described: b8811d9ad783928f
-last_review: "2026-12-14 説明は変えない: 表紙を読み込む間にも動画の高さを確保する。再生前の表示は記載済み。"
+last_review: "2026-12-14 説明は変えない: サムネイルの中央からも再生できるよう、動画の長さは事前に読み込む。"
 ---
 # 台本室（台本を聞いて直す画面）
 
@@ -52,5 +52,5 @@ last_review: "2026-12-14 説明は変えない: 表紙を読み込む間にも�
 - ボタンの字: 「開く」、「やめる」
 - 見出し: 「台本室」
 
-<!-- place_map:files {"app/api/script_listen_screen.py": "d50e4cd674", "app/services/script_listen.py": "068b22706a", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "70210e3532", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "d6a7946599", "frontend/src/lib/script-listen-api.ts": "9f3930ed62"} -->
+<!-- place_map:files {"app/api/script_listen_screen.py": "d50e4cd674", "app/services/script_listen.py": "068b22706a", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "49d2226335", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "d6a7946599", "frontend/src/lib/script-listen-api.ts": "9f3930ed62"} -->
 <!-- place_map:auto:end -->

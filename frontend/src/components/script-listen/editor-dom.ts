@@ -96,7 +96,7 @@ export function buildHtml(units: ListenUnit[], cast: { name: string; label?: str
       // Reserve the frame even before its image arrives. Let the actual media refine the ratio.
       const ratio = u.posterRatio && Number.isFinite(u.posterRatio) ? `aspect-ratio:auto ${u.posterRatio};` : '';
       const media = u.video
-        ? `<video src="${esc(u.video)}" poster="${esc(u.src)}" controls playsinline preload="none" data-video class="block w-full rounded-md bg-black ${frame}" style="${ratio}max-height:80vh"></video>`
+        ? `<video src="${esc(u.video)}" poster="${esc(u.src)}" controls playsinline preload="metadata" data-video class="block w-full rounded-md bg-black ${frame}" style="${ratio}max-height:80vh"></video>`
         : `<img src="${esc(u.src)}" alt="${inScript ? '画像' : 'サムネ'}" referrerpolicy="no-referrer" draggable="false" class="block w-full rounded-md ${frame}${thumb ? ' cursor-pointer' : ''}"${thumb ? ` data-thumb-img="${u.thumb_order}"` : ''}>`;
       const vw = u.video ? 'w-full ' : 'w-fit ';
       out.push(`<div data-skip data-img="${esc(u.id || '')}"${u.para != null ? ` data-img-para="${u.para}"` : ''} contenteditable="false"${sug ? ` data-sug="${esc(sug)}"` : ''} class="group relative my-2 ${vw}${w}">${sug ? tag : ''}${media}${sug ? '' : tag}${thumb}</div>`);
