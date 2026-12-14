@@ -53,7 +53,7 @@ def test_windowed_export_matches_single_pass_frame_for_frame(room, tmp_path, mon
     monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
     monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1.0)
     windows = r._export_windows(seq, room)
-    assert windows == [(0.0, 1.4333), (1.4333, 2.5), (2.5, 3.0)]   # never inside the overlay (1.13-1.3)
+    assert windows == [(0.0, 43 / FPS), (43 / FPS, 2.5), (2.5, 3.0)]   # never inside the overlay (1.13-1.3)
     (tmp_path / 'w').mkdir(); (tmp_path / 's').mkdir()
     chunked = r._render_sequence_job('room', 'w', 'c', room, tmp_path / 'w')
     monkeypatch.setenv('DAN_EXPORT_SINGLE_PASS', '1')
@@ -163,3 +163,25 @@ def test_whole_caption_in_later_window_uses_original_word_clock():
     assert local['_caption_sample'] == [62, 65]
     assert local['_caption_at'] == 2
     assert local['words'] == clip['words']
+
+
+def test_export_gap_overlap_and_empty_window(room, tmp_path, monkeypatch):
+    """No closing up the gap, promoting the overlay to base, or counting overlapping frames twice."""
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (64, 36))
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 0.4)
+    room['no_register'] = True
+    seq = room['timeline']['sequence']
+    def clip(a, b, src):
+        return dict(asset_id='v', id=str(a), timeline_start=a/FPS, timeline_end=b/FPS,
+                    source_start=src/FPS, source_end=(src+b-a)/FPS)
+    seq['tracks'][0]['clips'] = [clip(0, 12, 0), clip(13, 22, 13), clip(55, 90, 55), clip(65, 71, 5)]
+    assert len(r._export_windows(seq, room)) >= 4
+    result = r._render_sequence_job('room', 'holes', 'c', room, tmp_path)
+    actual = _frames(Path(result['output_path']))
+    expected = _frames(tmp_path / 'room' / 'src.mp4')[:90].copy()
+    expected[12] = expected[22:55] = 0
+    expected[65:71] = expected[5:11]
+    assert len(actual) == 90
+    assert np.abs(actual[:, 21:] - expected[:, 21:]).mean((1, 2)).max() < 2
+    assert np.flatnonzero(actual[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(34, 39))

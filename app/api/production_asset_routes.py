@@ -1309,8 +1309,14 @@ def _blur_chain_kf_sized(video_in: str, idx: int, kf: list[tuple[float, float, f
     filt = (
         f"[{video_in}]split[{base}][{full}];"
         f"[{full}]trim=start={s0:.4f}:end={s0 + span:.4f},setpts=PTS-STARTPTS,{proc}[{blurred}];"
-        f"color=c=black:s={frame_w}x{frame_h}:r={fps_filter}:d={span:.4f},format=gray,"
-        f"geq=lum='255*between(X\\,{x0}\\,{x1})*between(Y\\,{y0}\\,{y1})'[{mask}];"
+        # The rectangle is the intersection of two intervals. Evaluate each
+        # edge once per column/row instead of repeating the keyframe tree for
+        # every pixel. Nearest expansion and min preserve the binary mask.
+        f"color=black:s={frame_w}x2:r={fps_filter}:d={span:.4f},format=gray,"
+        f"geq=lum='255*between(X\\,{x0}\\,{x1})',scale={frame_w}:{frame_h}:flags=neighbor[{mask}x];"
+        f"color=black:s=2x{frame_h}:r={fps_filter}:d={span:.4f},format=gray,"
+        f"geq=lum='255*between(Y\\,{y0}\\,{y1})',scale={frame_w}:{frame_h}:flags=neighbor[{mask}y];"
+        f"[{mask}x][{mask}y]blend=all_mode=darken,format=gray[{mask}];"
         f"[{blurred}][{mask}]alphamerge,setpts=PTS+{s0:.4f}/TB[{bm}];"
         f"[{base}][{bm}]overlay=0:0:enable='gte(t\\,{start:.3f})*lt(t\\,{end:.3f})':eof_action=pass[{out}]"
     )
@@ -2153,35 +2159,48 @@ _EXPORT_WINDOW_SEC = 12.0
 
 def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> list[tuple[float, float]]:
     tracks = [t for t in sequence.get("tracks", []) if isinstance(t, dict)]
-    base, _ = _sequence_z_items(sequence)
+    base, layers = _sequence_z_items(sequence)
     if not base:
         return [(0.0, 0.0)]
-    end = float(base[-1]["timeline_end"])
+    end = max(float(c["timeline_end"]) for c in base)
     single = [(0.0, end)]
     fps = _sequence_frame_rate(sequence)
     if os.environ.get("DAN_EXPORT_SINGLE_PASS"):
         return single
-    if sum(len(t.get("clips") or []) for t in tracks) < _EXPORT_CHUNK_MIN_CLIPS and end <= 120:
+    starts = [_frame_index(float(c.get("timeline_start") or 0), fps) for c in base]
+    ends = [_frame_index(float(c["timeline_end"]), fps) for c in base]
+    continuous = starts == [0, *ends[:-1]] and all(a < b for a, b in zip(starts, ends))
+    if continuous and sum(len(t.get("clips") or []) for t in tracks) < _EXPORT_CHUNK_MIN_CLIPS and end <= 120:
         return single
-    # The base concat is continuous in frames (editor times may differ by a few ms).
-    at = 0
-    cuts = []
-    for clip in base:
-        start = float(clip.get("timeline_start") or 0)
-        if _frame_index(start, fps) != at:
-            return single
-        cuts.append(start)
-        at = _frame_index(float(clip["timeline_end"]), fps)
+    # Find a cut near the target, snapping the *shared* audio/video boundary
+    # to a frame. A discontinuous spine is conformed on a private video copy.
     import bisect
+    end_frame = _frame_index(end, fps)
+    step = max(1, round(_EXPORT_WINDOW_SEC * fps))
+    # Dense clusters of tracked masks need smaller graphs. Bound the number
+    # of new sources too, without splitting a stack of simultaneous layers.
+    cuts = starts
+    fx = sorted(_frame_index(float(c.get("timeline_start") or 0), fps)
+                for kind, c in layers if kind == "fx")
+    sources = sorted(starts + [_frame_index(float(c.get("timeline_start") or 0), fps)
+                               for _, c in layers])
     windows = []
-    start = 0.0
-    while end - start > _EXPORT_WINDOW_SEC * 1.25:
-        target = start + _EXPORT_WINDOW_SEC
+    start = 0
+    while start < end_frame:
+        target = start + step
         i = bisect.bisect_left(cuts, target)
-        stop = cuts[i] if i < len(cuts) and cuts[i] <= target + _EXPORT_WINDOW_SEC / 2 else round(target * fps) / fps
-        windows.append((start, stop))
+        if end_frame - start <= step * 1.25:
+            stop = end_frame
+        elif i < len(cuts) and cuts[i] <= target + step // 2 and cuts[i] < end_frame:
+            stop = cuts[i]
+        else:
+            stop = target
+        for events, budget in ((fx, 12), (sources, 64)):
+            j = bisect.bisect_left(events, start) + budget
+            if j < len(events):
+                stop = min(stop, max(start + 1, events[j]))
+        windows.append((start / fps, stop / fps))
         start = stop
-    windows.append((start, end))
     return windows
 
 
@@ -2358,10 +2377,57 @@ def _render_audio_window(room_id: str, sequence: dict[str, Any], w0: float, w1: 
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+_VT_H264 = ("-c:v", "h264_videotoolbox", "-allow_sw", "0", "-q:v", "65",
+            "-profile:v", "high", "-bf", "0")
+_CPU_H264 = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "22")
+_EXPORT_STALL_SECONDS = 180
+
+
+def _run_picture_export(cmd: list[str], output: Path, flags: int, timeout: float) -> None:
+    """Drain stderr even on large graphs and stop only this child if output stalls."""
+    started = changed = time.monotonic()
+    size = 0
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          text=True, creationflags=flags) as proc:
+        try:
+            while True:
+                try:
+                    _, err = proc.communicate(timeout=10)
+                    break
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    current = output.stat().st_size if output.exists() else 0
+                    if current > size:
+                        changed, size = now, current
+                    if now - changed >= _EXPORT_STALL_SECONDS or now - started >= timeout:
+                        proc.kill()
+                        _, err = proc.communicate()
+                        raise subprocess.TimeoutExpired(cmd, now - started, stderr=err)
+            if proc.returncode:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, stderr=err)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _use_videotoolbox(width: int, height: int) -> bool:
+    if sys.platform != "darwin" or min(width, height) < 128:
+        return False
+    # An installed encoder can still lack a hardware session on this host.
+    try:
+        result = subprocess.run([_ffmpeg(), "-v", "error", "-f", "lavfi", "-i",
+                                 f"color=s={width}x{height}:r=30", "-frames:v", "2",
+                                 *_VT_H264, "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                                capture_output=True, timeout=15)
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                              out_path: Path, windows: list[tuple[float, float]]) -> tuple[int, int, int] | None:
     from concurrent.futures import ThreadPoolExecutor
-    from app.services.sequence_window import trim_sequence
+    from app.services.sequence_window import continuous_base, trim_sequence
     timeline = instruction.get("timeline") if isinstance(instruction.get("timeline"), dict) else {}
     sequence = timeline["sequence"]
     assets = _assets_by_id(room_id)
@@ -2371,6 +2437,10 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
     _append_job_event(room_id, job_id, {"type": "status", "text": f"{len(windows)}区間に分けて書き出しています…"})
 
     fps = _sequence_frame_rate(sequence)
+
+    picture = continuous_base(sequence, assets, fps)
+    canvas = _native_export_canvas(sequence.get("format") or timeline.get("format"))
+    hardware = _use_videotoolbox(*canvas)
 
     def video(i: int):
         w0, w1 = windows[i]
@@ -2383,13 +2453,13 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
             en = float(a.get("end") or (st + 0.5))
             if en > w0 and st < w1:
                 anns.append({**a, "start": st - shift, "end": en - shift})
-        window = trim_sequence(sequence, assets, _frame_index(w0, fps), _frame_index(w1, fps), fps)
+        window = trim_sequence(picture, assets, _frame_index(w0, fps), _frame_index(w1, fps), fps)
         sub = {**instruction, "timeline": {**timeline, "sequence": window, "annotations": anns}}
         # each window draws its captions into its own folder (the names are per-pass indices)
         scratch = parts / f"w{i:03d}"
         scratch.mkdir(parents=True, exist_ok=True)
         return _render_sequence_pass(room_id, job_id, sub, scratch, parts / f"v{i:03d}.mp4",
-                                     video_only=True, segment=True)
+                                     video_only=True, segment=True, hardware=hardware)
 
     decoded: dict[str, Path] = {}
 
@@ -2400,7 +2470,27 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
     if sound:
         decoded.update(_decoded_audio_sources(sound, assets, parts))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(video, range(len(windows))))
+        # Keep a single H.264 configuration across the joined stream. If a
+        # hardware session cannot open under load, redo all parts in software.
+        def draw():
+            futures = [pool.submit(video, i) for i in range(len(windows))]
+            try:
+                return [future.result() for future in futures]
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                from concurrent.futures import wait
+                wait(futures)
+                raise
+
+        try:
+            results = draw()
+        except subprocess.CalledProcessError as exc:
+            if not hardware or "h264_videotoolbox" not in exc.cmd:
+                raise
+            hardware = False
+            logger.warning("VideoToolbox failed, retrying all windows with libx264")
+            results = draw()
         if sound:
             list(pool.map(audio, range(len(windows))))
     if any(r is None for r in results):
@@ -2432,7 +2522,8 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
 
 def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                           out_path: Path, *, video_only: bool = False,
-                          segment: bool = False, still: bool = False) -> tuple[int, int, int] | None:
+                          segment: bool = False, still: bool = False,
+                          hardware: bool | None = None) -> tuple[int, int, int] | None:
     """One FFmpeg filtergraph over the given timeline -> out_path. Returns
     (rendered_base_clips, width, height), or None when there is nothing to draw.
     still: out_path is a PNG of the first frame (video_only)."""
@@ -2471,6 +2562,13 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     concat_parts: list[str] = []
     rendered_count = 0
     for clip in base_clips:
+        if video_only and clip.get("_black_canvas"):
+            nfr = _clip_frame_count(clip, timeline_fps)
+            filters.append(f"color=black:s={output_width}x{output_height}:r={fps_filter},"
+                           f"trim=end_frame={nfr},setsar=1,format=yuv420p[v{rendered_count}]")
+            concat_parts.append(f"[v{rendered_count}]")
+            rendered_count += 1
+            continue
         asset = assets.get(str(clip.get("asset_id") or ""))
         if asset and _asset_is_image_kind(asset):
             # STILL IMAGE base clip (generated CTA art etc.): loop the picture for the
@@ -3204,25 +3302,28 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     # (surfaces as WinError 206 "filename or extension too long").
     fg_path = out_path.with_suffix(".filtergraph.txt")
     fg_path.write_text(";".join(filters), encoding="utf-8")
-    subprocess.run(
-        [
-            *command,
-            *_filter_script_args(command[0], fg_path),
-            *maps,
-            *(["-frames:v", "1", "-update", "1"] if still else [
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-                *audio_args, *([] if segment else ["-movflags", "+faststart"])]),
-            str(out_path),
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-        creationflags=creationflags,
-        check=True,
-        # A graph that never ends must not run for hours (2026-11-18): run() kills ffmpeg
-        # with SIGKILL when the limit passes. One frame takes seconds; a pass gets ~40x its length.
-        timeout=_PASS_STILL_TIMEOUT if still else max(900.0, 40.0 * _sequence_span(sequence)),
-    )
+    if segment:
+        command += ["-filter_complex_threads", str(max(1, min(3, (os.cpu_count() or 4) // 4)))]
+    command += [*_filter_script_args(command[0], fg_path), *maps]
+    if still:
+        subprocess.run([*command, "-frames:v", "1", "-update", "1", str(out_path)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                       creationflags=creationflags, check=True, timeout=_PASS_STILL_TIMEOUT)
+    else:
+        # Range parts keep one configuration; whole exports choose once per job.
+        auto = hardware is None and not segment
+        if auto:
+            hardware = _use_videotoolbox(output_width, output_height)
+        tail = ["-pix_fmt", "yuv420p", *audio_args,
+                *([] if segment else ["-movflags", "+faststart"]), str(out_path)]
+        timeout = max(900.0, 40.0 * _sequence_span(sequence))
+        try:
+            codec = _VT_H264 if hardware else _CPU_H264
+            _run_picture_export([*command, *codec, *tail], out_path, creationflags, timeout)
+        except subprocess.CalledProcessError:
+            if not (auto and hardware):
+                raise
+            _run_picture_export([*command, *_CPU_H264, *tail], out_path, creationflags, timeout)
     return rendered_count, output_width, output_height
 
 
@@ -3283,7 +3384,12 @@ def _render_sequence_job(room_id: str, job_id: str, content_id: str, instruction
         passed = render_ranges(room_id, job_id, instruction, job_dir, out_path, ranges)
     else:
         windows = _export_windows(sequence, instruction)
-        if len(windows) > 1:
+        base, _ = _sequence_z_items(sequence)
+        fps = _sequence_frame_rate(sequence)
+        discontinuous = any(_frame_index(float(c.get("timeline_start") or 0), fps) !=
+                            (_frame_index(float(base[i-1]["timeline_end"]), fps) if i else 0)
+                            for i, c in enumerate(base))
+        if len(windows) > 1 or (discontinuous and not os.environ.get("DAN_EXPORT_SINGLE_PASS")):
             passed = _render_sequence_chunked(room_id, job_id, instruction, job_dir, out_path, windows)
         else:
             passed = _render_sequence_pass(room_id, job_id, instruction, job_dir, out_path)
