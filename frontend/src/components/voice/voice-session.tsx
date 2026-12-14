@@ -28,11 +28,25 @@ interface VoiceSessionProps {
   stageWidthClass?: string;
 }
 
+// 開発室の「会話の流れ」が、通話で起きたことをその場で見せるための知らせ（2026-12-14 本人「入力したら実際の出力が実際のタイミングで返ってくるように」）。
+// 通話の動きは変えない。聞いている画面が無ければ誰も受け取らない。
+export type CallFlowEvent =
+  | { kind: 'status'; status: string; room: string; error?: string | null; t: number }
+  | { kind: 'text'; role: 'user' | 'assistant'; delta: string; t: number }
+  | { kind: 'audio'; who: 'user' | 'dan'; on: boolean; t: number };
+export const CALL_FLOW_EVENT = 'dan-call-flow';
+type CallFlowDetail = CallFlowEvent extends infer E ? (E extends CallFlowEvent ? Omit<E, 't'> : never) : never;
+function tellFlow(detail: CallFlowDetail) {
+  if (typeof window === 'undefined') return;
+  try { window.dispatchEvent(new CustomEvent(CALL_FLOW_EVENT, { detail: { ...detail, t: Date.now() } })); } catch { /* 古いブラウザ */ }
+}
+
 export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]' }: VoiceSessionProps) {
   const standalone = usePathname() === '/call';
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [playBlocked, setPlayBlocked] = useState(false);
+  useEffect(() => { tellFlow({ kind: 'status', status, room: roomId, error }); }, [status, roomId, error]);
   const retryPlay = useRef<(() => void) | null>(null);
   const [stageShown, setStageShown] = useState(false);   // a scene is on the stage: its card shows bottom-right
   const liveSessionIdRef = useRef('');
@@ -246,6 +260,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         const role = msg.type === 'session.input_transcript.delta' ? 'user' : 'assistant';
         const delta = String(msg.delta || '');
         if (!delta) return;
+        tellFlow({ kind: 'text', role, delta });
         let row = transcripts[role];
         if (row && Number(msg.start_ms) - row.end > 1600) { flush(role); row = undefined; }
         if (!row) {
@@ -402,6 +417,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       openCallRef.current = true; playCallStartTone();
       // Live is full duplex. Observe actual audio instead of guessing from backend turns.
       const samples = new Float32Array(1024);
+      let flowDan = false, flowUser = false, lastMic = 0;   // 会話の流れへの知らせ（声の出始め・止まり）
       guardianTimerRef.current = setInterval(() => {
         if (!live() || ending) return;
         const analyser = aiAnalyserRef.current;
@@ -410,6 +426,10 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
         if (rms > .004) { lastOutput = performance.now(); outputPlaying = true; }
         else if (performance.now() - lastOutput > 500) outputPlaying = false;
+        if (outputPlaying !== flowDan) { flowDan = outputPlaying; tellFlow({ kind: 'audio', who: 'dan', on: flowDan }); }
+        const now = performance.now();
+        if (readLevel(micAnalyserRef.current) > .025) { lastMic = now; if (!flowUser) { flowUser = true; tellFlow({ kind: 'audio', who: 'user', on: true }); } }
+        else if (flowUser && now - lastMic > 700) { flowUser = false; tellFlow({ kind: 'audio', who: 'user', on: false }); }
         waiting.update(performance.now(), isWorking(undefined, workingJobsRef.current),
           outputPlaying || readLevel(micAnalyserRef.current) > .025, started && !ending);
       }, 100);
