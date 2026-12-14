@@ -4,9 +4,10 @@ import type { CaptionDesign } from './caption-design';
 type Span = NonNullable<CaptionDesign['colorSpans']>[number];
 export type WordRange = Pick<Span, 's' | 'e'>;
 export type WordLook = Omit<Span, 's' | 'e'>;
-const attributes = ['color', 'scale', 'font', 'bold', 'outlineColor', 'outlineWidth', 'outlineOpacity'] as const;
+const attributes = ['color', 'scale', 'font', 'bold', 'outlineColor', 'outlineWidth', 'outlineOpacity', 'shadow'] as const;
 
-export function styleWords(spans: Span[] = [], range: WordRange, patch: WordLook): Span[] {
+export function styleWords(spans: Span[] | null | undefined, range: WordRange, patch: WordLook): Span[] {
+  spans ??= [];
   const cuts = Array.from(new Set([range.s, range.e, ...spans.flatMap(sp => [sp.s, sp.e])])).sort((a, b) => a - b);
   const result: Span[] = [];
   const topFirst = [...spans].reverse();
@@ -34,6 +35,17 @@ export function moveWordStyles(spans: Span[], before: string, after: string): Sp
     const s = Math.min(sp.s, start), e = sp.e >= oldEnd ? sp.e + shift : start;
     return e > s ? [{ ...sp, s, e }] : [];
   });
+}
+
+// The native selection disappears when the user opens a colour picker or moves a slider.
+export function WordSelection({ text, range, clear }: { text: string; range: WordRange; clear: () => void }) {
+  const word = text.slice(range.s, range.e);
+  return (
+    <div className="flex items-center gap-2 rounded bg-sky-500/10 px-2 py-1 text-xs">
+      <span className="min-w-0 flex-1 truncate" title={word}>色・大きさは「{word}」だけ</span>
+      <button type="button" className="shrink-0 underline" onClick={clear}>選択解除</button>
+    </div>
+  );
 }
 
 export type CaptionEdit = {

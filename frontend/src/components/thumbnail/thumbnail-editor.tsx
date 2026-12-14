@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import { PartPreview, ThumbCanvas, partBounds, partCenter, type PartBox } from './thumb-canvas';
 import { ThumbPatterns, cachedThumbDoc, rememberThumbDoc, type ThumbPatternActions, type ThumbPatternLink } from './thumb-patterns';
 import { ThumbLineup } from './thumb-lineup';
+import { moveWordStyles, styleWords, WordSelection, type WordRange } from '@/components/video-review/caption-word-edit';
 import { AutoTextarea } from './auto-textarea';
 import { useChatAttachStore, useChatAttachments } from '@/stores/chat-attach-store';
 import {
@@ -179,6 +180,17 @@ function partDetail(p: ThumbPart, b: PartBox): string {
   return `部品 ${p.id}（絵「${p.name || ''}」・${where}${p.rotation ? `・回転${p.rotation}` : ''}${hid}）`;
 }
 
+// Keep an empty field or the first digit while typing a multi-digit size.
+function LetterSize({ value, className, change }: { value: number; className: string; change: (size: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <input type="number" min={4} className={className} data-thumb-size
+    value={draft ?? Math.round(value)} onBlur={() => setDraft(null)}
+    onChange={e => {
+      setDraft(e.target.value);
+      if (e.target.valueAsNumber >= 4) change(e.target.valueAsNumber);
+    }} />;
+}
+
 let lastStageW = 800;
 
 export function ThumbnailEditor({ roomId, contentId, title, compact = false, phoneChat, onBack, backLabel, chatLink, onReload, patterns }: Props) {
@@ -252,6 +264,21 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
   const [bust, setBust] = useState(0);
   const [reloading, setReloading] = useState(false);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
+  const [wordRange, setWordRange] = useState<WordRange | null>(null);
+  useLayoutEffect(() => { setWordRange(null); }, [selected, contentId]);
+  useEffect(() => {
+    if (!wordRange) return;
+    const outside = (event: PointerEvent) => {
+      if (!(event.target as Element)?.closest('[data-thumb-layers-scroll]')) setWordRange(null);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [wordRange]);
+  function readSelection(field: HTMLTextAreaElement) {
+    if (document.activeElement !== field) return;
+    const { selectionStart: s, selectionEnd: e } = field;
+    setWordRange(e > s && e - s < field.value.length ? { s, e } : null);
+  }
   const [finishJob, setFinishJob] = useState<ThumbFinishJob | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
   // 出力の形だけを見る（枠の外を切る）。既定は枠の外にはみ出た部品も見えて、つかめる作業台
@@ -1388,6 +1415,22 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
   };
 
   const sel = doc && selected ? doc.parts.find((p) => p.id === selected) : undefined;
+  const activeRange = sel?.type === 'text' && wordRange && wordRange.e <= sel.text.length ? wordRange : null;
+  const wordLook = sel?.type === 'text' && activeRange
+    ? sel.colorSpans?.find(sp => sp.s <= activeRange.s && activeRange.s < sp.e) : undefined;
+  function changeLetters(change: { color: string } | { size: number }) {
+    if (sel?.type !== 'text') return;
+    updatePart(sel.id, part => {
+      if (part.type !== 'text') return part;
+      if (activeRange) {
+        const patch = 'size' in change ? { scale: change.size / part.size } : change;
+        return { ...part, colorSpans: styleWords(part.colorSpans, activeRange, patch) };
+      }
+      if ('size' in change) return scalePart(part, [part.x, part.y], change.size / part.size);
+      return { ...part, fill: change.color, colorSpans: part.colorSpans?.length
+        ? styleWords(part.colorSpans, { s: 0, e: part.text.length }, { color: undefined }) : undefined };
+    });
+  }
   const selParts = doc ? selection.map((id) => doc.parts.find((p) => p.id === id)).filter((p): p is ThumbPart => !!p) : [];
   const multi = selParts.length > 1 ? selParts : null;
   const shownMarks = mode === 'pen' ? marks : showInstr ? instructions.find((i) => i.id === showInstr)?.marks : undefined;
@@ -1676,13 +1719,20 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
             <span className={label}>文字</span>
             <textarea
               ref={textRef}
+              onSelect={e => readSelection(e.currentTarget)}
+              onPointerUp={e => readSelection(e.currentTarget)}
+              onKeyUp={e => readSelection(e.currentTarget)}
               value={sel.text}
               rows={Math.min(4, sel.text.split('\n').length + 1)}
               onChange={(e) => {
                 const d = docRef.current;
                 if (!d) return;
                 // 打っている間は1文字ずつ元に戻すに積まない（打ち始めの形だけ積む）
-                const next = { ...d, parts: d.parts.map((p) => (p.id === sel.id ? { ...p, text: e.target.value } as ThumbPart : p)) };
+                setWordRange(null);
+                const text = e.target.value;
+                const next = { ...d, parts: d.parts.map(p => p.id === sel.id && p.type === 'text' ? {
+                  ...p, text, colorSpans: p.colorSpans && moveWordStyles(p.colorSpans, p.text, text),
+                } : p) };
                 if (!(textRef.current as unknown as { __editing?: boolean })?.__editing) {
                   (textRef.current as unknown as { __editing?: boolean }).__editing = true;
                   commit(next);
@@ -1697,12 +1747,12 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
               className="w-full rounded border border-border bg-background px-2 py-1.5 text-sm"
               data-thumb-text
             />
+            {activeRange && <WordSelection text={sel.text} range={activeRange} clear={() => setWordRange(null)} />}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label><span className={label}>大きさ</span>
-              <input type="number" className={field} value={Math.round(sel.size)} onChange={(e) => {
-                const v = Number(e.target.value); if (v > 3) updatePart(sel.id, (p) => scalePart(p, [p.x, p.y], v / (p as ThumbTextPart).size));
-              }} data-thumb-size />
+              <LetterSize key={sel.id} className={field} value={sel.size * (wordLook?.scale ?? 1)}
+                change={size => changeLetters({ size })} />
             </label>
             <label><span className={label}>書体</span>
               <select className={field} value={sel.font} onChange={(e) => updatePart(sel.id, { font: e.target.value as ThumbFontId })}>
@@ -1710,7 +1760,7 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
               </select>
             </label>
             <label><span className={label}>文字の色</span>
-              <input type="color" className="h-8 w-full rounded border border-border" value={sel.fill.slice(0, 7)} onChange={(e) => updatePart(sel.id, { fill: e.target.value })} data-thumb-fill />
+              <input type="color" className="h-8 w-full rounded border border-border" value={(wordLook?.color || sel.fill).slice(0, 7)} onChange={(e) => changeLetters({ color: e.target.value })} data-thumb-fill />
             </label>
             <label><span className={label}>縁の色</span>
               <input type="color" className="h-8 w-full rounded border border-border" value={(sel.stroke || '#000000').slice(0, 7)} onChange={(e) => updatePart(sel.id, { stroke: e.target.value })} />
@@ -1730,7 +1780,7 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
           </div>
           <div className="flex flex-wrap gap-1.5">
             {['#ffffff', '#ffe400', '#ff2a2a', '#b05cff', '#00d0ff', '#111111'].map((c) => (
-              <button key={c} type="button" title={c} onClick={() => updatePart(sel.id, { fill: c })} className="h-6 w-6 rounded-full border border-border" style={{ background: c }} />
+              <button key={c} type="button" title={c} onClick={() => changeLetters({ color: c })} className="h-6 w-6 rounded-full border border-border" style={{ background: c }} />
             ))}
             <button type="button" className="ml-auto rounded border border-border px-2 text-[11px] hover:bg-muted" onClick={() => updatePart(sel.id, { shadow: sel.shadow ? null : { blur: 12, opacity: 0.75 } })}>
               影 {sel.shadow ? 'あり' : 'なし'}
