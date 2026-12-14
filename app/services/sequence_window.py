@@ -53,7 +53,7 @@ def trim_sequence(sequence: dict[str, Any], assets: dict[str, dict[str, Any]],
                 cut["timeline_start"] = (na - k0) / fps
                 cut["timeline_end"] = (nb - k0) / fps
                 rel = (na - fa) / fps
-                if str(clip.get("text") or "").strip() and (k0 or nb < fb):
+                if str(clip.get("text") or "").strip() and (k0 or nb < fb or abs(a - fa / fps) > _EPS or abs(b - fb / fps) > _EPS):
                     # The caption keeps its own start/end so an animation is in the same phase,
                     # and its drawings stay on the export's grid (frame i drawn at
                     # a + (i + 0.5) / F, shown from a + i / F); only the drawn part changes.
@@ -67,6 +67,11 @@ def trim_sequence(sequence: dict[str, Any], assets: dict[str, dict[str, Any]],
                     cut["scene_offset"] = _f(clip.get("scene_offset")) + rel
                     cut["_placement_offset"] = _f(clip.get("_placement_offset")) + rel
                 if na > fa:
+                    if rel <= 18 and par._clip_speed(clip) == 1 and not par._clip_box_keys(clip):
+                        # On short split shots the segment renderer can preserve
+                        # the source fps phase by seeking from the original cut.
+                        cut["_preroll_frames"] = na - fa
+                        cut["_preroll_start"] = _f(clip.get("source_start"))
                     _shift_source(cut, clip, assets.get(str(clip.get("asset_id") or "")), rel, fps)
                     for field in ("transform_keys", "region_keys"):
                         if isinstance(clip.get(field), list) and clip[field]:
@@ -267,3 +272,58 @@ def probe_audio(room_id: str, sequence: dict[str, Any], t0: float, t1: float) ->
             "coverage": "Mixed like the export over the requested range. Levels the first 0.5 seconds of each "
                         "overlapping sound clip inside the range and the whole mix. Checks decoding and nonzero "
                         "signal, not speech quality or synchronization."}
+
+
+def continuous_base(sequence: dict[str, Any], assets: dict, fps: float) -> dict[str, Any]:
+    """Give concat exactly one input picture per timeline frame, without moving any lane.
+    A hole shows the preview's black canvas under the other layers. When a later shot
+    covers part of an earlier one, resume the underlying source at its original clock.
+    Only the video copy is changed. The mixer still sees the original timeline.
+    """
+    from app.api import production_asset_routes as par
+    from app.services.timeline_commands import _rebase_keys
+
+    tracks = list(sequence["tracks"])
+    for i, track in enumerate(tracks):
+        if track.get("type") == "audio" or track.get("hidden"):
+            continue
+        clips = track.get("clips") or []
+        base = [c for c in clips if c.get("asset_id") and not par._is_overlay_clip(c)]
+        if base:
+            break
+    else:
+        return sequence
+
+    base.sort(key=lambda c: _f(c.get("timeline_start")))
+    starts, ends, continuous = par._base_frames(base, fps)
+    if continuous:
+        return sequence
+    edges = sorted({0, *starts, *ends})
+    active = []
+    spine = []
+    j = 0
+    for a, b in zip(edges, edges[1:]):
+        if a < 0:
+            continue
+        while j < len(base) and starts[j] <= a:
+            active.append(j)
+            j += 1
+        while active and ends[active[-1]] <= a:
+            active.pop()
+        if not active:
+            cut = {"asset_id": "__black_canvas__", "_black_canvas": True,
+                   "_hold_previous": a > 0 and b - a <= 2}
+        else:
+            idx = active[-1]
+            clip = base[idx]
+            cut = dict(clip)
+            if a > starts[idx]:
+                rel = (a - starts[idx]) / fps
+                _shift_source(cut, clip, assets.get(str(clip["asset_id"])), rel, fps)
+                for key in ("transform_keys", "region_keys"):
+                    if clip.get(key):
+                        cut[key] = _rebase_keys(clip[key], rel)[1]
+        spine.append({**cut, "timeline_start": a / fps, "timeline_end": b / fps})
+    ids = {id(c) for c in base}
+    tracks[i] = {**track, "clips": spine + [c for c in clips if id(c) not in ids]}
+    return {**sequence, "tracks": tracks}

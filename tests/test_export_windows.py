@@ -53,7 +53,7 @@ def test_windowed_export_matches_single_pass_frame_for_frame(room, tmp_path, mon
     monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
     monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1.0)
     windows = r._export_windows(seq, room)
-    assert windows == [(0.0, 1.4333), (1.4333, 2.5), (2.5, 3.0)]   # never inside the overlay (1.13-1.3)
+    assert windows == [(0.0, 43 / FPS), (43 / FPS, 2.5), (2.5, 3.0)]   # never inside the overlay (1.13-1.3)
     (tmp_path / 'w').mkdir(); (tmp_path / 's').mkdir()
     chunked = r._render_sequence_job('room', 'w', 'c', room, tmp_path / 'w')
     monkeypatch.setenv('DAN_EXPORT_SINGLE_PASS', '1')
@@ -163,3 +163,166 @@ def test_whole_caption_in_later_window_uses_original_word_clock():
     assert local['_caption_sample'] == [62, 65]
     assert local['_caption_at'] == 2
     assert local['words'] == clip['words']
+
+
+def test_export_gap_overlap_and_empty_window(room, tmp_path, monkeypatch):
+    """No closing up the gap, promoting the overlay to base, or counting overlapping frames twice."""
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (64, 36))
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 0.4)
+    room['no_register'] = True
+    seq = room['timeline']['sequence']
+    def clip(a, b, src):
+        return dict(asset_id='v', id=str(a), timeline_start=a/FPS, timeline_end=b/FPS,
+                    source_start=src/FPS, source_end=(src+b-a)/FPS)
+    seq['tracks'][0]['clips'] = [clip(0, 12, 0), clip(13, 22, 13), clip(55, 90, 55), clip(65, 71, 5)]
+    assert len(r._export_windows(seq, room)) >= 4
+    result = r._render_sequence_job('room', 'holes', 'c', room, tmp_path)
+    actual = _frames(Path(result['output_path']))
+    expected = _frames(tmp_path / 'room' / 'src.mp4')[:90].copy()
+    expected[12] = expected[11]
+    expected[22:55] = 0
+    expected[65:71] = expected[5:11]
+    assert len(actual) == 90
+    assert np.abs(actual[:, 21:] - expected[:, 21:]).mean((1, 2)).max() < 2
+    assert np.flatnonzero(actual[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(34, 39))
+
+
+def test_darwin_session_unavailable_uses_x264(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (320, 180))
+    from app.services import metal_export
+    def unavailable(*args):
+        raise RuntimeError("Metal device unavailable")
+    monkeypatch.setattr(metal_export, 'render', unavailable)
+    monkeypatch.setattr(r, '_use_videotoolbox', lambda *args: True)
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)
+    run = r._run_picture_export
+    software = set()
+    def fail_one_session(cmd, out, flags, timeout):
+        if 'h264_videotoolbox' in cmd:
+            if out.stem == 'v001':
+                raise subprocess.CalledProcessError(1, cmd, stderr='cannot open encoder')
+            return
+        assert 'libx264' in cmd
+        software.add(out.stem)
+        run(cmd, out, flags, timeout)
+    monkeypatch.setattr(r, '_run_picture_export', fail_one_session)
+    result = r._render_sequence_job('room', 'fallback', 'c', dict(room, no_register=True), tmp_path)
+    assert software == {'v000', 'v001', 'v002'}
+    assert len(_frames(Path(result['output_path']))) == 90
+
+
+def test_dense_export_and_fractional_fps():
+    fps = 29.97
+    seq = {'format': '16:9', 'frame_rate': fps, 'tracks': [
+        {'type': 'video', 'clips': [
+            {'asset_id': 'a', 'timeline_start': 0, 'timeline_end': 65.3},
+            {'asset_id': 'b', 'timeline_start': 65.35, 'timeline_end': 137.91}]},
+        {'type': 'video', 'clips': [
+            {'region': {'x': 0}, 'timeline_start': i / 5, 'timeline_end': i / 5 + 0.5}
+            for i in range(100)]}]}
+    windows = r._export_windows(seq, {})
+    assert len(windows) > 10
+    assert windows[0][0] == 0
+    assert all(b == c for (_, b), (c, _) in zip(windows, windows[1:]))
+    assert all(0 < b-a <= 18 and abs(b*fps - round(b*fps)) < 1e-7 for a,b in windows)
+    assert sum(round((b-a)*fps) for a,b in windows) == round(137.91*fps)
+
+
+def test_cut_cannot_split_a_two_frame_hold(room, tmp_path, monkeypatch):
+    """Keep the masked picture, including its overlay, through a two-frame edit gap."""
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (64, 36))
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)
+    seq = room['timeline']['sequence']
+    base = seq['tracks'][0]['clips']
+    base[:] = [dict(base[0], timeline_end=29/30, source_end=29/30),
+               dict(base[-1], timeline_start=31/30, source_start=31/30)]
+    seq['tracks'][1]['clips'][0].update(timeline_start=0, timeline_end=29/30)
+    windows = r._export_windows(seq, room)
+    assert windows[0][1] == 31/30
+    original = json.dumps(seq)
+    output = r._render_sequence_job('room', 'tiny', 'c', dict(room, no_register=True), tmp_path)
+    assert json.dumps(seq) == original
+    got = _frames(Path(output['output_path']))
+    assert len(got) == 90
+    assert np.flatnonzero(got[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(31))
+    assert np.abs(got[31:, 21:] - _frames(tmp_path / 'room/src.mp4')[31:90, 21:]).mean((1, 2)).max() < 2
+
+
+def test_keep_motion_and_retiming_whole_if_they_fit(monkeypatch):
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    seq = {'format': '16:9', 'frame_rate': 30, 'tracks': [
+        {'type': 'video', 'clips': [
+            {'asset_id': 'v', 'timeline_start': i, 'timeline_end': i+12}
+            for i in range(0, 48, 12)]},
+        {'type': 'video', 'clips': [
+            {'asset_id': 'v2', 'timeline_start': 9, 'timeline_end': 16, 'speed': .4},
+            {'asset_id': 'v3', 'timeline_start': 19, 'timeline_end': 31,
+             'transform_keys': [{'t': 0}, {'t': 5}]}]}]}
+    windows = r._export_windows(seq, {})
+    assert windows[0][0] == 0 and windows[-1][1] == 48
+    assert all(0 < end-start <= 18 for start, end in windows)
+    for left, right in [(9, 16), (19, 31)]:
+        assert any(start <= left and right <= end for start, end in windows)
+
+
+def test_caption_half_frame_does_not_depend_on_window_origin(room, tmp_path, monkeypatch):
+    from PIL import Image
+    def render_caps(clips, width, height, folder, fps):
+        seq = folder / "caption"
+        seq.mkdir()
+        for index in range(6):
+            Image.new("RGBA", (width, height), "white" if index < 2 else "red").save(seq / f"{index:05d}.png")
+        return [dict(kind="anim", seq_dir=seq, fps=20, start=c["timeline_start"],
+                     end=c["timeline_end"]) for c in clips]
+    monkeypatch.setattr(r, "_render_caption_overlays", render_caps)
+    for start in (4, 5, 6):
+        clip = dict(text="A", timeline_start=(start + .5) / FPS, timeline_end=(start + 9) / FPS)
+        seq = dict(room["timeline"]["sequence"], duration=1, tracks=[
+            dict(type="video", clips=[dict(asset_id="v", timeline_start=0, timeline_end=1,
+                                           source_start=0, source_end=1)]),
+            dict(type="caption", clips=[clip])])
+        folder = tmp_path / str(start)
+        folder.mkdir()
+        out = folder / "out.mp4"
+        r._render_sequence_pass("room", "caption", dict(timeline=dict(sequence=seq)), folder,
+                                out, video_only=True, segment=True, hardware=False)
+        assert np.flatnonzero(_frames(out).mean((1, 2)) > 200).tolist() == list(range(start, start + 3))
+
+
+def test_caption_page_recovers_during_dashboard_restart(monkeypatch):
+    from scripts import render_caption_pngs as png
+    from unittest.mock import Mock
+    error = pytest.importorskip("playwright.sync_api").Error
+    monkeypatch.setattr(png.time, "sleep", lambda seconds: None)
+    page = Mock()
+    page.goto.side_effect = [error("net::ERR_CONNECTION_REFUSED"), Mock(status=503), Mock(status=200)]
+    png.open_caption_page(page, "http://127.0.0.1:3000")
+    assert page.goto.call_count == 3
+    page.goto.side_effect = error("net::ERR_CONNECTION_REFUSED")
+    with pytest.raises(error):
+        png.open_caption_page(page, "http://127.0.0.1:3000")
+    assert page.goto.call_count == 8
+
+
+def test_window_boundary_does_not_restart_fractional_source_clock(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(r, "_native_export_canvas", lambda fmt: (64, 36))
+    monkeypatch.setattr(r, "_EXPORT_CHUNK_MIN_CLIPS", 1)
+    monkeypatch.setattr(r, "_EXPORT_WINDOW_SEC", 7.6)
+    src = tmp_path / "room" / "src.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "nullsrc=s=64x36:r=60000/1001:d=60,geq=lum='20+mod(N*73,200)':cb=128:cr=128",
+                    "-c:v", "libx264", "-g", "30", str(src)], check=True)
+    assets = tmp_path / "room" / "assets.json"
+    data = json.loads(assets.read_text())
+    data[0]["metadata"].update(duration=60, has_audio=False, fps=60000/1001)
+    assets.write_text(json.dumps(data))
+    seq = dict(format="16:9", frame_rate=FPS, tracks=[dict(type="video", clips=[
+        dict(asset_id="v", timeline_start=0, timeline_end=11, source_start=47+19/30, source_end=58+19/30)])])
+    ins = dict(no_register=True, timeline=dict(sequence=seq))
+    result = r._render_sequence_job("room", "parts", "c", ins, tmp_path)
+    monkeypatch.setenv("DAN_EXPORT_SINGLE_PASS", "1")
+    single = r._render_sequence_job("room", "single", "c", ins, tmp_path)
+    a, b = (_frames(Path(o["output_path"])).mean((1, 2)) for o in (result, single))
+    assert np.max(np.abs(a - b)) < 3
