@@ -87,3 +87,25 @@ def test_job_tool_event_keeps_activity_and_elapsed_time():
 def test_old_job_events_with_tool_names_get_readable_labels():
     job = dict(created_at='01', task='前の会話を確認', events=[dict(at='02', kind='tool', text='lookup')])
     assert circuit.job_steps(job)[1]['activity'] == '記録を見ています'
+
+
+def test_call_events_returns_one_call_of_the_room_without_words(tmp_path, monkeypatch):
+    from app.services import voice_sideband
+    log = tmp_path / '.tmp' / 'voice-sideband.jsonl'
+    log.parent.mkdir()
+    monkeypatch.setattr(voice_sideband, 'LOG', log)
+    monkeypatch.setattr(circuit, 'LIVE_ROOT', tmp_path)
+    rows = [
+        dict(at='01', room_id='a', session_id='old', phase='sideband_attached'),
+        dict(at='02', room_id='b', session_id='other', phase='route_chosen', route='app'),
+        dict(at='03', room_id='a', session_id='new', phase='sideband_attached'),
+        dict(at='05', room_id='a', session_id='new', phase='route_chosen', route='other', probability=.54, words='秘密'),
+        dict(at='04', room_id='a', session_id='new', phase='sideband_event', event='session.delegation.created', target='client'),
+    ]
+    log.write_text('\n'.join(json.dumps(r) for r in rows))
+    latest = circuit.call_events('a')
+    assert latest['session'] == 'new'
+    assert [e['phase'] for e in latest['events']] == ['sideband_attached', 'sideband_event', 'route_chosen']
+    assert latest['events'][-1]['probability'] == .54 and 'words' not in latest['events'][-1]
+    assert circuit.call_events('a', 'old')['session'] == 'old'
+    assert circuit.call_events('z') == {'session': '', 'events': []}

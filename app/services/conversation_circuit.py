@@ -370,3 +370,46 @@ def snapshot(db, room, user, selected=''):
         events = next((job_steps(j) for j in jobs if j['id']==key[4:]), [])
     events.sort(key=event_time)
     return dict(items=items, selected=key, steps=events)
+
+
+# 「会話の流れ」の④を通話中に光らせるための、1つの通話の生の記録（2026-12-14）。
+# 言葉や音声は記録に無い（voice_sideband.note は出来事の種類と判断の数字だけを書く）。
+FLOW_FIELDS = ('route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'side', 'delegation_id',
+               'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms')
+
+
+@lru_cache(maxsize=4)
+def _flow_file(path, stamp, size):
+    by_room = {}
+    with Path(path).open(encoding='utf-8') as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            session, room = row.get('session_id'), row.get('room_id')
+            if not session or not row.get('at') or not row.get('phase'):
+                continue
+            kept = {k: row[k] for k in FLOW_FIELDS if k in row}
+            kept.update(at=row['at'], phase=row['phase'])
+            by_room.setdefault(room, {}).setdefault(session, []).append(kept)
+    return by_room
+
+
+def call_events(room, session=''):
+    """その部屋の1つの通話（省くと最後の通話）の出来事を時刻順に返す。"""
+    log = voice_sideband.LOG
+    found = {}
+    live = LIVE_ROOT / '.tmp' / log.name
+    for path in dict.fromkeys(p.resolve() for base in (live, log) for p in (base.with_suffix('.previous.jsonl'), base)):
+        try:
+            stat = path.stat()
+            for sid, rows in _flow_file(path, stat.st_mtime_ns, stat.st_size).get(room, {}).items():
+                found.setdefault(sid, []).extend(rows)
+        except FileNotFoundError:
+            continue
+    if not found:
+        return {'session': '', 'events': []}
+    sid = session if session in found else (session or max(found, key=lambda s: min(r['at'] for r in found[s])))
+    rows = sorted(found.get(sid, []), key=lambda r: r['at'])
+    return {'session': sid if sid in found else '', 'events': rows}

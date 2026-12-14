@@ -47,6 +47,13 @@ async def history(room: str, selected: str = '', user=Depends(owner)):
     return await asyncio.to_thread(circuit.snapshot, get_supabase_client().client, room, user, selected)
 
 
+@router.get('/call-events')
+async def call_events(room: str, session: str = '', user=Depends(owner)):
+    """「会話の流れ」の④を通話中に光らせる。1つの通話の出来事（種類と判断の数字だけ）。"""
+    await check_room(room, user)
+    return await asyncio.to_thread(circuit.call_events, room, session)
+
+
 class Trial(BaseModel):
     room: str
     channel: Literal['voice', 'chat']
