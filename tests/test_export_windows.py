@@ -185,3 +185,41 @@ def test_export_gap_overlap_and_empty_window(room, tmp_path, monkeypatch):
     assert len(actual) == 90
     assert np.abs(actual[:, 21:] - expected[:, 21:]).mean((1, 2)).max() < 2
     assert np.flatnonzero(actual[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(34, 39))
+
+
+def test_darwin_session_unavailable_uses_x264(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (320, 180))
+    monkeypatch.setattr(r, '_use_videotoolbox', lambda *args: True)
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)
+    run = r._run_picture_export
+    software = set()
+    def fail_one_session(cmd, out, flags, timeout):
+        if 'h264_videotoolbox' in cmd:
+            if out.stem == 'v001':
+                raise subprocess.CalledProcessError(1, cmd, stderr='cannot open encoder')
+            return
+        assert 'libx264' in cmd
+        software.add(out.stem)
+        run(cmd, out, flags, timeout)
+    monkeypatch.setattr(r, '_run_picture_export', fail_one_session)
+    result = r._render_sequence_job('room', 'fallback', 'c', dict(room, no_register=True), tmp_path)
+    assert software == {'v000', 'v001', 'v002'}
+    assert len(_frames(Path(result['output_path']))) == 90
+
+
+def test_dense_export_and_fractional_fps():
+    fps = 29.97
+    seq = {'format': '16:9', 'frame_rate': fps, 'tracks': [
+        {'type': 'video', 'clips': [
+            {'asset_id': 'a', 'timeline_start': 0, 'timeline_end': 65.3},
+            {'asset_id': 'b', 'timeline_start': 65.35, 'timeline_end': 137.91}]},
+        {'type': 'video', 'clips': [
+            {'region': {'x': 0}, 'timeline_start': i / 5, 'timeline_end': i / 5 + 0.5}
+            for i in range(100)]}]}
+    windows = r._export_windows(seq, {})
+    assert len(windows) > 10
+    assert windows[0][0] == 0
+    assert all(b == c for (_, b), (c, _) in zip(windows, windows[1:]))
+    assert all(0 < b-a <= 18 and abs(b*fps - round(b*fps)) < 1e-7 for a,b in windows)
+    assert sum(round((b-a)*fps) for a,b in windows) == round(137.91*fps)

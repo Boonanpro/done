@@ -76,3 +76,19 @@ def test_spotlight_finishes_on_one_frame(tmp_path):
     (tmp_path / "p").mkdir()
     ref = _plain(tmp_path / "p", 1)[0]
     assert _changed(got, ref, (240, 140, 320, 180)) > 3  # outside the box is dimmed
+
+
+def test_separable_mask_matches_original_full_frame_formula(tmp_path):
+    """Pixel equality across the entire moving privacy rectangle, including its edges."""
+    from app.api.production_asset_routes import _kf_expr
+    keys = [(0., .01, .13, .3, .44), (.32, .17, .24, .28, .33), (.8, .5, .6, .5, .4)]
+    graph, out = _blur_chain_kf_sized('vin', 7, keys, W, H, 0., .8, 'mosaic', FPS)
+    def edge(dim, index, size=None):
+        return _kf_expr([(k[0], k[index] + (k[size] if size else 0)) for k in keys], dim, dim, 'T')
+    reference = (f"color=black:s={W}x{H}:r={FPS}:d=0.8000,format=gray,"
+                 f"geq=lum='255*between(X\\,{edge(W,1)}\\,{edge(W,1,3)})"
+                 f"*between(Y\\,{edge(H,2)}\\,{edge(H,2,4)})'[bmsk7];")
+    old = graph[:graph.index('color=')] + reference + graph[graph.index('[bblur7][bmsk7]'):]
+    expected = _run(_base(24) + ';' + old, out, tmp_path, 24)
+    actual = _run(_base(24) + ';' + graph, out, tmp_path, 24)
+    np.testing.assert_array_equal(actual, expected)
