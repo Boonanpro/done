@@ -91,7 +91,13 @@ export function buildHtml(units: ListenUnit[], cast: { name: string; label?: str
       // サムネ編集して仕上げたりしたい…この読み上げ画面の中で」).
       const thumb = !inScript && !sug && u.thumb_order != null
         ? `<button type="button" data-thumb-edit="${u.thumb_order}" data-thumb-object="${esc(u.id || '')}" class="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-stone-900/80 px-2.5 py-1 text-[12px] font-semibold text-white shadow active:bg-stone-900">✎ サムネを直す</button>` : '';
-      out.push(`<div data-skip data-img="${esc(u.id || '')}"${u.para != null ? ` data-img-para="${u.para}"` : ''} contenteditable="false"${sug ? ` data-sug="${esc(sug)}"` : ''} class="group relative my-2 w-fit ${w}">${sug ? tag : ''}<img src="${esc(u.src)}" alt="${inScript ? '画像' : 'サムネ'}" referrerpolicy="no-referrer" draggable="false" class="block w-full rounded-md ${frame}${thumb ? ' cursor-pointer' : ''}"${thumb ? ` data-thumb-img="${u.thumb_order}"` : ''}>${sug ? '' : tag}${thumb}</div>`);
+      // A film (the picture's link in the doc is a film) plays right here, its frame as the cover (12/14 本人「その
+      // 台本室に今画像しかないですけど、あの、映像も入れてください」).
+      const media = u.video
+        ? `<video src="${esc(u.video)}" poster="${esc(u.src)}" controls playsinline preload="metadata" data-video class="block w-full rounded-md bg-black ${frame}" style="max-height:80vh"></video>`
+        : `<img src="${esc(u.src)}" alt="${inScript ? '画像' : 'サムネ'}" referrerpolicy="no-referrer" draggable="false" class="block w-full rounded-md ${frame}${thumb ? ' cursor-pointer' : ''}"${thumb ? ` data-thumb-img="${u.thumb_order}"` : ''}>`;
+      const vw = u.video ? 'w-full ' : 'w-fit ';
+      out.push(`<div data-skip data-img="${esc(u.id || '')}"${u.para != null ? ` data-img-para="${u.para}"` : ''} contenteditable="false"${sug ? ` data-sug="${esc(sug)}"` : ''} class="group relative my-2 ${vw}${w}">${sug ? tag : ''}${media}${sug ? '' : tag}${thumb}</div>`);
       i++; continue;
     }
     const para = (u as { para?: number }).para;

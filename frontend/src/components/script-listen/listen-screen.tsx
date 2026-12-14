@@ -564,7 +564,19 @@ export function ListenScreen({ docId }: { docId: string }) {
     setWaiting(false);
   }, []);
 
+  // A film in the script and the reading voice never sound together: starting the film stops the reading, and the
+  // reading pauses the films (12/14 films in the script room).
+  useEffect(() => {
+    const onPlay = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.tagName === 'VIDEO' && editorRef.current?.contains(t) && playingRef.current) stop();
+    };
+    document.addEventListener('play', onPlay, true);
+    return () => document.removeEventListener('play', onPlay, true);
+  }, [stop]);
+
   const playFrom = useCallback(async (i: number, natural = false) => {
+    editorRef.current?.querySelectorAll('video').forEach(v => { if (!v.paused) v.pause(); });
     const list = saysRef.current;
     if (i < 0 || i >= list.length) { stop(); return; }
     const my = ++token.current;
@@ -1584,7 +1596,7 @@ export function ListenScreen({ docId }: { docId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT')) return;
+      if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'VIDEO')) return;
       if (e.code === 'Space') { e.preventDefault(); void toggle(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); void playFrom(curRef.current + 1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); void playFrom(Math.max(0, curRef.current - 1)); }
