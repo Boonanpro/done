@@ -54,3 +54,33 @@ def test_unknown_or_odd_names_are_refused(tmp_path, monkeypatch):
     assert S.image_path('0' * 40) is None
     assert S.image_path('../.salt') is None
     assert S.image_path('') is None
+
+
+def test_late_video_posters_and_images_are_served_even_beyond_prefetch_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, 'IMAGES', tmp_path)
+    monkeypatch.setattr(S, '_image_cache', {})
+    monkeypatch.setattr(S, '_image_links', {})
+    warmed = []
+    class Warm:
+        def __init__(self, *, target, args, daemon):
+            self.name = args[0]
+
+        def start(self):
+            warmed.append(self.name)
+
+    monkeypatch.setattr(S.threading, 'Thread', Warm)
+    urls = [f'https://docs.google.com/images/{i}?key=1' for i in range(73)]
+    units = [dict(kind='image', src=url) for url in urls]
+    for i in (0, 40, 72):
+        units[i]['video'] = f'/api/v1/files/{i}.mp4'
+    S._inline_images(units)
+    assert all(u['src'].startswith('/api/v1/script-listen/img/') for u in units)
+    assert len(warmed) <= 40
+    calls = []
+    monkeypatch.setattr(S.httpx, 'get', lambda url, **k: calls.append(url) or _Resp(_png()))
+    for i in (40, 71, 72):
+        name = units[i]['src'].rsplit('/', 1)[1]
+        assert name not in warmed
+        assert S.image_path(name)
+        assert calls[-1] == urls[i]
+    assert units[-1]['video'] == '/api/v1/files/72.mp4'

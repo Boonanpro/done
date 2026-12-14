@@ -2127,7 +2127,7 @@ export function ListenScreen({ docId }: { docId: string }) {
       <div
         ref={scrollerRef}
         data-scroller
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain lg:[&::-webkit-scrollbar]:w-5 lg:[&::-webkit-scrollbar-thumb]:min-h-9 lg:[&::-webkit-scrollbar-thumb]:rounded-full lg:[&::-webkit-scrollbar-thumb]:border-x-4 lg:[&::-webkit-scrollbar-thumb]:border-transparent lg:[&::-webkit-scrollbar-thumb]:bg-clip-padding"
         onWheel={() => { lastUserScroll.current = Date.now(); }}
         onTouchMove={() => { lastUserScroll.current = Date.now(); }}
         onScroll={onScrollerScroll}
@@ -2373,7 +2373,8 @@ export function ListenScreen({ docId }: { docId: string }) {
       </div>
       {chatSide && (
         <aside ref={chatRef} aria-label="ダンと台本" style={chatW.style} className="relative w-[var(--side-w)] shrink-0 border-l border-stone-200 bg-background text-foreground">
-          <SideResizeHandle side={chatW} />
+          {/* Keep the resize target on the chat side, clear of the document scrollbar. */}
+          <SideResizeHandle side={chatW} className="left-0" />
           <ListenChat docId={docId} thumbOpen={!!thumb} />
         </aside>
       )}
