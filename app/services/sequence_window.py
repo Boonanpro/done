@@ -67,6 +67,11 @@ def trim_sequence(sequence: dict[str, Any], assets: dict[str, dict[str, Any]],
                     cut["scene_offset"] = _f(clip.get("scene_offset")) + rel
                     cut["_placement_offset"] = _f(clip.get("_placement_offset")) + rel
                 if na > fa:
+                    if rel <= 18 and par._clip_speed(clip) == 1 and not par._clip_box_keys(clip):
+                        # On short split shots the segment renderer can preserve
+                        # the source fps phase by seeking from the original cut.
+                        cut["_preroll_frames"] = na - fa
+                        cut["_preroll_start"] = _f(clip.get("source_start"))
                     _shift_source(cut, clip, assets.get(str(clip.get("asset_id") or "")), rel, fps)
                     for field in ("transform_keys", "region_keys"):
                         if isinstance(clip.get(field), list) and clip[field]:

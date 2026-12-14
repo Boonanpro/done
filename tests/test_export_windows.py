@@ -304,3 +304,25 @@ def test_caption_page_recovers_during_dashboard_restart(monkeypatch):
     with pytest.raises(error):
         png.open_caption_page(page, "http://127.0.0.1:3000")
     assert page.goto.call_count == 8
+
+
+def test_window_boundary_does_not_restart_fractional_source_clock(room, tmp_path, monkeypatch):
+    monkeypatch.setattr(r, "_native_export_canvas", lambda fmt: (64, 36))
+    monkeypatch.setattr(r, "_EXPORT_CHUNK_MIN_CLIPS", 1)
+    monkeypatch.setattr(r, "_EXPORT_WINDOW_SEC", 7.6)
+    src = tmp_path / "room" / "src.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "nullsrc=s=64x36:r=60000/1001:d=60,geq=lum='20+mod(N*73,200)':cb=128:cr=128",
+                    "-c:v", "libx264", "-g", "30", str(src)], check=True)
+    assets = tmp_path / "room" / "assets.json"
+    data = json.loads(assets.read_text())
+    data[0]["metadata"].update(duration=60, has_audio=False, fps=60000/1001)
+    assets.write_text(json.dumps(data))
+    seq = dict(format="16:9", frame_rate=FPS, tracks=[dict(type="video", clips=[
+        dict(asset_id="v", timeline_start=0, timeline_end=11, source_start=47+19/30, source_end=58+19/30)])])
+    ins = dict(no_register=True, timeline=dict(sequence=seq))
+    result = r._render_sequence_job("room", "parts", "c", ins, tmp_path)
+    monkeypatch.setenv("DAN_EXPORT_SINGLE_PASS", "1")
+    single = r._render_sequence_job("room", "single", "c", ins, tmp_path)
+    a, b = (_frames(Path(o["output_path"])).mean((1, 2)) for o in (result, single))
+    assert np.max(np.abs(a - b)) < 3

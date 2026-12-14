@@ -2685,11 +2685,17 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
         nfr = _clip_frame_count(clip, timeline_fps)
         out_dur = nfr / timeline_fps
         sp = 1.0 if is_freeze else _clip_speed(clip)
+        # Restarting fps at the new seek point can change which source sample
+        # wins (e.g. 59.94 -> 30). Drop the prefix *after* rate conversion.
+        prefix = int(clip.get("_preroll_frames", 0)) if segment and not is_freeze and sp == 1 else 0
+        drop = f",trim=start_frame={prefix},setpts=PTS-STARTPTS" if prefix else ""
+        if prefix:
+            source_start = float(clip["_preroll_start"])
         if not is_freeze and sp == 1.0:
             first = _frame_index(float(clip.get("timeline_start") or 0), timeline_fps)
             sframe = round((source_start + first / timeline_fps - float(clip.get("timeline_start") or 0)) * timeline_fps)
             source_start = max(0.0, (sframe - 0.5) / timeline_fps)
-            source_end = (sframe + nfr - 0.5) / timeline_fps
+            source_end = (sframe + nfr + prefix - 0.5) / timeline_fps
         elif not is_freeze:
             # speed ≠ 1: the first output frame shows the source at s_first; nfr frames take nfr/fps × sp
             first = _frame_index(float(clip.get("timeline_start") or 0), timeline_fps)
@@ -2754,7 +2760,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 setpts = f"setpts=PTS-STARTPTS,{_scale},tpad=stop_mode=clone:stop_duration={out_dur:.3f}"
             else:
                 _pad = f",tpad=stop_mode=clone:stop_duration={pad_needed:.3f}" if pad_needed > 0.02 else ""
-                setpts = f"{_setpts0(sp)},{_scale}{_pad}"
+                setpts = f"{_setpts0(sp)},{_scale}{drop}{_pad}"
             filters.append(
                 _movie_input(source_path, source_start) + ","
                 f"trim=start={source_start:.4f}:end={source_end:.4f},"
@@ -2801,7 +2807,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 filters.append(
                     _movie_input(source_path, source_start) + ","
                     f"trim=start={source_start:.4f}:end={source_end:.4f},"
-                    f"{_setpts0(sp)},scale={cw}:{ch}:force_original_aspect_ratio=disable,setsar=1,fps={fps_filter},{crop_filt}setsar=1{tpad}{grade},format=yuv444p"
+                    f"{_setpts0(sp)},scale={cw}:{ch}:force_original_aspect_ratio=disable,setsar=1,fps={fps_filter}{drop},{crop_filt}setsar=1{tpad}{grade},format=yuv444p"
                     f"[src{rendered_count}]"
                 )
                 filters.append(
