@@ -9,8 +9,8 @@ speak: |
   - 台本室。台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
-fingerprint: 08ead37060541337
-described: 88abccfa2e1cb6c7
+fingerprint: 07b0d30ced59d37c
+described: b8811d9ad783928f
 last_review: "2026-11-21 説明は変えない: main の開く速さの直しを取り込んだだけ。説明は今回のサムネの会話の分で書き直し済み"
 ---
 # 台本室（台本を聞いて直す画面）
@@ -21,6 +21,8 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 
 - 上の帯: 台本の題、「コメント N」（PC は解決済みの出し入れ、スマホは全部のコメントと提案の欄）、声の選び、「共有」（`[data-testid="share-copy"]`。相手に送るリンクをコピーする。リンク先は作業用ではなくお客さん用の写しで、リンクを知る人は誰でも編集・コメントできる。初めて押した時に写しができ、台本が写しより進んでいれば欄に「今の台本に更新する」が出る。app/services/script_share.py、2026-11-20 本人）、「ドキュメント」（元の Google ドキュメントを開く）。右の「ダンと台本」の会話の欄は白い地（`.theme-light`、11/20 本人「黒じゃなくて白に」）。
 - 本文（`[data-testid="script-editor"]`）: タイトル、白い枠の中のサムネ・タイトル・前提と狙い（読まない）、「◎台本」から下の本文。全体が1枚の編集面で、文や段落ごとの枠は無い（2026-11-19 本人「黄色い枠…余計なものを付けるな。Googleドキュメントと同じくらいの使い勝手にしろ」）。
+  - 本文の動画は再生前から映像の一場面が大きく見える。再生しても同じ大きさで、読み上げは止まる。
+  - PCでは本文の右端のスクロールバーを上下にドラッグして読む。チャットの幅を変える時は、境目のチャット側を左右にドラッグする。
   - 鳴っている文に薄い橙の帯（打っている間は消える）。コメントの付いた文は薄い黄色。提案は緑の下線（足す）・赤の線（消す）。みきさんの提案は紫。ダンの提案をみきさんが書き換えた所は、ダンの字が緑・赤のまま、打った字だけ紫（`[data-who="dan"]`、11/21）。
   - 押し方（11/21 本人「1回は何もせず、2回で紐づいてるコメントやカードに遷移」）: PC は1回押すとカーソルだけ、提案・コメントのある所をダブルクリックでその札へ。段落にマウスを乗せると左に ▶（`[data-testid="play-para"]`、鳴っていれば ‖）が出て、そこから聞く。文字から ▶ へ左に動かしても消えない（本文の左に見えない帯 `[data-play-gutter]`、11/21 本人「押そうとすると消える」）。スマホは1回でそこで直せ、2回続けて押すと札（札の無い所は再生・停止）。
   - 段落をまたいで選べる。選ぶと、PC は本文と右の札の間、スマホは選んだ所の下に丸いコメントの印（「コメントを追加」）。
@@ -50,5 +52,5 @@ last_review: "2026-11-21 説明は変えない: main の開く速さの直しを
 - ボタンの字: 「開く」、「やめる」
 - 見出し: 「台本室」
 
-<!-- place_map:files {"app/api/script_listen_screen.py": "d50e4cd674", "app/services/script_listen.py": "e51bc3b902", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "4c2a7f5c1e", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "02434d5b88", "frontend/src/lib/script-listen-api.ts": "764e9ada1c"} -->
+<!-- place_map:files {"app/api/script_listen_screen.py": "d50e4cd674", "app/services/script_listen.py": "88af82fcd0", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "1d4dbab590", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "d6a7946599", "frontend/src/lib/script-listen-api.ts": "234ae77655"} -->
 <!-- place_map:auto:end -->
