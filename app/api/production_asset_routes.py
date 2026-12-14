@@ -2537,7 +2537,7 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
 def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                           out_path: Path, *, video_only: bool = False,
                           segment: bool = False, still: bool = False,
-                          hardware: bool | None = None) -> tuple[int, int, int] | None:
+                          hardware: bool | None = None, metal=None) -> tuple[int, int, int] | None:
     """One FFmpeg filtergraph over the given timeline -> out_path. Returns
     (rendered_base_clips, width, height), or None when there is nothing to draw.
     still: out_path is a PNG of the first frame (video_only)."""
@@ -2576,6 +2576,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     concat_parts: list[str] = []
     rendered_count = 0
     for clip in base_clips:
+        if metal is not None:
+            metal.begin_base(filters, clip, rendered_count)
         if video_only and clip.get("_black_canvas"):
             nfr = _clip_frame_count(clip, timeline_fps)
             filters.append(f"color=black:s={output_width}x{output_height}:r={fps_filter},"
@@ -2723,6 +2725,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 f"[bg{rendered_count}][{layer}]overlay=0:0:eof_action=repeat{_opacity_filter(clip, alpha=False)},format=yuv420p{base_shape}{norm_tail(nfr)}[v{rendered_count}]"
             )
         elif identity or sw <= 0 or sh <= 0:
+            if metal is not None and not is_freeze and sw == output_width and sh == output_height:
+                metal.camera_source(clip, source_path, source_start, source_end, output_width, output_height, 0, 0)
             # IDENTITY (or unknown source dims): exact current cover-crop string (byte-identical).
             _scale = f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase,crop={output_width}:{output_height},setsar=1,fps={fps_filter}"
             if is_freeze:
@@ -2768,6 +2772,9 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 # nothing of the picture is on the canvas
                 filters.append(f"[bg{rendered_count}]format=yuv420p{base_shape}{norm_tail(nfr)}[v{rendered_count}]")
             else:
+                if (metal is not None and not is_freeze and ox+kx0 == oy+ky0 == 0
+                        and kx1-kx0 == output_width and ky1-ky0 == output_height):
+                    metal.camera_source(clip, source_path, source_start, source_end, cw, ch, kx0, ky0)
                 # 4:4:4 until the overlay: an odd crop / offset would otherwise shift the chroma a pixel
                 crop_filt = "" if (kx0, ky0, kx1, ky1) == (0, 0, cw, ch) else f"format=yuv444p,crop={kx1 - kx0}:{ky1 - ky0}:{kx0}:{ky0}:exact=1,"
                 filters.append(
@@ -2804,6 +2811,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
 
     if rendered_count == 0:
         return None
+    if metal is not None:
+        metal.end_base(filters)
 
     if has_audio_track:
         # concat gives a one-frame clip no length (the next clip reuses its stamp), so every
@@ -2899,9 +2908,12 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     cap_ass_fallback = False
     if cap_clips:
         try:
-            _cap_rendered = _render_caption_overlays(cap_clips, output_width, output_height, job_dir, timeline_fps)
+            render_caps = metal.captions if metal is not None else _render_caption_overlays
+            _cap_rendered = render_caps(cap_clips, output_width, output_height, job_dir, timeline_fps)
             cap_overlays = {id(c): ov for c, ov in zip(cap_clips, _cap_rendered)}
         except Exception as exc:  # noqa: BLE001
+            if metal is not None:
+                raise
             logger.warning("designed caption overlay failed, falling back to .ass: %s", exc)
             cap_ass_fallback = True
 
@@ -2911,6 +2923,10 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
     zn = 0
     for _zkind, clip in z_items:
         zn += 1
+        layer_start = len(filters)
+        if metal is not None and _zkind == "fx":
+            metal.effect(clip)
+            continue
         if _zkind == "fx":
             region = clip.get("region") if isinstance(clip.get("region"), dict) else {}
             _apply_region_spec(zn, {
@@ -2941,6 +2957,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             else:
                 # single frame: overlay's default eof_action=repeat holds it, enable= gates it
                 filters.append(_movie_input(ov["png"], 0.0) + f",format=rgba[capsrc{ci}]")
+            if metal is not None:
+                metal.layer(clip, filters[layer_start:], f"capsrc{ci}")
             filters.append(
                 f"[{video_out}][capsrc{ci}]overlay=0:0:enable='gte(t\\,{cs - half:.5f})*lt(t\\,{ce - half:.5f})'[vcap{ci}]"
             )
@@ -2972,6 +2990,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                     _movie_input(str(kdir / "%05d.png"), 0.0, fmt="image2")
                     + f",format=rgba{_grade_filter(clip)}{_opacity_filter(clip)},settb=AVTB,setpts=(N+{k_first}-0.5)/({fps_filter}*TB)[kimg{oi}]"
                 )
+                if metal is not None:
+                    metal.layer(clip, filters[layer_start:], f"kimg{oi}", span=(k_first, k_first+k_count))
                 filters.append(
                     f"[{video_out}][kimg{oi}]overlay=0:0:enable='gte(t\\,{(k_first - 0.5) / timeline_fps:.5f})"
                     f"*lt(t\\,{(k_first + k_count - 0.5) / timeline_fps:.5f})':eof_action=repeat[vkimg{oi}]"
@@ -3001,6 +3021,9 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 f"settb=AVTB,setpts=(N+{k_a}-0.5)/({fps_filter}*TB),format=rgba,"
                 f"scale=w={iow}:h={ioh}:force_original_aspect_ratio=decrease{_icrop}{_grade_filter(clip)}{_opacity_filter(clip)}[img{oi}]"
             )
+            if metal is not None:
+                metal.layer(clip, filters[-1:], f"img{oi}", span=(k_a, k_b), x=ipx, y=ipy,
+                            boxW=iow, boxH=ioh, still=True)
             filters.append(
                 f"[{video_out}][img{oi}]overlay=x={_ix}:y={_iy}"
                 f":enable='gte(t\\,{(k_a - 0.5) / timeline_fps:.5f})*lt(t\\,{(k_b - 0.5) / timeline_fps:.5f})':eof_action=repeat[vimg{oi}]"
@@ -3172,6 +3195,8 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 stretch=str(clip.get("fit") or "cover") == "stretch")
             filters.extend(layer_lines)
             filters.append(f"[{layer}]setpts=PTS{t0:+.5f}/TB{_opacity_filter(clip)}[ovm{oi}]")
+            if metal is not None:
+                metal.layer(clip, filters[layer_start:], f"ovm{oi}")
             filters.append(
                 f"[{video_out}][ovm{oi}]overlay=0:0:enable='gte(t\\,{ts - half:.5f})*lt(t\\,{te - half:.5f})'[vov{oi}]"
             )
@@ -3218,11 +3243,15 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             )
             video_out = f"vov{oi}"
             continue
+        if metal is not None:
+            metal.layer(clip, filters[layer_start:], f"ov{oi}", x=_mx, y=_my, odd=bool(_odd))
         filters.append(
             f"[{video_out}][ov{oi}]overlay={_mx}:{_my}{_ov_mode}:enable='gte(t\\,{ts - half:.5f})*lt(t\\,{te - half:.5f})'{_ov_back}[vov{oi}]"
         )
         video_out = f"vov{oi}"
 
+    if metal is not None:
+        return rendered_count, output_width, output_height
     if cap_clips and not cap_ass_fallback:
         # rgba caption overlays intermix with yuv layers — settle the final pix_fmt once
         filters.append(f"[{video_out}]format=yuv420p[vcapf]")
@@ -3404,10 +3433,17 @@ def _render_sequence_job(room_id: str, job_id: str, content_id: str, instruction
         return None
     out_path = job_dir / f"{job_id}_sequence.mp4"
     ranges = _requested_ranges(instruction)
+    engine = "ffmpeg"
+    passed = None
+    if not ranges and sys.platform == "darwin":
+        from app.services.metal_export import try_render
+        passed = try_render(room_id, job_id, instruction, job_dir, out_path)
+        if passed:
+            engine = "metal"
     if ranges:
         from app.services.sequence_window import render_ranges
         passed = render_ranges(room_id, job_id, instruction, job_dir, out_path, ranges)
-    else:
+    elif not passed:
         windows = _export_windows(sequence, instruction)
         base, _ = _sequence_z_items(sequence)
         fps = _sequence_frame_rate(sequence)
@@ -3438,7 +3474,7 @@ def _render_sequence_job(room_id: str, job_id: str, content_id: str, instruction
         logger.warning("screen blur post-pass skipped: %s", exc)
 
     if instruction.get("no_register"):
-        return {"output_path": str(out_path), "render_engine": "ffmpeg",
+        return {"output_path": str(out_path), "render_engine": engine,
                 "render_size": f"{output_width}x{output_height}"}
     output_asset = _add_generated_video_asset(
         room_id,
@@ -3451,6 +3487,7 @@ def _render_sequence_job(room_id: str, job_id: str, content_id: str, instruction
         "output_path": str(out_path),
         "output_url": output_asset.get("proxy_url"),
         "rendered_clip_count": rendered_count,
+        "render_engine": engine,
         "render_size": f"{output_width}x{output_height}",
     }
 

@@ -190,6 +190,10 @@ def test_export_gap_overlap_and_empty_window(room, tmp_path, monkeypatch):
 
 def test_darwin_session_unavailable_uses_x264(room, tmp_path, monkeypatch):
     monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (320, 180))
+    from app.services import metal_export
+    def unavailable(*args):
+        raise RuntimeError("Metal device unavailable")
+    monkeypatch.setattr(metal_export, 'render', unavailable)
     monkeypatch.setattr(r, '_use_videotoolbox', lambda *args: True)
     monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
     monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)

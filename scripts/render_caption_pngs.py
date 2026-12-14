@@ -196,8 +196,18 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001
                 failures += 1
                 print(f"FAIL {item.get('seq_dir') or item.get('png')} {exc}")
+        # The isolated browser driver can hang on shutdown even when all PNGs
+        # have been written. Bound only shutdown, preserving any render failures.
+        status = 1 if failures else 0
+        if __name__ == "__main__":
+            import threading
+            sys.stdout.flush()
+            sys.stderr.flush()
+            shutdown = threading.Timer(15, os._exit, args=(status,))
+            shutdown.daemon = True
+            shutdown.start()
         browser.close()
-    return 1 if failures else 0
+    return status
 
 
 if __name__ == "__main__":
