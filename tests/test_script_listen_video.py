@@ -30,3 +30,12 @@ def test_plain_picture_and_page_link_stay_pictures():
     assert 'video' not in _image(_doc())
     assert 'video' not in _image(_doc('https://example.com/page'))
     assert 'video' not in _image(_doc('javascript:alert(1).mp4'))
+
+
+def test_film_reserves_its_frame_before_the_poster_arrives():
+    doc = _doc('https://example.com/portrait.mp4')
+    obj = doc['inlineObjects']['i.0']['inlineObjectProperties']['embeddedObject']
+    obj['size'] = {'width': {'magnitude': 225}, 'height': {'magnitude': 500}}
+    assert _image(doc)['posterRatio'] == 0.45
+    obj['size']['height']['magnitude'] = 0
+    assert 'posterRatio' not in _image(doc)
