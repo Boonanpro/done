@@ -19,8 +19,8 @@ watches:
   - frontend/src/components/script-listen/listen-screen.tsx
   - frontend/src/components/script-listen/listen-chat.tsx
   - app/services/script_rooms.py
-fingerprint: 3f869c91800f932a
-described: 1e7003f321a7c1c5
+fingerprint: 52c76235d6ace8ab
+described: 300e591c14d55203
 last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話欄のまま。本体の部屋が変わった時に前の会話欄を探せなかった不具合を直しただけで、画面の見え方と使い方は同じ"
 ---
 # 台本室の「ダンと台本」
@@ -37,6 +37,7 @@ last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話
 - `decide-all` 下の再生の段の右にある「すべて承認」「すべて却下」。提案が1つでもある時だけ出る。
 - `cast` 登場人物の札（2026-12-02 本人「#ヨダ #スヤ…読み上げちゃう。読み上げない登場人物の札を」）。ドキュメントでは「＃名前」だけの段落、画面では人物の色の札（右に声の短い名前）になり、読まない。その下の文は左に人物の色の線が付き、次の札までその人物の声で読む。札を押すと、その人物の声と「この札を別の人物に」が出る。下の再生の段に今の文の話し手が出る。
 - `insert-toggle` 上の帯の「＋ 入れる」。今いる段落の上に登場人物の札（今までの人物か新しい人物）を入れる。画像もここから（今いる段落の下に）。打った直しと同じ道で入るので、提案モードなら提案になる。
+- `video` 本文の中の映像（12/14 本人「その台本室に今画像しかないですけど、あの、映像も入れてください」）。ドキュメントでは映像の1コマの絵（真ん中に▶）で、その絵のリンクが映像の公開URL（.mp4 など）。画面ではその所に再生できる映像が出る（表紙はその1コマ）。映像を再生すると読み上げが止まり、読み上げを始めると映像が止まる。原液へは build.py の `!video 名前.mp4` で入れる。
 - `voice-toggle` 上の帯の「声」。登場人物ごとの声と札の無い文の声。声は男性1 阿井田・男性2 fumifumi・女性1 まい・女性2 中2（12/2 本人「男女2種類ずつ…高品質なもの」。18種類を同じ台本の文で比べた上位。比べた音は dan-workspace/tts-compare/v2/）。▶ で試しの一言。人物の声は台本ごとに ~/.dan/script-listen/cast/<台本のID>.json に残る（ドキュメントには札だけ）。選んでいない人物には、ほかの人物と重ならない声が順に付く。
 - `dan-mark` ダンがドキュメントで文字を選んでいる・打ち込んでいる間だけ、その文が青く光り左に青い線が出る。考えている間は光らない。入った提案は一瞬光って、普通の緑と赤の線になる。
 - `screen-state` みきさんのカーソルの文・選んだ文字・サムネの編集を開いているか（開いていればその作品と選んだ部品）。画面が数秒ごとに知らせ、ダンの前置きに入る。
@@ -60,5 +61,5 @@ last_review: "2026-12-02 説明は変えない: 台本1つにつき1つの会話
 - ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
 - 試験の印: 「script-editor」、「listen-topbar」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
 
-<!-- place_map:files {"app/services/script_rooms.py": "435b619d0f", "frontend/src/components/script-listen/listen-screen.tsx": "02434d5b88"} -->
+<!-- place_map:files {"app/services/script_rooms.py": "435b619d0f", "frontend/src/components/script-listen/listen-screen.tsx": "fdb34e05eb"} -->
 <!-- place_map:auto:end -->
