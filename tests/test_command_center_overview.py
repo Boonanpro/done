@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 class ReviewEvidenceTests(unittest.TestCase):
     def test_role_is_added_only_to_owned_hub(self):
         service = MagicMock()
-        query = service.supabase.table.return_value.select.return_value.eq.return_value.contains.return_value
+        query = service.supabase.table.return_value.select.return_value.eq.return_value.or_.return_value
         with patch.object(cc, 'ProjectService', return_value=service):
             cc._hub_rooms.clear()
             query.execute.return_value.data = [{'room_id': 'room'}]

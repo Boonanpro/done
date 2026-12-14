@@ -15,7 +15,15 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 
 import { VoiceSession } from './voice-session';
 
-type CallOptions = { stageWidthClass?: string; chatTitle?: string; followRoomFocus?: boolean };
+type CallOptions = {
+  stageWidthClass?: string; chatTitle?: string; followRoomFocus?: boolean;
+  /** 開発室の「会話の流れ」の試し: 文字を声にしてマイクへ混ぜられる通話（voice-session.tsx の CALL_SAY_EVENT） */
+  typedVoice?: boolean;
+  /** 通話画面（/call）からかけた通話としてサーバーに頼む */
+  asCallScreen?: boolean;
+  /** 通話の資料・光・知らせの帯を、かけた画面が自分で描く（この部品は描かない） */
+  stageOutside?: boolean;
+};
 type Msg =
   | { type: 'status'; room: string | null; from: string }
   | { type: 'ask-status'; from: string }
@@ -124,6 +132,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
           focusRoomId={call.followRoomFocus === false ? call.room : focusRoom}
           chatTitle={call.chatTitle}
           stageWidthClass={call.stageWidthClass}
+          typedVoice={call.typedVoice}
+          asCallScreen={call.asCallScreen}
+          stageOutside={call.stageOutside}
           onClose={() => setCall(null)}
         />
       )}
