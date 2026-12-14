@@ -1137,6 +1137,12 @@ def _blur_chain_masked(video_in: str, idx: int, mask_path: Path, bt: dict[str, A
     return ";\n".join(parts), cur
 
 
+def _region_enable(start: float, end: float) -> str:
+    # These timestamps are already on the frame grid. Rounding to milliseconds
+    # drops the first tick of e.g. a mask starting on frame 2 of a 30 fps video.
+    return f"enable='gte(t\\,{start - 1e-7:.9f})*lt(t\\,{end - 1e-7:.9f})'"
+
+
 def _blur_chain(video_in: str, idx: int, x: int, y: int, w: int, h: int, start: float, end: float, style: str) -> tuple[str, str]:
     """Return (filter_string, out_label) for a time-gated regional blur/mosaic overlay."""
     out = f"vblur{idx}"
@@ -1152,7 +1158,7 @@ def _blur_chain(video_in: str, idx: int, x: int, y: int, w: int, h: int, start: 
     filt = (
         f"[{video_in}]split[{base}][{crop}];"
         f"[{crop}]{proc}[{blurred}];"
-        f"[{base}][{blurred}]overlay={x}:{y}:enable='gte(t\\,{start:.3f})*lt(t\\,{end:.3f})'[{out}]"
+        f"[{base}][{blurred}]overlay={x}:{y}:{_region_enable(start, end)}[{out}]"
     )
     return filt, out
 
@@ -1165,7 +1171,7 @@ def _focus_chain(video_in: str, idx: int | str, x: int, y: int, w: int, h: int,
     region + subtle outside dim; zoom = punch-in toward the region's centre."""
     out = f"vfx{idx}"
     fps_s = f"{fps:g}"
-    en = f"enable='between(t\\,{start:.3f}\\,{end:.3f})'"
+    en = _region_enable(start, end)
     x0, x1, y0, y1 = x, x + w, y, y + h
     if style == "zoom":
         z = max(1.1, min(3.0, float(strength or 1.6)))
@@ -1185,7 +1191,7 @@ def _focus_chain(video_in: str, idx: int | str, x: int, y: int, w: int, h: int,
     s0 = max(0.0, float(start))
     span = max(1.0 / fps, float(end) - s0)
     cut = f"trim=start={s0:.4f}:end={s0 + span:.4f},setpts=PTS-STARTPTS"
-    back = f"setpts=PTS+{s0:.4f}/TB"
+    back = f"setpts=PTS+round({s0:.9f}/TB)"
     src = f"s={frame_w}x{frame_h}:r={fps_s}:d={span:.4f}"
     if style == "spotlight":
         dim = 1.0 - 0.55 * op
@@ -1226,7 +1232,7 @@ def _box_chain(video_in: str, idx: int | str, x: int, y: int, w: int, h: int,
     solid = 範囲を色で塗る。色は effect_color（frame 既定 #ffe14d・solid 既定 #000000）、
     不透明度 effect_opacity。画面の drawRegionEffect と同じ決まり。"""
     out = f"vbox{idx}"
-    en = f"enable='between(t\\,{start:.3f}\\,{end:.3f})'"
+    en = _region_enable(start, end)
     color = str(clip.get("effect_color") or "").strip()
     if not re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})", color):
         color = "#ffe14d" if style == "frame" else "#000000"
@@ -1317,8 +1323,8 @@ def _blur_chain_kf_sized(video_in: str, idx: int, kf: list[tuple[float, float, f
         f"color=black:s=2x{frame_h}:r={fps_filter}:d={span:.4f},format=gray,"
         f"geq=lum='255*between(Y\\,{y0}\\,{y1})',scale={frame_w}:{frame_h}:flags=neighbor[{mask}y];"
         f"[{mask}x][{mask}y]blend=all_mode=darken,format=gray[{mask}];"
-        f"[{blurred}][{mask}]alphamerge,setpts=PTS+{s0:.4f}/TB[{bm}];"
-        f"[{base}][{bm}]overlay=0:0:enable='gte(t\\,{start:.3f})*lt(t\\,{end:.3f})':eof_action=pass[{out}]"
+        f"[{blurred}][{mask}]alphamerge,setpts=PTS+round({s0:.9f}/TB)[{bm}];"
+        f"[{base}][{bm}]overlay=0:0:{_region_enable(start, end)}:eof_action=pass[{out}]"
     )
     return filt, out
 
@@ -1338,7 +1344,7 @@ def _blur_chain_kf(video_in: str, idx: int, xe: str, ye: str, w: int, h: int,
     filt = (
         f"[{video_in}]split[{base}][{full}];"
         f"[{full}]{proc},crop={w}:{h}:x='{xe}':y='{ye}'[{blurred}];"
-        f"[{base}][{blurred}]overlay=x='{xe}':y='{ye}':enable='gte(t\\,{start:.3f})*lt(t\\,{end:.3f})'[{out}]"
+        f"[{base}][{blurred}]overlay=x='{xe}':y='{ye}':{_region_enable(start, end)}[{out}]"
     )
     return filt, out
 

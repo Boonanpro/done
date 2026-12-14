@@ -92,3 +92,17 @@ def test_separable_mask_matches_original_full_frame_formula(tmp_path):
     expected = _run(_base(24) + ';' + old, out, tmp_path, 24)
     actual = _run(_base(24) + ';' + graph, out, tmp_path, 24)
     np.testing.assert_array_equal(actual, expected)
+
+
+def test_non_integer_millisecond_edges_do_not_lose_first_or_last_frame(tmp_path):
+    plain = _plain(tmp_path, 10)
+    for start in (1, 2):
+        s, e = start / FPS, (start + 5) / FPS
+        kf = [(s, 0., 0., .55, .55), (e, .02, .02, .60, .60)]
+        for filt, out in (
+            _focus_chain("vin", 1, 40, 30, 80, 60, W, H, s, e, "spotlight", FPS, None, 1.0),
+            _blur_chain_kf_sized("vin", 1, kf, W, H, s, e, "mosaic", FPS)
+        ):
+            result = _run(_base(10) + ";" + filt, out, tmp_path, 10)
+            changed = np.flatnonzero(np.abs(plain - result).mean((1, 2, 3)) > 1)
+            assert changed.tolist() == list(range(start, start + 5))
