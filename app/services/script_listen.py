@@ -226,6 +226,20 @@ def _image(doc, element):
     return (emb.get('imageProperties') or {}).get('contentUri')
 
 
+VIDEO_EXT = ('.mp4', '.m4v', '.mov', '.webm')
+
+
+def _video_link(element):
+    """A picture whose link is a film shows as that film (12/14 本人「その台本室に今画像しかないですけど、あの、映像も
+    入れてください」): the doc holds one frame of it with the film's public address as the picture's link, and the screen
+    plays the film where the frame is. Dan's own public files are given as a path, so they open from any address of the
+    screen."""
+    url = (((element.get('textStyle') or {}).get('link') or {}).get('url') or '').strip()
+    if not re.match(r'^https?://', url) or not url.split('?')[0].split('#')[0].lower().endswith(VIDEO_EXT): return None
+    own = re.match(r'^https?://(?:dan\.paina\.info|localhost(?::\d+)?)(/api/v1/files/[\w.\-]+)$', url.split('?')[0])
+    return own.group(1) if own else url
+
+
 def outline(doc):
     """The doc cut into what the screen shows: the title, the top part (thumbnail, title, aim) with its pictures, and
     the script's headings, notes and sentences. Only sentences are spoken. Suggestions are shown as they are in the doc
@@ -249,6 +263,8 @@ def outline(doc):
             src = e.get('inlineObjectElement') and _image(doc, e)
             if not src: continue
             img = {'kind': 'image', 'src': src, 'id': e['inlineObjectElement'].get('inlineObjectId'), 'para': pi}
+            video = _video_link(e['inlineObjectElement'])
+            if video: img['video'] = video
             sug = (e['inlineObjectElement'].get('suggestedInsertionIds') or [None])[0]
             gone = (e['inlineObjectElement'].get('suggestedDeletionIds') or [None])[0]
             if sug: img['ins'] = sug
