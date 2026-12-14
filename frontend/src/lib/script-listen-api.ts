@@ -14,7 +14,7 @@ export type ListenUnit =
   /** A picture where it is in the doc. ins / del: the suggestion that adds / takes it out. */
   | { n: number; kind: 'image'; src: string; id?: string; para?: number; ins?: string; del?: string; section?: string;
       /** A film: the picture is one frame of it and this is the film to play (the picture's link in the doc). */
-      video?: string;
+      video?: string; posterRatio?: number;
       /** A picture of the top part (a thumbnail): its place among them, and its work made of parts when it has one. */
       thumb_order?: number; thumb?: string }
   | { n: number; kind: 'heading'; level: number; text: string; read: boolean; segs?: Seg[]; para?: number }

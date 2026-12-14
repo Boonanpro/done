@@ -220,10 +220,9 @@ def _segs(chars):
     return segs
 
 
-def _image(doc, element):
+def _embedded_object(doc, element):
     obj = (doc.get('inlineObjects') or {}).get((element.get('inlineObjectElement') or {}).get('inlineObjectId'), {})
-    emb = (obj.get('inlineObjectProperties') or {}).get('embeddedObject') or {}
-    return (emb.get('imageProperties') or {}).get('contentUri')
+    return (obj.get('inlineObjectProperties') or {}).get('embeddedObject') or {}
 
 
 VIDEO_EXT = ('.mp4', '.m4v', '.mov', '.webm')
@@ -260,11 +259,20 @@ def outline(doc):
         # Pictures show where they are in the doc, in the script too (11/20 本人「スクショはどこにあるん？該当部分に
         # 貼っといて」: the screenshots Dan put under the comment line were in the doc but not on the screen).
         for e in p.get('elements', []):
-            src = e.get('inlineObjectElement') and _image(doc, e)
+            if not e.get('inlineObjectElement'): continue
+            emb = _embedded_object(doc, e)
+            src = (emb.get('imageProperties') or {}).get('contentUri')
             if not src: continue
             img = {'kind': 'image', 'src': src, 'id': e['inlineObjectElement'].get('inlineObjectId'), 'para': pi}
             video = _video_link(e['inlineObjectElement'])
-            if video: img['video'] = video
+            if video:
+                img['video'] = video
+                # Reserve the frame while the poster travels, including on a cold cache.
+                size = emb.get('size') or {}
+                w = (size.get('width') or {}).get('magnitude') or 0
+                h = (size.get('height') or {}).get('magnitude') or 0
+                if w > 0 and h > 0:
+                    img['posterRatio'] = w / h
             sug = (e['inlineObjectElement'].get('suggestedInsertionIds') or [None])[0]
             gone = (e['inlineObjectElement'].get('suggestedDeletionIds') or [None])[0]
             if sug: img['ins'] = sug
@@ -418,14 +426,18 @@ def image_path(name):
         return out
 
 
-def _inline_images(units, most=40):
+def _inline_images(units, prefetch_limit=40):
     """The doc's picture links only open from a server (a browser signed in to Google gets refused, 11/19), so the
     answer gives each picture an address of ours (/api/v1/script-listen/img/<name>); the server fetches the picture
     from the doc, makes it small and keeps it when the browser first asks. 11/21 本人「台本読み上げページも遅い」: the
     pictures used to travel inside the answer as data (620 kB of the 690 kB the screen waited for on every opening) and
     the answer waited for Google to send them (4–5 s whenever they were not in memory)."""
     fresh = {}
-    for u in [x for x in units if x['kind'] == 'image'][:most]:
+    # Every picture, including a video's poster, needs a browser-readable URL.
+    # Limit only the eager downloads, or later posters collapse to black bars.
+    for u in units:
+        if u['kind'] != 'image':
+            continue
         key = u['src'].split('?')[0]
         name = _image_cache.get(key)
         if not name:
@@ -448,7 +460,7 @@ def _inline_images(units, most=40):
             tmp.replace(links)
         except Exception:
             pass
-        for name in fresh:   # fetch them now, so the browser rarely waits
+        for name in list(fresh)[:prefetch_limit]:
             if not _kept_image(name):
                 threading.Thread(target=_fetch_quietly, args=(name,), daemon=True).start()
 
