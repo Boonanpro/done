@@ -2967,13 +2967,15 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             ce = float(ov["end"])
             if ov["kind"] == "anim":
                 # PNG sequence -> a moving overlay. Read at the sampling fps, then shift
-                # its PTS so frame 0 lands at the caption's start time. image2 defaults
+                # its PTS so frame 0 lands at the caption's start time. Floor to
+                # the preceding AVTB tick so frame-centre ties never slip a frame
+                # when the local origin changes at a window boundary. image2 defaults
                 # to 25fps — retime from the frame INDEX so the sampling fps is exact.
                 fps = float(ov["fps"])
                 pattern = str(ov["seq_dir"] / "%05d.png")
                 filters.append(
                     _movie_input(pattern, 0.0, fmt="image2")
-                    + f",format=rgba,settb=AVTB,setpts=N/({fps:g}*TB)+{cs - half:.5f}/TB[capsrc{ci}]"
+                    + f",format=rgba,settb=AVTB,setpts=floor((N/{fps:g}+{cs - half:.9f}-0.000001)/TB)[capsrc{ci}]"
                 )
             else:
                 # single frame: overlay's default eof_action=repeat holds it, enable= gates it
@@ -2981,7 +2983,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             if metal is not None:
                 metal.layer(clip, filters[layer_start:], f"capsrc{ci}")
             filters.append(
-                f"[{video_out}][capsrc{ci}]overlay=0:0:enable='gte(t\\,{cs - half:.5f})*lt(t\\,{ce - half:.5f})'[vcap{ci}]"
+                f"[{video_out}][capsrc{ci}]overlay=0:0:{_region_enable(cs - half, ce - half)}[vcap{ci}]"
             )
             video_out = f"vcap{ci}"
             continue

@@ -265,3 +265,27 @@ def test_keep_motion_and_retiming_whole_if_they_fit(monkeypatch):
     assert all(0 < end-start <= 18 for start, end in windows)
     for left, right in [(9, 16), (19, 31)]:
         assert any(start <= left and right <= end for start, end in windows)
+
+
+def test_caption_half_frame_does_not_depend_on_window_origin(room, tmp_path, monkeypatch):
+    from PIL import Image
+    def render_caps(clips, width, height, folder, fps):
+        seq = folder / "caption"
+        seq.mkdir()
+        for index in range(6):
+            Image.new("RGBA", (width, height), "white" if index < 2 else "red").save(seq / f"{index:05d}.png")
+        return [dict(kind="anim", seq_dir=seq, fps=20, start=c["timeline_start"],
+                     end=c["timeline_end"]) for c in clips]
+    monkeypatch.setattr(r, "_render_caption_overlays", render_caps)
+    for start in (4, 5, 6):
+        clip = dict(text="A", timeline_start=(start + .5) / FPS, timeline_end=(start + 9) / FPS)
+        seq = dict(room["timeline"]["sequence"], duration=1, tracks=[
+            dict(type="video", clips=[dict(asset_id="v", timeline_start=0, timeline_end=1,
+                                           source_start=0, source_end=1)]),
+            dict(type="caption", clips=[clip])])
+        folder = tmp_path / str(start)
+        folder.mkdir()
+        out = folder / "out.mp4"
+        r._render_sequence_pass("room", "caption", dict(timeline=dict(sequence=seq)), folder,
+                                out, video_only=True, segment=True, hardware=False)
+        assert np.flatnonzero(_frames(out).mean((1, 2)) > 200).tolist() == list(range(start, start + 3))
