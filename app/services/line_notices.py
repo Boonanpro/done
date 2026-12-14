@@ -10,7 +10,8 @@ What a notification cannot give: messages already read (LINE takes the notificat
 launchd com.dan.line-notices) reads the notifications every 30 s and keeps each message once in
 ~/.dan/line-notices/<YYYY-MM>.jsonl; what came in while the recorder ran stays answerable after it was read.
 
-Nothing here taps the phone or changes its screen; `dumpsys` only reads. Sending stays with the outbound card.
+Notification reads never operate the screen. A separate worker checks reply watches and can refresh the idle
+development Galaxy for a watched chat (line_reply_screen). Sending stays with the outbound card.
 """
 import json
 import os
@@ -94,9 +95,11 @@ def parse(dump):
             if title == 'LINE':   # 「〇〇が友だちになりました」 and LINE's own notices
                 continue
             stamp = re.search(r'when=(\d{12,14})', block)
-            mid = extras.get('line.message.id') or f"n{stamp.group(1) if stamp else ''}{hashlib.sha256(title.encode()).hexdigest()[:10]}"
+            if not stamp:
+                continue  # A fresh poll time must never turn an old, undated notice into a new reply.
+            mid = extras.get('line.message.id') or f"n{stamp.group(1)}{hashlib.sha256(title.encode()).hexdigest()[:10]}"
             out[mid] = {'id': mid, 'talk': talk or title, 'sender': title.split(': ')[-1], 'text': extras.get('android.text', ''),
-                        'at': int(stamp.group(1)) / 1000 if stamp else time.time(), 'group': group}
+                        'at': int(stamp.group(1)) / 1000, 'group': group}
     return sorted(out.values(), key=lambda r: r['at'])
 
 
@@ -113,8 +116,10 @@ def _file(moment):
 def recorded(days=7):
     since = time.time() - days * 86400
     rows = []
-    months = sorted({_file(since), _file(time.time())})
-    for path in months:
+    # Longer waits may span intermediate months. Chat times are kept separately from
+    # notifications so a later screen check never replays a message into pickup_sources.
+    months = (p for p in ROOT.glob('????-??.jsonl') if _file(since).name <= p.name <= _file(time.time()).name)
+    for path in [*sorted(months), ROOT / 'chat.jsonl']:
         if not path.exists():
             continue
         for line in path.read_text(encoding='utf-8').splitlines():
@@ -155,15 +160,117 @@ def notice_events(wake):
         time.sleep(30)
 
 
+def _epoch(value):
+    # Postgres omits trailing fractional zeros, Python 3.10 needs three or six digits.
+    value = re.sub(r'\.(\d+)', lambda m: '.' + m[1].ljust(6, '0')[:6], value)
+    return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+
+
+def check_replies(owner, probe=None):
+    """Promote a pending watch in place. Re-scanning after a crash/offline period is safe."""
+    from app.services import followups
+    db = followups._sb()
+    pending = db.table(followups.TABLE).select('*').eq('user_id', owner).eq('status', 'pending').execute().data
+    now_s = time.time()
+    watches = []
+    for raw in pending or ():
+        watch = followups.decode_watch_row(raw)
+        spec = watch['spec']
+        if watch['kind'] != 'reply' or (spec.get('channel') or 'any') not in ('any', 'line'):
+            continue
+        try:
+            start, end = _epoch(watch['created_at']), _epoch(spec.get('until') or watch['fire_at'])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        name = (spec.get('from') or '').strip()
+        if name and start <= now_s <= end:
+            watches.append((watch, name, start, end))
+    if not watches:
+        return 0
+    rows = recorded(days=max(7, 1 + int((now_s - min(w[2] for w in watches)) / 86400)))
+
+    # On resume LINE can stamp hours of history across many different talks
+    # with the same notification time. Wait for evidence from the chat in that case.
+    def matches(name, start, end):
+        cutoff = min(end, time.time())
+        for r in rows:
+            if r.get('group') or r.get('sender') != name or r.get('talk') != name:
+                continue
+            if not start < r['at'] <= cutoff:
+                continue
+            if r.get('clock') != 'chat':
+                talks = {n['talk'] for n in rows if n.get('clock') != 'chat' and abs(n['at'] - r['at']) <= 4}
+                if len(talks) >= 3:
+                    continue
+            yield r
+
+    if probe:
+        people = {r['sender'] for r in rows if not r.get('group')}
+        names = {name for watch, name, start, end in watches
+                 if (watch['spec'].get('channel') == 'line' or name in people
+                     or ('個人LINE' in watch['plain_note'] and '（' not in name))
+                 and not any(matches(name, start, end))}
+        if names:
+            try:
+                rows.extend(probe(names))
+            except Exception as exc:
+                print(f'{datetime.now(JST):%m-%d %H:%M:%S} LINE screen: {type(exc).__name__}', flush=True)
+    count = 0
+    for watch, name, start, end in watches:
+        hits = list(matches(name, start, end))
+        if not hits:
+            continue
+        hit = max(hits, key=lambda r: (r.get('clock') == 'chat', r['at']))
+        clock = 'トーク時刻' if hit.get('clock') == 'chat' else '通知時刻'
+        # Keep outside text out of the scheduled instruction. The original room can read the thread.
+        note = (f"個人LINE「{name}」の新着（{clock} {datetime.fromtimestamp(hit['at'], JST):%m/%d %H:%M}）。"
+                + watch['plain_note'])
+        current = datetime.fromtimestamp(time.time(), JST).isoformat()
+        change = {'note': followups.encode_watch_note('at', note, {'line_reply_id': hit['id']}),
+                  'fire_at': current, 'updated_at': current, 'claim_source': 'direct'}
+        # One conditional write, no gap between ending the wait and starting the work.
+        result = (db.table(followups.TABLE).update(change).eq('id', watch['id']).eq('user_id', owner)
+                  .eq('status', 'pending').eq('updated_at', watch['updated_at']).execute())
+        count += bool(result.data)
+    return count
+
+
+def reply_loop(changed):
+    """Keep phone and database delays out of the notification collector."""
+    from app.services.owner import resolve_owner_user_id
+    from app.services.line_reply_screen import probe
+    next_probe = 0
+    while True:
+        changed.clear()
+        try:
+            owner = resolve_owner_user_id()
+            if owner:
+                due = time.monotonic() >= next_probe
+                n = check_replies(owner, probe if due else None)
+                if due:
+                    next_probe = time.monotonic() + 120
+                if n:
+                    print(f'{datetime.now(JST):%m-%d %H:%M:%S} reply +{n}', flush=True)
+        except Exception as exc:
+            print(f'{datetime.now(JST):%m-%d %H:%M:%S} reply: {type(exc).__name__}', flush=True)
+        if changed.wait(60):
+            # Allow a burst of notifications on resume to reach the journal together.
+            time.sleep(5)
+
+
 def main():
     wake = threading.Event()
+    changed = threading.Event()
+    threading.Thread(target=reply_loop, args=(changed,), daemon=True).start()
     threading.Thread(target=notice_events, args=(wake,), daemon=True).start()
     known = {r['id'] for r in recorded(days=40)}
     failing = 0
     while True:
         try:
             added = record_once(known)
-            if added: print(f'{datetime.now(JST):%m-%d %H:%M:%S} +{added}', flush=True)
+            if added:
+                changed.set()
+                print(f'{datetime.now(JST):%m-%d %H:%M:%S} +{added}', flush=True)
             failing = 0
         except Unavailable as exc:
             failing += 1
@@ -171,7 +278,7 @@ def main():
                 print(f'{datetime.now(JST):%m-%d %H:%M:%S} {exc}', flush=True)
         except Exception as exc:   # one bad dump must not stop the recorder
             print(f'{datetime.now(JST):%m-%d %H:%M:%S} {type(exc).__name__}: {exc}', flush=True)
-        wake.wait(INTERVAL_S)
+        wake.wait(3 if failing == 1 else INTERVAL_S)
         wake.clear()
 
 

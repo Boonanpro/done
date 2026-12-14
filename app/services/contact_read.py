@@ -336,9 +336,15 @@ async def official(user_id, days=MAIL_DAYS):
 
 async def personal(days=MAIL_DAYS):
     from app.services import line_notices
-    live = await asyncio.to_thread(line_notices.now)
+    saved = await asyncio.to_thread(line_notices.recorded, days)
+    try:
+        live = await asyncio.to_thread(line_notices.now)
+    except line_notices.Unavailable:
+        if not saved:
+            raise
+        return sorted(({**r, 'unread': False, 'offline': True} for r in saved), key=lambda r: r['at'], reverse=True)
     rows = {r['id']: {**r, 'unread': True} for r in live}
-    for r in await asyncio.to_thread(line_notices.recorded, days):
+    for r in saved:
         rows.setdefault(r['id'], {**r, 'unread': False})
     return sorted(rows.values(), key=lambda r: r['at'], reverse=True)
 
@@ -352,8 +358,12 @@ async def line(user_id, who='', days=MAIL_DAYS):
             result[key] = []
             result['failed'].append(f'{label}（{str(value)[:80]}）')
             continue
+        if key == 'personal' and value and value[0].get('offline'):
+            result['failed'].append('Galaxy の現在の通知（記録済みの分のみ表示）')
         if names:
             value = [r for r in value if found_in(names, r.get('sender'), r.get('talk'), r.get('where'))]
+            if key == 'personal' and len(names) == 1:
+                value.sort(key=lambda r: norm(r.get('sender') or '') != names[0] or r.get('group', False))
         result[key] = value[:12]
     return result
 
@@ -377,10 +387,11 @@ def mail_digest(found):
 
 
 def line_digest(found):
-    lines = [f"LINE を今読んだ（{found.get('read_at')}）。個人のLINE（Galaxy の通知。未読と、通知の記録に残っている分。本人の返信・写真の中身は分からない）:"]
+    lines = [f"LINE を今読んだ（{found.get('read_at')}）。個人のLINE（トーク時刻は画面の表示。通知時刻はGalaxyが通知を出した時刻で、遅れる場合がある。写真の中身はここでは分からない）:"]
     for r in found.get('personal') or []:
         where = f"「{r['talk']}」で" if r.get('group') and r.get('talk') != r.get('sender') else ''
-        lines.append(f"  {when(r['at'])} {where}{r['sender']}: {' '.join(str(r['text']).split())[:300]}" + ('（未読）' if r.get('unread') else ''))
+        clock = 'トーク時刻' if r.get('clock') == 'chat' else '通知時刻'
+        lines.append(f"  {clock} {when(r['at'])} {where}{r['sender']}: {' '.join(str(r['text']).split())[:300]}" + ('（未読）' if r.get('unread') else ''))
     if not found.get('personal'):
         lines.append('  （該当なし）')
     lines.append('公式アカウントに届いた分（本人が管理画面から返したかはここでは分からない）:')
