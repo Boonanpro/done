@@ -2198,6 +2198,11 @@ def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> li
         covered = max(covered, b)
     # Limit the number of new masks and sources in dense sections.
     cuts = starts
+    # Restarting a retimed or animated source may shift its sample phase.
+    # Keep such a shot intact when its whole span fits the decoder budget.
+    motion = [(_frame_index(c["timeline_start"], fps), _frame_index(c["timeline_end"], fps))
+              for kind, c in layers if kind == "overlay"
+              and (c.get("transform_keys") or _clip_speed(c) != 1)]
     fx = sorted(_frame_index(float(c.get("timeline_start") or 0), fps)
                 for kind, c in layers if kind == "fx")
     sources = sorted(starts + [_frame_index(float(c.get("timeline_start") or 0), fps)
@@ -2211,12 +2216,22 @@ def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> li
             stop = end_frame
         elif i < len(cuts) and cuts[i] <= target + step // 2 and cuts[i] < end_frame:
             stop = cuts[i]
+        elif i and cuts[i-1] >= start + max(1, step // 2):
+            stop = cuts[i-1]
         else:
             stop = target
+        limit = min(end_frame, target + step // 2)
         for events, budget in ((fx, 12), (sources, 64)):
             j = bisect.bisect_left(events, start) + budget
             if j < len(events):
-                stop = min(stop, max(start + 1, events[j]))
+                limit = min(limit, max(start + 1, events[j]))
+        stop = min(stop, limit)
+        for a, b in motion:
+            if a < stop < b and b-a <= step + step // 2:
+                if start < a and (b > limit or stop-a <= b-stop):
+                    stop = a
+                elif b <= limit:
+                    stop = b
         stop = min(end_frame, skip.get(stop, stop))
         windows.append((start / fps, stop / fps))
         start = stop

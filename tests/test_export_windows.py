@@ -248,3 +248,20 @@ def test_cut_cannot_split_a_two_frame_hold(room, tmp_path, monkeypatch):
     assert len(got) == 90
     assert np.flatnonzero(got[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(31))
     assert np.abs(got[31:, 21:] - _frames(tmp_path / 'room/src.mp4')[31:90, 21:]).mean((1, 2)).max() < 2
+
+
+def test_keep_motion_and_retiming_whole_if_they_fit(monkeypatch):
+    monkeypatch.setattr(r, '_EXPORT_CHUNK_MIN_CLIPS', 1)
+    seq = {'format': '16:9', 'frame_rate': 30, 'tracks': [
+        {'type': 'video', 'clips': [
+            {'asset_id': 'v', 'timeline_start': i, 'timeline_end': i+12}
+            for i in range(0, 48, 12)]},
+        {'type': 'video', 'clips': [
+            {'asset_id': 'v2', 'timeline_start': 9, 'timeline_end': 16, 'speed': .4},
+            {'asset_id': 'v3', 'timeline_start': 19, 'timeline_end': 31,
+             'transform_keys': [{'t': 0}, {'t': 5}]}]}]}
+    windows = r._export_windows(seq, {})
+    assert windows[0][0] == 0 and windows[-1][1] == 48
+    assert all(0 < end-start <= 18 for start, end in windows)
+    for left, right in [(9, 16), (19, 31)]:
+        assert any(start <= left and right <= end for start, end in windows)
