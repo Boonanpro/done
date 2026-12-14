@@ -289,3 +289,18 @@ def test_caption_half_frame_does_not_depend_on_window_origin(room, tmp_path, mon
         r._render_sequence_pass("room", "caption", dict(timeline=dict(sequence=seq)), folder,
                                 out, video_only=True, segment=True, hardware=False)
         assert np.flatnonzero(_frames(out).mean((1, 2)) > 200).tolist() == list(range(start, start + 3))
+
+
+def test_caption_page_recovers_during_dashboard_restart(monkeypatch):
+    from scripts import render_caption_pngs as png
+    from unittest.mock import Mock
+    error = pytest.importorskip("playwright.sync_api").Error
+    monkeypatch.setattr(png.time, "sleep", lambda seconds: None)
+    page = Mock()
+    page.goto.side_effect = [error("net::ERR_CONNECTION_REFUSED"), Mock(status=503), Mock(status=200)]
+    png.open_caption_page(page, "http://127.0.0.1:3000")
+    assert page.goto.call_count == 3
+    page.goto.side_effect = error("net::ERR_CONNECTION_REFUSED")
+    with pytest.raises(error):
+        png.open_caption_page(page, "http://127.0.0.1:3000")
+    assert page.goto.call_count == 8

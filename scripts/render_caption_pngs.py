@@ -126,6 +126,25 @@ def render_scene(page, web_base: str, out_w: int, out_h: int, item: dict) -> Non
     print(f"OK {seq} (scene {n} frames @ {fps}fps)")
 
 
+def open_caption_page(page, web_base: str) -> None:
+    """A local dashboard swap must not turn designed captions into plain subtitles."""
+    from playwright.sync_api import Error
+    url = f"{web_base.rstrip('/')}/caption-frame"
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        try:
+            response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            if response is None or response.status not in (502, 503, 504):
+                return
+        except Error as exc:
+            if not any(code in str(exc) for code in ("ERR_CONNECTION_REFUSED", "ERR_CONNECTION_RESET")):
+                raise
+            if delay == 8:
+                raise
+    raise RuntimeError("caption frame unavailable")
+
+
 def main() -> int:
     spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     out_w = int(spec["outW"])
@@ -144,7 +163,7 @@ def main() -> int:
         browser = pw.chromium.launch(headless=True, channel="chrome", args=["--mute-audio"])
         _dbg("browser up; opening page")
         page = browser.new_page(viewport={"width": out_w, "height": out_h}, device_scale_factor=1)
-        page.goto(f"{web_base.rstrip('/')}/caption-frame", wait_until="domcontentloaded", timeout=30000)
+        open_caption_page(page, web_base)
         wait_for_caption(page)
         page.wait_for_function("() => typeof window.__setCaptionPayload === 'function'", timeout=15000)
         _dbg("page open; rendering items")
