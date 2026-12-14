@@ -79,8 +79,10 @@ def room_instructions(room_id: str, user_id: str) -> str:
         return ''
     cached = _hub_rooms.get(user_id)
     if not cached or time.monotonic() - cached[0] > 60:
-        rows = ProjectService().supabase.table('projects').select('room_id').eq(
-            'user_id', user_id).contains('metadata', {'role': 'command_center'}).execute().data or []
+        # Rooms that stand in for Done (ダン開発室「会話の流れ」の試しの部屋, metadata.acts_as): the same role, so a trial call
+        # and chat there behave as they do in Done (the call screen's editor and map need it). They stay hidden from the list.
+        rows = ProjectService().supabase.table('projects').select('room_id').eq('user_id', user_id).or_(
+            'metadata->>role.eq.command_center,metadata->>acts_as.eq.command_center').execute().data or []
         cached = (time.monotonic(), {row['room_id'] for row in rows})
         _hub_rooms[user_id] = cached
     return INSTRUCTIONS if room_id in cached[1] else ''

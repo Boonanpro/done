@@ -26,6 +26,12 @@ interface VoiceSessionProps {
   onClose: () => void;
   /** ダンが画面に出す物の札の幅（エディターの会話は狭い） */
   stageWidthClass?: string;
+  /** 文字を声にしてマイクへ混ぜられる（CALL_SAY_EVENT）。本物のマイクも許可されれば一緒に流す */
+  typedVoice?: boolean;
+  /** 通話画面（/call）からかけた通話としてサーバーに頼む */
+  asCallScreen?: boolean;
+  /** 資料・光・知らせの帯は、かけた画面が描く */
+  stageOutside?: boolean;
 }
 
 // 開発室の「会話の流れ」が、通話で起きたことをその場で見せるための知らせ（2026-12-14 本人「入力したら実際の出力が実際のタイミングで返ってくるように」）。
@@ -33,16 +39,25 @@ interface VoiceSessionProps {
 export type CallFlowEvent =
   | { kind: 'status'; status: string; room: string; error?: string | null; t: number }
   | { kind: 'text'; role: 'user' | 'assistant'; delta: string; t: number }
-  | { kind: 'audio'; who: 'user' | 'dan'; on: boolean; t: number };
+  | { kind: 'audio'; who: 'user' | 'dan'; on: boolean; t: number }
+  | { kind: 'session'; session: string; room: string; t: number }
+  | { kind: 'say'; id: string; phase: 'speaking' | 'done' | 'error'; error?: string; t: number };
 export const CALL_FLOW_EVENT = 'dan-call-flow';
+// 会話の流れの試しで、書いた文を声にして通話のマイクへ流す頼み（2026-12-14 本人「音声で話さなくても音声の挙動を確かめられる」）。
+// typedVoice の通話だけが受け取る。声はダンのサーバーの読み上げ（/api/v1/voice/tts）で作り、本物のマイクと同じ道で GPT-Live へ届く。
+export type CallSayRequest = { id: string; text: string };
+export const CALL_SAY_EVENT = 'dan-call-say';
 type CallFlowDetail = CallFlowEvent extends infer E ? (E extends CallFlowEvent ? Omit<E, 't'> : never) : never;
 function tellFlow(detail: CallFlowDetail) {
   if (typeof window === 'undefined') return;
   try { window.dispatchEvent(new CustomEvent(CALL_FLOW_EVENT, { detail: { ...detail, t: Date.now() } })); } catch { /* 古いブラウザ */ }
 }
 
-export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]' }: VoiceSessionProps) {
-  const standalone = usePathname() === '/call';
+export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = 'w-[520px]', typedVoice = false, asCallScreen = false, stageOutside = false }: VoiceSessionProps) {
+  const onCallPage = usePathname() === '/call';
+  const standalone = onCallPage && !stageOutside;
+  const callScreen = onCallPage || asCallScreen;
+  const sayRef = useRef<{ ctx: AudioContext; dest: MediaStreamAudioDestinationNode; queue: Promise<void> } | null>(null);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
   const [playBlocked, setPlayBlocked] = useState(false);
@@ -189,6 +204,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
     }
     micRef.current?.getTracks().forEach((t) => t.stop());
     micRef.current = null;
+    sayRef.current = null;
     if (audioRef.current) {
       audioRef.current.srcObject = null;
       audioRef.current.remove();
@@ -357,21 +373,35 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         }
       };
 
-      try {
-        mic = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-      } catch {
-        throw new Error('マイクの使用が許可されませんでした');
+      let sendStream: MediaStream;
+      if (typedVoice) {
+        // 書いた文の声と本物のマイクを1本に混ぜて送る（マイクが許可されなくても、書いた文だけで話せる）
+        const dest = audioCtx.createMediaStreamDestination();
+        const hold = audioCtx.createConstantSource(); hold.offset.value = 0; hold.connect(dest); hold.start();
+        try {
+          mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          audioCtx.createMediaStreamSource(mic).connect(dest);
+        } catch { mic = null; }
+        sayRef.current = { ctx: audioCtx, dest, queue: Promise.resolve() };
+        sendStream = dest.stream;
+      } else {
+        try {
+          mic = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch {
+          throw new Error('マイクの使用が許可されませんでした');
+        }
+        sendStream = mic;
       }
       if (!live()) {
         cleanupLocal();
         return;
       }
-      pc.addTrack(mic.getAudioTracks()[0], mic);
+      pc.addTrack(sendStream.getAudioTracks()[0], sendStream);
       // マイク音量 → 画面のふちの光
       try {
-        const src = audioCtx.createMediaStreamSource(mic);
+        const src = audioCtx.createMediaStreamSource(sendStream);
         const analyser = audioCtx.createAnalyser();
         analyser.fftSize = 1024;
         src.connect(analyser);
@@ -393,12 +423,12 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         peer.addEventListener('icegatheringstatechange', check); check();
       });
       if (!live()) { cleanupLocal(); return; }
-      const device = mic.getAudioTracks()[0]?.label || '';
+      const device = mic?.getAudioTracks()[0]?.label || '';
       const microphone = /pine[ -]?buds/i.test(device) ? 'pinebuds'
         : /built[ -]?in|internal mic|microphone array|内蔵|マイク配列|マイク アレイ|マイクアレイ|macbook/i.test(device) ? 'laptop' : 'default';
       const response = await fetch('/api/v1/voicelog/live/session', {
         method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai', standalone_call: standalone, microphone,
+        body: JSON.stringify({ room_id: roomId, sdp: peer.localDescription?.sdp, provider: 'openai', standalone_call: callScreen, microphone,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, server_delegation: true }),
       });
       const session = await response.json();
@@ -440,7 +470,37 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       setError(e instanceof Error ? e.message : '接続に失敗しました');
       setStatus('error');
     }
-  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog, standalone]);
+  }, [authHeaders, dcSend, disconnect, onClose, roomId, saveTranscript, pushLog, callScreen, typedVoice]);
+
+  // 通話がつながったら、どの通話かを知らせる（会話の流れが、その通話の資料の画面を描く）
+  useEffect(() => { if (callSession) tellFlow({ kind: 'session', session: callSession, room: roomId }); }, [callSession, roomId]);
+
+  // 書いた文を声にしてマイクへ流す（順番に1つずつ）
+  useEffect(() => {
+    if (!typedVoice) return;
+    const onSay = (ev: Event) => {
+      const req = (ev as CustomEvent<CallSayRequest>).detail;
+      const say = sayRef.current;
+      if (!req?.text || !say) { if (req?.id) tellFlow({ kind: 'say', id: req.id, phase: 'error', error: '通話がつながっていません' }); return; }
+      say.queue = say.queue.then(async () => {
+        try {
+          const res = await fetch('/api/v1/voice/tts', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ text: req.text, language: 'ja' }) });
+          if (!res.ok) throw new Error(`声を作れませんでした（${res.status}）`);
+          const buf = await say.ctx.decodeAudioData(await res.arrayBuffer());
+          if (sayRef.current !== say) return;
+          if (say.ctx.state !== 'running') await say.ctx.resume().catch(() => {});
+          const src = say.ctx.createBufferSource(); src.buffer = buf; src.connect(say.dest);
+          tellFlow({ kind: 'say', id: req.id, phase: 'speaking' });
+          await new Promise<void>(resolve => { src.onended = () => resolve(); src.start(); });
+          tellFlow({ kind: 'say', id: req.id, phase: 'done' });
+        } catch (e) {
+          tellFlow({ kind: 'say', id: req.id, phase: 'error', error: e instanceof Error ? e.message : '声を流せませんでした' });
+        }
+      });
+    };
+    window.addEventListener(CALL_SAY_EVENT, onSay);
+    return () => window.removeEventListener(CALL_SAY_EVENT, onSay);
+  }, [typedVoice, authHeaders]);
 
   // 見ている部屋が変わったらサーバーへ（つながった直後にも1回。同じ部屋は送り直さない）
   // （サーバーの通話の準備がまだなら少し待って送り直す。最大10回）
@@ -468,9 +528,9 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
 
   return (
     <>
-      {!standalone && <VoiceEdgeGlow getUserLevel={getUserLevel} getAiLevel={getAiLevel} active={status === 'connected'} />}
+      {!standalone && !stageOutside && <VoiceEdgeGlow getUserLevel={getUserLevel} getAiLevel={getAiLevel} active={status === 'connected'} />}
 
-      {!standalone && status === 'connected' && <div className="fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2">
+      {!standalone && !stageOutside && status === 'connected' && <div className="fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2">
         <CallSketch key={liveSessionIdRef.current} room={roomId} session={liveSessionIdRef.current} />
         <CallOwnerScreen key={`screen-${callSession}`} room={roomId} session={callSession} />
       </div>}
@@ -482,7 +542,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
         </button>
       )}
 
-      {(status === 'connecting' || status === 'error') && (
+      {!stageOutside && (status === 'connecting' || status === 'error') && (
         <div className="dark pointer-events-auto fixed left-1/2 top-3 z-[61] flex -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-800 bg-neutral-950/90 px-3 py-1 text-xs text-neutral-300 shadow-lg" data-voice-status={status}>
           {status === 'connecting' && <span>音声モードに接続中…</span>}
           {status === 'error' && (
@@ -507,7 +567,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
           <VoiceStage key={callSession} roomId={roomId} active session={callSession} fill className="w-full" />
         </section>
       )}
-      {!standalone && <div
+      {!standalone && !stageOutside && <div
         className={`dark fixed bottom-4 right-4 z-50 ${stageWidthClass} max-h-[85vh] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-950 p-4 shadow-2xl ${stageShown ? '' : 'pointer-events-none invisible'}`}
         data-voice-stage-card={stageShown ? 'shown' : 'hidden'}
       >
