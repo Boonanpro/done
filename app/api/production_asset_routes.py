@@ -2157,6 +2157,13 @@ _EXPORT_CHUNK_MIN_CLIPS = 150
 _EXPORT_WINDOW_SEC = 12.0
 
 
+def _base_frames(base: list[dict[str, Any]], fps: float) -> tuple[list[int], list[int], bool]:
+    starts = [_frame_index(float(c.get("timeline_start") or 0), fps) for c in base]
+    ends = [_frame_index(float(c["timeline_end"]), fps) for c in base]
+    continuous = starts == [0, *ends[:-1]] and all(a < b for a, b in zip(starts, ends))
+    return starts, ends, continuous
+
+
 def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> list[tuple[float, float]]:
     tracks = [t for t in sequence.get("tracks", []) if isinstance(t, dict)]
     base, layers = _sequence_z_items(sequence)
@@ -2167,9 +2174,7 @@ def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> li
     fps = _sequence_frame_rate(sequence)
     if os.environ.get("DAN_EXPORT_SINGLE_PASS"):
         return single
-    starts = [_frame_index(float(c.get("timeline_start") or 0), fps) for c in base]
-    ends = [_frame_index(float(c["timeline_end"]), fps) for c in base]
-    continuous = starts == [0, *ends[:-1]] and all(a < b for a, b in zip(starts, ends))
+    starts, ends, continuous = _base_frames(base, fps)
     if continuous and sum(len(t.get("clips") or []) for t in tracks) < _EXPORT_CHUNK_MIN_CLIPS and end <= 120:
         return single
     # Find a cut near the target, snapping the *shared* audio/video boundary
@@ -2177,8 +2182,15 @@ def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> li
     import bisect
     end_frame = _frame_index(end, fps)
     step = max(1, round(_EXPORT_WINDOW_SEC * fps))
-    # Dense clusters of tracked masks need smaller graphs. Bound the number
-    # of new sources too, without splitting a stack of simultaneous layers.
+    # A one/two-frame edit gap belongs to the preceding picture, even if
+    # an otherwise convenient boundary would fall right inside it.
+    skip = {}
+    covered = 0
+    for a, b in zip(starts, ends):
+        if covered and 0 < a - covered <= 2:
+            skip.update({k: a for k in range(covered, a)})
+        covered = max(covered, b)
+    # Limit the number of new masks and sources in dense sections.
     cuts = starts
     fx = sorted(_frame_index(float(c.get("timeline_start") or 0), fps)
                 for kind, c in layers if kind == "fx")
@@ -2199,6 +2211,7 @@ def _export_windows(sequence: dict[str, Any], instruction: dict[str, Any]) -> li
             j = bisect.bisect_left(events, start) + budget
             if j < len(events):
                 stop = min(stop, max(start + 1, events[j]))
+        stop = min(end_frame, skip.get(stop, stop))
         windows.append((start / fps, stop / fps))
         start = stop
     return windows
@@ -2426,7 +2439,7 @@ def _use_videotoolbox(width: int, height: int) -> bool:
 
 def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                              out_path: Path, windows: list[tuple[float, float]]) -> tuple[int, int, int] | None:
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed, wait
     from app.services.sequence_window import continuous_base, trim_sequence
     timeline = instruction.get("timeline") if isinstance(instruction.get("timeline"), dict) else {}
     sequence = timeline["sequence"]
@@ -2475,11 +2488,12 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
         def draw():
             futures = [pool.submit(video, i) for i in range(len(windows))]
             try:
+                for future in as_completed(futures):
+                    future.result()  # surface failures before later sections start
                 return [future.result() for future in futures]
             except BaseException:
                 for future in futures:
                     future.cancel()
-                from concurrent.futures import wait
                 wait(futures)
                 raise
 
@@ -3291,6 +3305,17 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
         segment_trim = f"tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},"
     filters.append(f"[{video_out}]{segment_trim}scale=out_range=tv,format=yuv420p,settb=1/{fps_filter},setpts=N[vgrid]")
     video_out = "vgrid"
+    # Cover tiny edit gaps with the previous *composited* frame. Extending
+    # the raw camera clip can reveal pixels beyond a privacy mask's end.
+    if segment:
+        for i, clip in enumerate(base_clips):
+            if clip.get("_hold_previous"):
+                first = _frame_index(clip["timeline_start"], timeline_fps)
+                last = _frame_index(clip["timeline_end"], timeline_fps) - 1
+                if first > 0:
+                    filters.append(f"[{video_out}]split[main{i}][ref{i}];"
+                                   f"[main{i}][ref{i}]freezeframes=first={first}:last={last}:replace={first-1}[held{i}]")
+                    video_out = f"held{i}"
     maps = ["-map", f"[{video_out}]"]
     audio_args = ["-an"]
     if audio_out:
@@ -3386,10 +3411,8 @@ def _render_sequence_job(room_id: str, job_id: str, content_id: str, instruction
         windows = _export_windows(sequence, instruction)
         base, _ = _sequence_z_items(sequence)
         fps = _sequence_frame_rate(sequence)
-        discontinuous = any(_frame_index(float(c.get("timeline_start") or 0), fps) !=
-                            (_frame_index(float(base[i-1]["timeline_end"]), fps) if i else 0)
-                            for i, c in enumerate(base))
-        if len(windows) > 1 or (discontinuous and not os.environ.get("DAN_EXPORT_SINGLE_PASS")):
+        _, _, continuous = _base_frames(base, fps)
+        if len(windows) > 1 or (base and windows and not continuous and not os.environ.get("DAN_EXPORT_SINGLE_PASS")):
             passed = _render_sequence_chunked(room_id, job_id, instruction, job_dir, out_path, windows)
         else:
             passed = _render_sequence_pass(room_id, job_id, instruction, job_dir, out_path)

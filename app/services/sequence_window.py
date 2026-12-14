@@ -289,13 +289,9 @@ def continuous_base(sequence: dict[str, Any], assets: dict, fps: float) -> dict[
     else:
         return sequence
 
-    def frame(c, key):
-        return par._frame_index(_f(c.get(key)), fps)
-
     base.sort(key=lambda c: _f(c.get("timeline_start")))
-    starts = [frame(c, "timeline_start") for c in base]
-    ends = [frame(c, "timeline_end") for c in base]
-    if starts == [0, *ends[:-1]] and all(a < b for a, b in zip(starts, ends)):
+    starts, ends, continuous = par._base_frames(base, fps)
+    if continuous:
         return sequence
     edges = sorted({0, *starts, *ends})
     active = []
@@ -310,7 +306,8 @@ def continuous_base(sequence: dict[str, Any], assets: dict, fps: float) -> dict[
         while active and ends[active[-1]] <= a:
             active.pop()
         if not active:
-            cut = {"asset_id": "__black_canvas__", "_black_canvas": True}
+            cut = {"asset_id": "__black_canvas__", "_black_canvas": True,
+                   "_hold_previous": a > 0 and b - a <= 2}
         else:
             idx = active[-1]
             clip = base[idx]

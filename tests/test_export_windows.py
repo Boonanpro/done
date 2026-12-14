@@ -180,7 +180,8 @@ def test_export_gap_overlap_and_empty_window(room, tmp_path, monkeypatch):
     result = r._render_sequence_job('room', 'holes', 'c', room, tmp_path)
     actual = _frames(Path(result['output_path']))
     expected = _frames(tmp_path / 'room' / 'src.mp4')[:90].copy()
-    expected[12] = expected[22:55] = 0
+    expected[12] = expected[11]
+    expected[22:55] = 0
     expected[65:71] = expected[5:11]
     assert len(actual) == 90
     assert np.abs(actual[:, 21:] - expected[:, 21:]).mean((1, 2)).max() < 2
@@ -223,3 +224,23 @@ def test_dense_export_and_fractional_fps():
     assert all(b == c for (_, b), (c, _) in zip(windows, windows[1:]))
     assert all(0 < b-a <= 18 and abs(b*fps - round(b*fps)) < 1e-7 for a,b in windows)
     assert sum(round((b-a)*fps) for a,b in windows) == round(137.91*fps)
+
+
+def test_cut_cannot_split_a_two_frame_hold(room, tmp_path, monkeypatch):
+    """Keep the masked picture, including its overlay, through a two-frame edit gap."""
+    monkeypatch.setattr(r, '_native_export_canvas', lambda fmt: (64, 36))
+    monkeypatch.setattr(r, '_EXPORT_WINDOW_SEC', 1)
+    seq = room['timeline']['sequence']
+    base = seq['tracks'][0]['clips']
+    base[:] = [dict(base[0], timeline_end=29/30, source_end=29/30),
+               dict(base[-1], timeline_start=31/30, source_start=31/30)]
+    seq['tracks'][1]['clips'][0].update(timeline_start=0, timeline_end=29/30)
+    windows = r._export_windows(seq, room)
+    assert windows[0][1] == 31/30
+    original = json.dumps(seq)
+    output = r._render_sequence_job('room', 'tiny', 'c', dict(room, no_register=True), tmp_path)
+    assert json.dumps(seq) == original
+    got = _frames(Path(output['output_path']))
+    assert len(got) == 90
+    assert np.flatnonzero(got[:, :9, :16].mean((1, 2)) > 200).tolist() == list(range(31))
+    assert np.abs(got[31:, 21:] - _frames(tmp_path / 'room/src.mp4')[31:90, 21:]).mean((1, 2)).max() < 2
