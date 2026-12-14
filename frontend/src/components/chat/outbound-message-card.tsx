@@ -141,8 +141,9 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
     if (!proposal) return;
     const sv = { body: proposal.content || '', subject: ad.subject || '' };
     const prev = lastServer.current;
-    // サーバー側が変わった時だけ（初回 or 他所で更新）ローカルを上書き。編集中は守る。
-    if (!prev || (!dirty && (prev.body !== sv.body || prev.subject !== sv.subject))) {
+    // 編集中の再取得で別の端末の変更を自分の保存済み原稿として扱わない。
+    if (prev && dirty) return;
+    if (!prev || prev.body !== sv.body || prev.subject !== sv.subject) {
       setBody(sv.body);
       setSubject(sv.subject);
     }
@@ -150,45 +151,56 @@ export function OutboundMessageCard({ proposalId, foldCollab = false }: { propos
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal?.content, ad.subject, proposal?.status]);
 
-  // オートセーブ（入力停止 700ms 後）
-  useEffect(() => {
-    if (!dirty || !pending) return;
-    const edit = editNumber.current;
-    const t = setTimeout(async () => {
-      if (submitting.current) return;
-      try {
-        setSaving(true);
-        const updated = await api.proposals.updateDraft(proposalId, {
-          body, expected_body: lastServer.current?.body, expected_subject: showSubject ? lastServer.current?.subject : undefined,
-          ...(showSubject ? { subject } : {}),
-        });
-        if (edit !== editNumber.current) return;
-        queryClient.setQueryData(queryKey, updated);
-        lastServer.current = { body, subject };
-        if (edit === editNumber.current) setDirty(false);
-        setSavedAt(Date.now());
-      } catch (e) {
-        toast.error(`保存に失敗: ${e instanceof Error ? e.message : String(e)}`);
-      } finally {
-        setSaving(false);
-      }
-    }, 700);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [body, subject, dirty, pending]);
-
-  const flush = useCallback(async () => {
-    if (!dirty) return proposal;
+  // 自動保存と送信直前の保存は同じ原稿を基準にする。
+  const saveEdit = useCallback(async (edit: number) => {
     const updated = await api.proposals.updateDraft(proposalId, {
       body, expected_body: lastServer.current?.body, expected_subject: showSubject ? lastServer.current?.subject : undefined,
       ...(showSubject ? { subject } : {}),
     });
-    queryClient.setQueryData(queryKey, updated);
-    lastServer.current = { body, subject };
-    setDirty(false);
+    // 打ち足し中でも次の保存には今回の確定値が必要。件名の前後の空白はサーバーが落とす。
+    lastServer.current = { body: updated.content, subject: String(updated.action_data?.subject ?? '') };
+    if (edit === editNumber.current) {
+      queryClient.setQueryData(['outbound-proposal', proposalId], updated);
+      setDirty(false);
+      setSavedAt(Date.now());
+    }
     return updated;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, body, subject, proposal, proposalId, showSubject]);
+  }, [body, subject, proposalId, showSubject, queryClient]);
+
+  // 入力停止から700ms。前の応答を待つ間にさらに打ち足したら最新の入力だけを保存する。
+  const autoSave = useRef<Promise<ProposalResponse> | null>(null);
+  useEffect(() => {
+    if (!dirty || !pending) return;
+    const edit = editNumber.current;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      if (autoSave.current) await autoSave.current.catch(() => undefined);
+      if (cancelled || submitting.current || edit !== editNumber.current) return;
+      try {
+        setSaving(true);
+        autoSave.current = saveEdit(edit);
+        await autoSave.current;
+      } catch (e) {
+        toast.error(`保存に失敗: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        autoSave.current = null;
+        setSaving(false);
+      }
+    }, 700);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [dirty, pending, saveEdit]);
+
+  const flush = async () => {
+    if (!dirty) return proposal;
+    const edit = editNumber.current;
+    if (autoSave.current) {
+      const saved = await autoSave.current;
+      if (saved.content === body && (!showSubject || (saved.action_data?.subject ?? '') === subject.trim())) {
+        return saved;
+      }
+    }
+    return saveEdit(edit);
+  };
 
   const sendMutation = useMutation({
     mutationFn: async () => {
