@@ -17,6 +17,7 @@ from collections import deque
 import json
 import logging
 import os
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,24 @@ def note(session_id, room_id, phase, **fields):
             out.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'session_id': session_id, 'room_id': room_id,
                                   'phase': phase, 'pid': os.getpid(), **fields}, ensure_ascii=False)+chr(10))   # pid: the restart guard counts a call only while this process lives
     except OSError:
+        pass
+
+
+GIVEN_TYPES = ('session.commentary.append', 'session.thinking.append', 'session.instructions.append')
+GIVEN_LIMIT = 1200
+
+
+def given(record, event, caller):
+    """The text given to the speech model, as given, and who gave it: the kind voice_say was asked for and the function
+    that called it, or the function that sent it without voice_say. 「会話の流れ」 shows it beside what Dan then said
+    (2026-12-15 the owner: 誰がどこに何を報告し合っていて、それをどう受け取った Live がどう喋ってるのか)."""
+    try:
+        from app.services.voice_say import GIVER
+        who = GIVER.get() or {'kind': '', 'by': caller}
+        text = str(event.get('content') or '')
+        record('given_text', channel=event['type'].split('.')[1], kind=who['kind'], by=who['by'],
+               delegation=bool(event.get('delegation_id')), text=text[:GIVEN_LIMIT], chars=len(text))
+    except Exception:
         pass
 
 
@@ -841,6 +860,8 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             lock = asyncio.Lock()
             async def send(event):
                 async with lock: await socket.send(json.dumps(event, ensure_ascii=False))
+                if event.get('type') in GIVEN_TYPES:   # every text the speech model is given, with where it came from
+                    given(record, event, sys._getframe(1).f_code.co_name)
             # the owner's words are still arriving: voice_say holds what it gives until he has been quiet OWNER_QUIET_S
             send.owner_speaking = lambda: time.monotonic() - spoke.get('owner', 0) < OWNER_QUIET_S
             from app.services import voice_sketch, voice_live

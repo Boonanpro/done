@@ -373,9 +373,10 @@ def snapshot(db, room, user, selected=''):
 
 
 # 「会話の流れ」の④を通話中に光らせるための、1つの通話の生の記録（2026-12-14）。
-# 言葉や音声は記録に無い（voice_sideband.note は出来事の種類と判断の数字だけを書く）。
+# 声や本人の言葉は記録に無い。裏から GPT-Live に渡した文だけは given_text に中身ごと残る（2026-12-15）。
 FLOW_FIELDS = ('route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'side', 'delegation_id',
-               'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms')
+               'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms',
+               'channel', 'kind', 'by', 'delegation', 'text', 'chars')   # given_text: what the speech model was given (12/15)
 
 
 @lru_cache(maxsize=4)

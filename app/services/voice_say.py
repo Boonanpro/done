@@ -12,8 +12,14 @@ through its backend when it wants it (voice_router: 'status' reads the work and 
 How the speech model words and times what it is given is its own (voice_plain); nothing here tells it what to say.
 """
 import asyncio
+import contextvars
 import re
+import sys
 import time
+
+# Who gave the speech model what it is about to say (2026-12-15 the owner: どこが何を渡して、Live はそれを読み上げてるのか
+# 自分の言葉で喋ってるのか見えるように). The call's send records each given text with this (voice_sideband._run).
+GIVER = contextvars.ContextVar('voice_giver', default=None)
 
 KINDS = {
     'answer': 'the answer to what the speech model handed to the backend',
@@ -114,8 +120,12 @@ async def say(send, kind, text, record=None, delegation_id=None, quiet=False):
             record('call_given_held', kind=kind, ms=round((time.monotonic() - held) * 1000))
     channel = 'session.thinking.append' if quiet else 'session.commentary.append'
     parts = list(pieces(said)) or ([''] if delegation_id else [])   # a delegation is answered even with nothing to say
-    for part in parts:
-        await send({'type': channel, 'event_id': f'dan-{time.time_ns()}', 'delegation_id': delegation_id, 'content': part})
+    token = GIVER.set({'kind': kind, 'by': sys._getframe(1).f_code.co_name})
+    try:
+        for part in parts:
+            await send({'type': channel, 'event_id': f'dan-{time.time_ns()}', 'delegation_id': delegation_id, 'content': part})
+    finally:
+        GIVER.reset(token)
     if record is not None and parts:
         record('call_given', kind=kind, chars=len(said), quiet=bool(quiet), **({'delegation': True} if delegation_id else {}))
     return said
