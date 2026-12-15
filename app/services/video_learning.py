@@ -125,6 +125,22 @@ def since_last_video(messages: list[dict], before_first: bool = False) -> list[d
     return [m for m in messages[start:] if m.get('sender_type') in OWNER and (m.get('content') or '').strip()]
 
 
+def work_feedback(editor: str, room: str, work: str) -> dict[str, str]:
+    """Read work-scoped originals. Never silently turn an unreadable ledger into zero repeats."""
+    rows = {}
+    records = json.loads(LEDGER.read_text(encoding='utf-8'))['records'] if LEDGER.exists() else []
+    for rec in records:
+        if rec.get('work'):
+            if rec['work'] != work or rec['room'] != room:
+                continue
+        elif rec['room'] != editor:
+            continue
+        for f in rec['feedback']:
+            if f.get('kind') in ('feedback', 'direction'):
+                rows[f['id']] = f['text']
+    return rows
+
+
 def pending(room_id: str, messages: list[dict] | None = None, before_first: bool = False) -> list[dict]:
     """まだ扱いの決まっていない本人の発言。"""
     messages = fetch_messages(room_id) if messages is None else messages
