@@ -15,7 +15,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 
 import { VoiceSession } from './voice-session';
 
-type CallOptions = {
+export type CallOptions = {
   stageWidthClass?: string; chatTitle?: string; followRoomFocus?: boolean;
   /** 開発室の「会話の流れ」の試し: 文字を声にしてマイクへ混ぜられる通話（voice-session.tsx の CALL_SAY_EVENT） */
   typedVoice?: boolean;

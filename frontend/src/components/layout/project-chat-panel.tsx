@@ -86,7 +86,7 @@ import { MediaGrid } from '@/components/chat/media-grid';
 import {MediaViewer, collectChatMedia, mediaKind} from '@/components/chat/media-viewer';
 import { bareDanMedia, chatImageUrl, danFileMedia, earlierTurnMedia, imageRequest, isPagePath, mediaTags, parseMediaContent, playableAudio, playableVideo, type DanMedia } from '@/lib/chat-media';
 import { ChatAudio } from '@/components/chat/chat-audio';
-import { useCall } from '@/components/voice/call-provider';
+import { useCall, type CallOptions } from '@/components/voice/call-provider';
 import { editorWorkLink, openEditorWindow } from '@/lib/open-editor-window';
 import { ProductionWorkspace } from '@/components/production/production-workspace';
 
@@ -100,6 +100,8 @@ interface ProjectChatPanelProps {
   editorHeaderLead?: ReactNode;
   /** 会話がまだ無い時の一言（既定はエディターの「どんな動画を作りたいか…」） */
   emptyHint?: string;
+  /** 電話マークでかける通話に足す設定（開発室の「会話の流れ」が、通話画面を自分の枠に描くため） */
+  callOptions?: CallOptions;
 }
 
 const INITIAL_CHAT_RENDER_COUNT = 80;
@@ -2685,7 +2687,7 @@ function mergeFreshMessages(
   return { messages: merged };
 }
 
-export function ProjectChatPanel({ projectId, commandCenter = false, editorChat = false, editorHeaderLead, emptyHint, showParallelLauncher }: ProjectChatPanelProps) {
+export function ProjectChatPanel({ projectId, commandCenter = false, editorChat = false, editorHeaderLead, emptyHint, showParallelLauncher, callOptions }: ProjectChatPanelProps) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const isMobile = useIsMobile();
@@ -3813,7 +3815,7 @@ export function ProjectChatPanel({ projectId, commandCenter = false, editorChat 
         <ChatInput
           dropRef={chatDropRef}
           voiceOpen={!!call.room} onVoice={(open, provider) => provider === 'gemini' && project.room_id
-            ? window.location.assign('/voice-draft?room=' + encodeURIComponent(project.room_id) + '&model=gemini') : (open ? (project.room_id ? call.start(project.room_id, { chatTitle: project?.title || undefined, stageWidthClass: editorChat ? 'w-[396px]' : 'w-[520px]' }) : undefined) : call.end())}
+            ? window.location.assign('/voice-draft?room=' + encodeURIComponent(project.room_id) + '&model=gemini') : (open ? (project.room_id ? call.start(project.room_id, { chatTitle: project?.title || undefined, stageWidthClass: editorChat ? 'w-[396px]' : 'w-[520px]', ...callOptions }) : undefined) : call.end())}
           projectId={projectId}
           roomId={project.room_id}
           isSessionActive={isActiveExecution}
