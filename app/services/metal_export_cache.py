@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import time
@@ -119,7 +120,8 @@ class Cache:
         entries = []
         try:
             for entry in self.root.parent.glob("*/*"):
-                if len(entry.name) != 64 or not entry.is_dir():
+                if not all(re.fullmatch("[a-f0-9]{64}", e.name) and not e.is_symlink()
+                           for e in (entry.parent, entry)) or not entry.is_dir():
                     continue
                 entries.append((entry.stat().st_mtime, entry,
                                 sum(f.stat().st_size for f in entry.iterdir())))
