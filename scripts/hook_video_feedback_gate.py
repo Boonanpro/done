@@ -239,12 +239,29 @@ def start_sweep(room: str) -> None:
         pass
 
 
+HANDOFF_RE = re.compile(r'(?:初稿|初版|粗編集|動画|本編|編集|タイムライン).{0,24}?(?:できま|仕上が|完成|見て|確認して|反映しま|入れま|終わりま)')
+
+
+def is_handoff(final: str) -> bool:
+    """本人に今の作品を見てもらう返事か。「次の動画で回数を見て確かめます」のような、
+    これからの動画やダン自身の確かめの話は受け渡しに数えない。"""
+    for m in HANDOFF_RE.finditer(final or ""):
+        before = final[max(0, m.start() - 3):m.start()]
+        after = final[m.end():m.end() + 6]
+        if re.search(r'次の|今後の|次回の?$', before):
+            continue
+        if m.group(0).endswith('見て') and re.match(r'(?:確かめ|確認しま|比べ|判断)', after):
+            continue
+        return True
+    return False
+
+
 def editor_gate(room, final, videos, turn_tools, results):
     edited = any(re.search(r'timeline__([a-z_]+)', name) and name.split('__')[-1].startswith(
         ('apply_edits', 'append_', 'add_', 'insert_', 'auto_caption', 'report_result', 'export_', 'commit',
          'set_clip', 'trim_clip', 'move_clip', 'remove_clip', 'ripple_delete', 'place_envato'))
         for name in turn_tools)
-    handoff = re.search(r'(?:初稿|初版|粗編集|動画|本編|編集|タイムライン).{0,24}(?:できま|仕上が|完成|見て|確認して|反映しま|入れま|終わりま)', final)
+    handoff = is_handoff(final)
     if not (edited or videos or handoff) or not is_editor_room(room):
         return False
     if not videos and re.search(r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final):
