@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -727,7 +728,7 @@ _CAPTION_ANIM_FPS = float(os.environ.get("DAN_CAPTION_ANIM_FPS", "20"))
 
 def _render_caption_overlays(
     captions: list[dict[str, Any]], output_width: int, output_height: int, job_dir: Path,
-    fps: float = 30.0,
+    fps: float = 30.0, *, batch_fonts: bool = False,
 ) -> list[dict[str, Any]]:
     """Render designed captions by screenshotting the Next.js /caption-frame route (same
     <CaptionLayer> as the live preview => pixel parity). A STATIC caption -> one transparent PNG;
@@ -778,7 +779,8 @@ def _render_caption_overlays(
         return []
     spec_path = job_dir / "captions_spec.json"
     spec_path.write_text(
-        json.dumps({"outW": output_width, "outH": output_height, "web_base": web_base, "items": items},
+        json.dumps({"outW": output_width, "outH": output_height, "web_base": web_base,
+                    "items": items, "batch_fonts": batch_fonts},
                    ensure_ascii=False),
         encoding="utf-8",
     )
@@ -792,12 +794,16 @@ def _render_caption_overlays(
         end = item.get("sample_end", item.get("end", 0))
         frames = item.get("frames") or max(1, math.ceil((end - start) * item.get("fps", 0)))
         budget += 2 + frames
-    result = subprocess.run(
-        [sys.executable, str(script), str(spec_path)],
-        capture_output=True, text=True, timeout=max(600, budget), creationflags=cflags,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"caption png render failed: {(result.stdout or '')[-400:]} | {(result.stderr or '')[-300:]}")
+    # A Chromium helper can outlive its parent with a copy of the log pipe.
+    # Wait for the screenshot process itself, not for EOF on inherited fds.
+    with tempfile.TemporaryFile() as report:
+        result = subprocess.run(
+            [sys.executable, str(script), str(spec_path)],
+            stdout=report, stderr=subprocess.STDOUT, timeout=max(600, budget), creationflags=cflags,
+        )
+        if result.returncode != 0:
+            report.seek(max(0, report.tell()-1200))
+            raise RuntimeError(f"caption png render failed: {report.read().decode(errors='replace')}")
     for spec in specs:
         if spec["kind"] == "static" and not spec["png"].exists():
             raise RuntimeError(f"caption PNG missing: {spec['png']}")
@@ -2555,6 +2561,25 @@ def _render_sequence_chunked(room_id: str, job_id: str, instruction: dict[str, A
     return sum(r[0] for r in results), w, h
 
 
+def _caption_source(ov, ci, half):
+    cs = float(ov["start"])
+    if ov["kind"] == "anim":
+        # PNG sequence -> a moving overlay. Read at the sampling fps, then shift
+        # its PTS so frame 0 lands at the caption's start time. Floor to
+        # the preceding AVTB tick so frame-centre ties never slip a frame
+        # when the local origin changes at a window boundary. image2 defaults
+        # to 25fps — retime from the frame INDEX so the sampling fps is exact.
+        fps = float(ov["fps"])
+        pattern = str(ov["seq_dir"] / "%05d.png")
+        return (
+            _movie_input(pattern, 0.0, fmt="image2")
+            + f",format=rgba,settb=AVTB,setpts=floor((N/{fps:g}+{cs - half:.9f}-0.000001)/TB)[capsrc{ci}]"
+        )
+    else:
+        # single frame: overlay's default eof_action=repeat holds it, enable= gates it
+        return (_movie_input(ov["png"], 0.0) + f",format=rgba[capsrc{ci}]")
+
+
 def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any], job_dir: Path,
                           out_path: Path, *, video_only: bool = False,
                           segment: bool = False, still: bool = False,
@@ -2969,25 +2994,12 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             if ov is None:
                 continue  # renderer down — the .ass fallback burns it at the end
             ci = zn
+            if metal is not None:
+                metal.caption(clip, ov, ci)
+                continue
             cs = float(ov["start"])
             ce = float(ov["end"])
-            if ov["kind"] == "anim":
-                # PNG sequence -> a moving overlay. Read at the sampling fps, then shift
-                # its PTS so frame 0 lands at the caption's start time. Floor to
-                # the preceding AVTB tick so frame-centre ties never slip a frame
-                # when the local origin changes at a window boundary. image2 defaults
-                # to 25fps — retime from the frame INDEX so the sampling fps is exact.
-                fps = float(ov["fps"])
-                pattern = str(ov["seq_dir"] / "%05d.png")
-                filters.append(
-                    _movie_input(pattern, 0.0, fmt="image2")
-                    + f",format=rgba,settb=AVTB,setpts=floor((N/{fps:g}+{cs - half:.9f}-0.000001)/TB)[capsrc{ci}]"
-                )
-            else:
-                # single frame: overlay's default eof_action=repeat holds it, enable= gates it
-                filters.append(_movie_input(ov["png"], 0.0) + f",format=rgba[capsrc{ci}]")
-            if metal is not None:
-                metal.layer(clip, filters[layer_start:], f"capsrc{ci}")
+            filters.append(_caption_source(ov, ci, half))
             filters.append(
                 f"[{video_out}][capsrc{ci}]overlay=0:0:{_region_enable(cs - half, ce - half)}[vcap{ci}]"
             )
@@ -3008,8 +3020,9 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             ite = max(its + 0.05, float(clip.get("timeline_end") or (its + 3.0)))
             # Motion keys (pop-in etc.): the moving frames are drawn as a full-canvas PNG
             # sequence, the rest of the clip is the still at the last key's box.
-            moving = _image_key_frames(clip, img_path, its, ite, timeline_fps, output_width, output_height,
-                                       out_path.with_name(f"{out_path.stem}_keys{oi}"))
+            image_keys = metal.image_keys if metal is not None else _image_key_frames
+            moving = image_keys(clip, img_path, its, ite, timeline_fps, output_width, output_height,
+                                out_path.with_name(f"{out_path.stem}_keys{oi}"))
             if moving and moving[2] == 0:
                 ipx, ipy = round(ipx + moving[3]["x"] * iow), round(ipy + moving[3]["y"] * ioh)
                 iow, ioh = max(2, round(iow * moving[3]["w"])), max(2, round(ioh * moving[3]["h"]))

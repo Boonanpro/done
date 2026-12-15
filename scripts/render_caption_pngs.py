@@ -167,7 +167,23 @@ def main() -> int:
         wait_for_caption(page)
         page.wait_for_function("() => typeof window.__setCaptionPayload === 'function'", timeout=15000)
         _dbg("page open; rendering items")
-        for item in items:
+        # Resolve the glyphs for a small batch together. Each screenshot still
+        # shows just one caption, at its own time and on the original canvas.
+        ids = []
+        if spec.get("batch_fonts") and 2 <= len(items) <= 64 and not any(item.get("scene") for item in items):
+            ids = [str(i) for i in range(len(items))]
+            captions = [dict(caption_payload(out_w, out_h, item, 0)["captions"][0], id=key)
+                        for key, item in zip(ids, items)]
+            page.evaluate("(p) => window.__setCaptionPayload(p)", {
+                "outW": out_w, "outH": out_h, "time": 0,
+                "captions": captions, "hiddenCaptionIds": ids,
+            })
+        for i, item in enumerate(items):
+            hidden = ids[:i] + ids[i+1:]
+
+            def draw(t):
+                page.evaluate("([t, hidden]) => window.__renderCaptionAt(t, hidden)", [t, hidden])
+
             try:
                 if item.get("scene"):
                     render_scene(page, web_base, out_w, out_h, item)
@@ -185,7 +201,8 @@ def main() -> int:
                         n = max(1, round((end - start) * fps))
                     seq = Path(item["seq_dir"])
                     seq.mkdir(parents=True, exist_ok=True)
-                    page.evaluate("(p) => window.__setCaptionPayload(p)", caption_payload(out_w, out_h, item, start))
+                    if not ids:
+                        page.evaluate("(p) => window.__setCaptionPayload(p)", caption_payload(out_w, out_h, item, start))
                     boundaries = reveal_boundaries(item)
                     previous_phase = previous_png = None
                     for f in range(n):
@@ -200,14 +217,17 @@ def main() -> int:
                             except OSError:
                                 shutil.copyfile(previous_png, png)
                         else:
-                            page.evaluate("(t) => window.__renderCaptionAt(t)", t)
+                            draw(t)
                             page.screenshot(path=str(png), omit_background=True, clip=clip)
                             previous_phase, previous_png = phase, png
                     print(f"OK {seq} ({n} frames @ {fps}fps)")
                 else:
                     png = item["png"]
-                    page.evaluate("(p) => window.__setCaptionPayload(p)",
-                                  caption_payload(out_w, out_h, item, float(item.get("time") or 0)))
+                    t = float(item.get("time") or 0)
+                    if ids:
+                        draw(t)
+                    else:
+                        page.evaluate("(p) => window.__setCaptionPayload(p)", caption_payload(out_w, out_h, item, t))
                     Path(png).parent.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=png, omit_background=True, clip=clip)
                     _dbg("screenshot done")

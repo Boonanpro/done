@@ -290,7 +290,10 @@ struct Input {
     void draw(NSDictionary *item, int k) {
         if(source) { effect(k-[item[@"a"] intValue]); return; }
         bool base=[item[@"base"] boolValue];
-        if(![item[@"still"] boolValue] || !current->data[0])advance(k,!base);
+        // A logo can span hundreds of shots. Read just its first picture:
+        // advancing the loop to global k at every join is quadratic.
+        bool still=[item[@"still"] boolValue];
+        if(!still || !current->data[0])advance(k,!base && !still);
         int w=current->width,h=current->height;
         if(base){
             require(w==W && h==H, "base dimensions");
@@ -348,7 +351,9 @@ int main(int argc, char **argv) {
         require(W>0 && H>0 && !(W%2 || H%2) && frames>0 && fps>0, "invalid canvas");
         canvas=[gpu newBufferWithLength:W*H*3/2 options:MTLResourceStorageModeShared];
         previous=[gpu newBufferWithLength:canvas.length options:MTLResourceStorageModeShared];
-        require(canvas && previous,"canvas allocation");
+        id<MTLBuffer> last=[gpu newBufferWithLength:canvas.length options:MTLResourceStorageModeShared];
+        require(canvas && previous && last,"canvas allocation");
+        dispatch_queue_t writer=dispatch_queue_create("export.writer",DISPATCH_QUEUE_SERIAL);
         std::vector<std::vector<int>> starts(frames),ends(frames+1);
         std::vector<std::unique_ptr<Input>> readers(layers.count);
         std::unique_ptr<Camera> shot;
@@ -358,7 +363,9 @@ int main(int argc, char **argv) {
             require(a>=0 && b<=frames && b>a,"invalid range");
             starts[a].push_back(i);ends[b].push_back(i);
         }
-        for(int k=0;k<frames;++k) @autoreleasepool {
+        int first=[spec[@"first"] intValue];
+        require(first>=0 && first<frames, "empty selection");
+        for(int k=first;k<frames;++k) @autoreleasepool {
             for(int i:ends[k]){
                 readers[i].reset();
                 if(layers[i][@"camera"])shot.reset();
@@ -366,7 +373,9 @@ int main(int argc, char **argv) {
             }
             for(int i:starts[k])active.insert(std::lower_bound(active.begin(),active.end(),i),i);
             require(!active.empty() && [layers[active[0]][@"base"] boolValue],"no picture");
-            if(![layers[active[0]][@"hold"] boolValue]) {
+            bool hold=[layers[active[0]][@"hold"] boolValue];
+            require(!hold || k>first,"hold without preceding frame");
+            if(!hold) {
                 for(int i:active) {
                     if(layers[i][@"camera"]){
                         if(!shot)shot=std::make_unique<Camera>(layers[i]);
@@ -382,8 +391,20 @@ int main(int argc, char **argv) {
                 }
                 flushGPU();
             }
-            require(fwrite(canvas.contents,1,canvas.length,stdout)==canvas.length,"encoder closed");
+            // The preceding picture can be sent to VideoToolbox while drawing.
+            // Do not reuse its storage until the write has finished. A hold repeats
+            // that same completed picture, including all overlays and masks.
+            dispatch_sync(writer, ^{});
+            if(!hold) {
+                id<MTLBuffer> spare=last;
+                last=canvas;
+                canvas=spare;
+            }
+            dispatch_async(writer, ^{
+                require(fwrite(last.contents,1,last.length,stdout)==last.length,"encoder closed");
+            });
         }
-        fprintf(stderr,"Metal: %d frames\n",frames);
+        dispatch_sync(writer, ^{});
+        fprintf(stderr,"Metal: %d frames\n",frames-first);
     }
 }
