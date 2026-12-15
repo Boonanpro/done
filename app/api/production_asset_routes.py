@@ -2969,6 +2969,9 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             if ov is None:
                 continue  # renderer down — the .ass fallback burns it at the end
             ci = zn
+            if metal is not None and ov.get("runs"):
+                metal.caption_runs(clip, ov, f"capsrc{ci}")
+                continue
             cs = float(ov["start"])
             ce = float(ov["end"])
             if ov["kind"] == "anim":
@@ -2987,7 +2990,7 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
                 # single frame: overlay's default eof_action=repeat holds it, enable= gates it
                 filters.append(_movie_input(ov["png"], 0.0) + f",format=rgba[capsrc{ci}]")
             if metal is not None:
-                metal.layer(clip, filters[layer_start:], f"capsrc{ci}")
+                metal.layer(clip, filters[layer_start:], f"capsrc{ci}", still=ov["kind"] == "static")
             filters.append(
                 f"[{video_out}][capsrc{ci}]overlay=0:0:{_region_enable(cs - half, ce - half)}[vcap{ci}]"
             )
@@ -3008,8 +3011,9 @@ def _render_sequence_pass(room_id: str, job_id: str, instruction: dict[str, Any]
             ite = max(its + 0.05, float(clip.get("timeline_end") or (its + 3.0)))
             # Motion keys (pop-in etc.): the moving frames are drawn as a full-canvas PNG
             # sequence, the rest of the clip is the still at the last key's box.
-            moving = _image_key_frames(clip, img_path, its, ite, timeline_fps, output_width, output_height,
-                                       out_path.with_name(f"{out_path.stem}_keys{oi}"))
+            image_keys = metal.image_keys if metal is not None else _image_key_frames
+            moving = image_keys(clip, img_path, its, ite, timeline_fps, output_width, output_height,
+                                out_path.with_name(f"{out_path.stem}_keys{oi}"))
             if moving and moving[2] == 0:
                 ipx, ipy = round(ipx + moving[3]["x"] * iow), round(ipy + moving[3]["y"] * ioh)
                 iow, ioh = max(2, round(iow * moving[3]["w"])), max(2, round(ioh * moving[3]["h"]))

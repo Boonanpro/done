@@ -358,7 +358,7 @@ int main(int argc, char **argv) {
             require(a>=0 && b<=frames && b>a,"invalid range");
             starts[a].push_back(i);ends[b].push_back(i);
         }
-        for(int k=0;k<frames;++k) @autoreleasepool {
+        for(int k=[spec[@"first"] intValue];k<frames;++k) @autoreleasepool {
             for(int i:ends[k]){
                 readers[i].reset();
                 if(layers[i][@"camera"])shot.reset();

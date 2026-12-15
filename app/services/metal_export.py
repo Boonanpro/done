@@ -6,6 +6,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
+import re
+from fractions import Fraction
+from app.services.metal_export_cache import Cache, checksum, digest, signature
 import math
 import os
 from pathlib import Path
@@ -77,17 +80,95 @@ class Layers:
         graph = ";".join(filters) + f";[{label}]format={fmt}"
         self.layers.append(dict(a=a, b=b, graph=graph, **attrs))
 
-    @staticmethod
-    def captions(clips, w, h, folder, fps):
-        # Independent caption artwork, in lane order. No picture or sound is cut here.
-        count = min(4, max(1, len(clips) // 12))
-        def render(i):
-            d = folder / f"captions{i}"
+    def captions(self, clips, w, h, folder, fps):
+        # Keys cover all caption inputs, the screenshot code and the editor design.
+        # Scenes may depend on external media, so always ask the renderer for those.
+        root = par.PROJECT_ROOT
+        ui = root / "frontend/src/components/video-review"
+        files = [root / "scripts/render_caption_pngs.py", root / "frontend/src/app/caption-frame/page.tsx",
+                 root / "frontend/src/app/globals.css", ui / "adobe-fonts.ts",
+                 *sorted(ui.glob("caption-*.ts*"))]
+        version = digest([w, h, fps, par._CAPTION_ANIM_FPS, os.getenv("DAN_CAPTION_RENDER_BASE"),
+                          [checksum(f) for f in files if f.is_file()]])
+        result = [None] * len(clips)
+        missing = []
+        for i, clip in enumerate(clips):
+            key = digest(["caption-v1", version, clip]) if not clip.get("scene") else None
+            d = folder / f"cap{i}"
+            meta = self.cache.unpack(key, d) if key else None
+            if meta:
+                meta.pop("count")
+                meta.update({"png": d / "00000.png"} if meta["kind"] == "static" else {"seq_dir": d})
+                result[i] = meta
+            else:
+                missing.append((i, key))
+
+        def render(batch):
+            d = folder / f"captions{batch[0][0]}"
             d.mkdir(exist_ok=True)
-            return par._render_caption_overlays(clips[i::count], w, h, d, fps)
-        with ThreadPoolExecutor(count) as pool:
-            batches = list(pool.map(render, range(count)))
-        return [batches[i % count][i // count] for i in range(len(clips))]
+            specs = par._render_caption_overlays([clips[i] for i, key in batch], w, h, d, fps)
+            for (i, key), spec in zip(batch, specs, strict=True):
+                if key:
+                    meta = {k: v for k, v in spec.items() if k not in ("seq_dir", "png")}
+                    if spec["kind"] == "static":
+                        paths = [spec["png"]]
+                    else:
+                        paths = sorted(spec["seq_dir"].glob("*.png"))
+                        if clips[i].get("style", {}).get("animation") == "typewriter":
+                            # The screenshotter hard-links repeated frames. Retain only
+                            # the actual changes, with their original image2 indices.
+                            keys = []
+                            prev = None
+                            for n, path in enumerate(paths):
+                                node = path.stat().st_ino
+                                if node != prev:
+                                    keys.append(n)
+                                    prev = node
+                            paths = [paths[n] for n in keys]
+                            meta["runs"] = keys
+                            spec.update(runs=keys, images=paths)
+                    self.cache.pack(key, meta, paths)
+                result[i] = spec
+
+        count = min(6, max(1, len(missing) // 10))
+        if missing:
+            with ThreadPoolExecutor(count) as pool:
+                list(pool.map(render, [missing[i::count] for i in range(count)]))
+        log.info("Caption artwork: %d reused of %d", len(clips)-len(missing), len(clips))
+        return result
+
+    def caption_runs(self, clip, spec, label):
+        # Same AVTB rounding and 1us tie tolerance as the original filter and
+        # Input::advance. The first decoded picture is held even before its PTS.
+        start, end = self.span(clip)
+        offset = float(f"{spec['start'] - .5/self.fps:.9f}")
+        rate = float(f"{spec['fps']:g}")
+        boundaries = [start]
+        for n in spec["runs"][1:]:
+            pts = math.floor((n/rate + offset - .000001) * 1e6)
+            k = math.floor(pts * self.fps / 1e6) - 1
+            while k/self.fps + 1e-6 < pts * 1e-6:
+                k += 1
+            boundaries.append(max(start, min(k, end)))
+        boundaries.append(end)
+        for i, (a, b) in enumerate(zip(boundaries, boundaries[1:])):
+            png = spec["images"][i] if "images" in spec else spec["seq_dir"] / f"{i:05d}.png"
+            self.layer(clip, [par._movie_input(png, 0.) + f",format=rgba[{label}]"],
+                       label, span=(a,b), still=True)
+
+    def image_keys(self, clip, path, start, end, fps, w, h, folder):
+        if not clip.get("transform_keys"):
+            return None
+        key = digest(["motion-v1", signature(path), clip, start, end, fps, w, h])
+        meta = self.cache.unpack(key, folder)
+        if meta:
+            return folder, meta["first"], meta["count"], meta["last"]
+        result = par._image_key_frames(clip, path, start, end, fps, w, h, folder)
+        if result and result[2]:
+            _, first, count, last = result
+            self.cache.pack(key, dict(first=first, last=last),
+                            [folder / f"{i:05d}.png" for i in range(count)])
+        return result
 
     def effect(self, clip):
         a, b = self.span(clip)
@@ -158,6 +239,7 @@ def plan(room, job, instruction, folder, assets):
     args = dict(instruction, timeline=dict(instruction["timeline"], sequence=picture))
     canvas = par._native_export_canvas(seq.get("format") or instruction["timeline"].get("format"))
     layers = Layers(*canvas, fps, frames)
+    layers.cache = Cache(room)
     par._render_sequence_pass(room, job, args, folder, folder/"layers.mp4", video_only=True, metal=layers)
     layers.save(folder/"layers.json")
     return layers
@@ -211,12 +293,102 @@ def mix(room, seq, assets, folder, duration):
     return out
 
 
+def ranges(layers):
+    """Start at a real shot boundary. Never seek into a running filter or a hold."""
+    running = [x for x in layers.layers if not (x.get("still") or "rects" in x or x.get("base"))]
+    first = 0
+    for x in layers.layers:
+        a = x["a"]
+        if (x.get("base") and not x.get("hold") and a-first >= 15*layers.fps
+                and not any(y["a"] < a < y["b"] for y in running)):
+            yield first, a
+            first = a
+    yield first, layers.frames
+
+
+def part_spec(layers, first, stop):
+    items = []
+    for layer in layers.layers:
+        if layer["a"] >= stop or layer["b"] <= first:
+            continue
+        a, b = max(first, layer["a"]), min(stop, layer["b"])
+        item = dict(layer, a=a, b=b)
+        if "rects" in layer:
+            item["rects"] = layer["rects"][a-layer["a"]:b-layer["a"]]
+        elif a != layer["a"] and not layer.get("still"):
+            raise ValueError("unsafe cut inside decoder")
+        items.append(item)
+    return dict(width=layers.w, height=layers.h, fps=layers.fps,
+                first=first, frames=stop, layers=items)
+
+
+def video_key(spec, folder, version):
+    # Match the source paths quoted by _movie_input. Job paths are ephemeral:
+    # hash the actual generated pixels, retaining every filter and layer in order.
+    def fingerprint(match):
+        path = Path(match[1].replace("\\:", ":"))
+        if path.is_relative_to(folder):
+            if path.name == "%05d.png":
+                return digest([checksum(f) for f in sorted(path.parent.glob("*.png"))])
+            return checksum(path)
+        return digest(signature(path))
+    items = []
+    for layer in spec["layers"]:
+        item = layer.copy()
+        graph = item.get("graph", "")
+        if graph:
+            item["graph"], count = re.subn(r"movie=filename='([^']+)'", fingerprint, graph)
+            if graph.count("movie=") != count:
+                raise ValueError("unrecognised movie input")
+        items.append(item)
+    return digest([version, dict(spec, layers=items)])
+
+
 def encode(exe, folder, layers, wav, output):
-    cmd = [par._ffmpeg(), "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
-           "-s", f"{layers.w}x{layers.h}", "-framerate", str(layers.fps), "-i", "pipe:0"]
+    parts = list(ranges(layers))
+    cache = layers.cache
+    rate = Fraction(str(layers.fps))
+    version = [checksum(Path(__file__).with_suffix(".mm")), par._VT_H264, "parts-v1"]
+    def process(span):
+        first, stop = span
+        spec = part_spec(layers, first, stop)
+        work = folder / f"video{first}"
+        work.mkdir()
+        path = work / "part.mp4"
+        key = video_key(spec, folder, version)
+        if cache.get_video(key, path):
+            return path, True
+        (work / "layers.json").write_text(json.dumps(spec))
+        encode_video(exe, work, layers, path, stop-first, rate)
+        if cache.enabled and key == video_key(spec, folder, version):
+            cache.put_video(key, path)
+        return path, False
+
+    # Keep only a bounded number of decoders, GPU canvases and encoders live.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(process, parts))
+    log.info("Reused %d of %d video sections", sum(hit for _, hit in results), len(parts))
+    listing = folder / "join.txt"
+    listing.write_text("".join(f"file {path.relative_to(folder)}\n" for path, _ in results))
+    cmd = [par._ffmpeg(), "-v", "error", "-nostdin", "-y", "-f", "concat", "-i", str(listing)]
     if wav:
         cmd += ["-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"]
-    cmd += [*par._VT_H264, "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)]
+    cmd += ["-c:v", "copy", "-video_track_timescale", str(rate.numerator),
+            "-movflags", "+faststart", str(output)]
+    subprocess.run(cmd, capture_output=True, check=True, timeout=max(180, layers.frames/layers.fps))
+    # Check every packet including the joins. VideoToolbox uses no B frames.
+    pts = subprocess.check_output([par._ffprobe(), "-v", "error", "-select_streams", "v:0",
+                                   "-show_entries", "packet=pts", "-of", "csv=p=0", str(output)],
+                                  timeout=90).splitlines()
+    if len(pts) != layers.frames or any(int(t) != i * rate.denominator for i, t in enumerate(pts)):
+        raise RuntimeError("invalid frame clock")
+    cache.prune()
+
+
+def encode_video(exe, folder, layers, output, count, rate):
+    cmd = [par._ffmpeg(), "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+           "-s", f"{layers.w}x{layers.h}", "-framerate", str(layers.fps), "-i", "pipe:0"]
+    cmd += [*par._VT_H264, "-pix_fmt", "yuv420p", "-video_track_timescale", str(rate.numerator), str(output)]
     with (folder/"metal.log").open("wb") as log_file:
         with subprocess.Popen([str(exe),str(folder/"layers.json")], stdout=subprocess.PIPE,
                               stderr=log_file) as draw:
@@ -244,7 +416,7 @@ def encode(exe, folder, layers, wav, output):
                     draw.kill()
     frames = subprocess.check_output([par._ffprobe(), "-v","error","-select_streams","v:0",
                                       "-show_entries","stream=nb_frames","-of","csv=p=0",str(output)], timeout=30)
-    if int(frames) != layers.frames:
+    if int(frames) != count:
         raise RuntimeError("incomplete video")
 
 
