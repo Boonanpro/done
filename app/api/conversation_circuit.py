@@ -54,6 +54,52 @@ async def call_events(room: str, session: str = '', user=Depends(owner)):
     return await asyncio.to_thread(circuit.call_events, room, session)
 
 
+VOICE_PROMPTS = ['call/persona', 'call/policies']        # voice_plain.instructions(): GPT-Live の指示文
+SCREEN_PROMPTS = ['call/flow', 'call/show-editor']      # 通話画面（standalone_call）からの通話だけ、声の分を足す（voice_live.session_config）
+CHAT_PROMPTS = ['workspace/user', 'workspace/soul', 'workspace/rules']   # bootstrap_context: 部屋のダンに毎回渡す帳面
+
+
+@router.get('/given')
+async def given(room: str, kind: Literal['voice', 'chat'], screen: bool = False, user=Depends(owner)):
+    """「会話の流れ」の③: 部屋のダン・GPT-Live に渡している会話・ファイル・指示文の中身。
+    指示文は /prompts/item でその場で直せる（12/15 本人「そこを変えたら回答がまさに変わるところってことでしょ？」）。
+    通話は通話を作る時（voicelog_routes.create_live_session）と同じ読み方: 会話は新しい96件、ファイルは15件。
+    チャットは部屋のダンが読む部屋の会話（新しい12件。room_state と同じ）。"""
+    await check_room(room, user)
+    chat = ChatService()
+    if kind == 'voice':
+        from app.services.voice_history import room_history
+        from app.services import room_files
+        messages = await chat.get_messages(room, user, limit=96)
+        talk = []
+        for row in room_history(messages):
+            at, _, text = row['content'][0]['text'].partition('] ')   # room_history は頭に [時刻] を付ける
+            talk.append({'who': 'user' if row['role'] == 'user' else 'dan', 'text': text, 'at': at.lstrip('[')})
+        try:
+            files = await room_files.listing(room, user, limit=15)
+        except Exception:
+            files = []
+        files = [{'name': f.get('name', ''), 'kind': f.get('kind', ''), 'at': f.get('at', '')} for f in files]
+        ids = VOICE_PROMPTS + (SCREEN_PROMPTS if screen else [])
+    else:
+        messages = await chat.get_messages(room, user, limit=12)
+        rows = sorted(messages, key=lambda m: m.get('created_at') or '')
+        talk = [{'who': 'user' if m.get('sender_type') in ('human', 'user') else 'dan', 'text': (m.get('content') or '').strip(),
+                 'at': m.get('created_at') or ''} for m in rows if (m.get('content') or '').strip()]
+        files = []
+        ids = CHAT_PROMPTS
+
+    def prompts():
+        out = []
+        for pid in ids:
+            try:
+                out.append({'id': pid, 'title': prompt_store.entry(pid).get('title') or pid, 'chars': len(prompt_store.text(pid))})
+            except KeyError:
+                continue
+        return out
+    return {'conversation': talk, 'files': files, 'prompts': await asyncio.to_thread(prompts)}
+
+
 class Trial(BaseModel):
     room: str
     channel: Literal['voice', 'chat']
