@@ -14,7 +14,7 @@
 最初の動画を渡す時は、それより前の本人の言葉（作る前の指示・参考動画）も全部見る。
 部屋は video_learning.room_from_env で読む（2026-11-12: DAN_ROOM_ID だけを見ていて、常駐の Claude の部屋では
 いつも黙って通し、11/9 から1件も記録されていなかった）。
-エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では止めず、裏で sweep を起こして本人の言葉を
+エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
 仕分けて記録する（番を待たせない）。
 作品の部屋に本人がLoomを貼った場合は、同じ作品に録画ごとの時刻付き全文が届くまで止める。
 動画納品の点検で同じ理由で止めるのは2回まで。
@@ -47,7 +47,7 @@ ATTACH_TOOL = re.compile(r"attach_image$")
 TOOL = "python /Users/mikihonda/done/scripts/video_learning.py"
 
 
-def read_transcript(path: str) -> tuple[str, list[str], str]:
+def read_transcript(path: str, turn_tools=None, replies=None) -> tuple[str, list[str], str]:
     """(この作業で読んだ道具の結果の文字（最後の要約より後）, このターンで渡した動画の URL, 本人の言葉)。"""
     owner_text = ""
     results: list[str] = []
@@ -79,6 +79,10 @@ def read_transcript(path: str) -> tuple[str, list[str], str]:
                 if not companion and _is_turn_start(content):
                     owner_text = owner_words(content)
                     delivered = []
+                    if turn_tools is not None:
+                        turn_tools.clear()
+                    if replies is not None:
+                        replies.clear()
                     continue
                 for b in content if isinstance(content, list) else []:
                     if isinstance(b, dict) and b.get("type") == "tool_result":
@@ -93,11 +97,17 @@ def read_transcript(path: str) -> tuple[str, list[str], str]:
                     if not isinstance(b, dict):
                         continue
                     if b.get("type") == "tool_use":
+                        if turn_tools is not None:
+                            turn_tools.add(str(b.get("name") or ""))
                         names[str(b.get("id"))] = str(b.get("name") or "")
                     elif b.get("type") == "text":
+                        if replies is not None:
+                            replies.append(b.get("text") or "")
                         delivered += VIDEO_RE.findall(b.get("text") or "")
                 continue
             if pt in ("function_call", "custom_tool_call"):
+                if turn_tools is not None:
+                    turn_tools.add(str(p.get("name") or ""))
                 names[str(p.get("call_id"))] = str(p.get("name") or "")
             elif pt in ("function_call_output", "custom_tool_call_output"):
                 texts = []
@@ -108,9 +118,15 @@ def read_transcript(path: str) -> tuple[str, list[str], str]:
             elif pt == "message" and p.get("role") == "user" and _is_turn_start(p.get("content")):
                 owner_text = owner_words(p.get("content"))
                 delivered = []
+                if turn_tools is not None:
+                    turn_tools.clear()
+                if replies is not None:
+                    replies.clear()
             elif pt == "message" and p.get("role") == "assistant":
                 texts = []
                 _texts(p.get("content"), texts)
+                if replies is not None:
+                    replies.extend(texts)
                 delivered += VIDEO_RE.findall("\n".join(texts))
     return "\n".join(results), delivered, owner_text
 
@@ -223,6 +239,27 @@ def start_sweep(room: str) -> None:
         pass
 
 
+def editor_gate(room, final, videos, turn_tools, results):
+    edited = any(re.search(r'timeline__([a-z_]+)', name) and name.split('__')[-1].startswith(
+        ('apply_edits', 'append_', 'add_', 'insert_', 'auto_caption', 'report_result', 'export_', 'commit',
+         'set_clip', 'trim_clip', 'move_clip', 'remove_clip', 'ripple_delete', 'place_envato'))
+        for name in turn_tools)
+    handoff = re.search(r'(?:初稿|初版|粗編集|動画|本編|編集|タイムライン).{0,24}(?:できま|仕上が|完成|見て|確認して|反映しま|入れま|終わりま)', final)
+    if not (edited or videos or handoff) or not is_editor_room(room):
+        return False
+    if not videos and re.search(r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final):
+        return False
+    from app.services import video_first_draft
+    try:
+        error = video_first_draft.delivery(room, final, talking='# 話す人と実物で見せる動画の編集' in results)
+    except Exception as exc:
+        error = f'初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
+    if error:
+        block(error + '。' + TOOL + ' と talking-demo-editing/first-draft.md を参照。')
+        return True
+    return False
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
@@ -234,7 +271,9 @@ def main() -> int:
     path = payload.get("transcript_path") or payload.get("agent_transcript_path") or ""
     if not room or not path:
         return 0
-    results, delivered, owner_text = read_transcript(path)
+    turn_tools = set()
+    replies = []
+    results, delivered, owner_text = read_transcript(path, turn_tools, replies)
     if payload.get("hook_event_name") != "SubagentStop":
         from app.services.owner_recordings import loom_ids
         ids = list(dict.fromkeys(i.lower() for i in loom_ids(owner_text)))
@@ -244,8 +283,11 @@ def main() -> int:
                 return block(reason)
     delivered += VIDEO_RE.findall(payload.get("last_assistant_message") or "")
     videos = edited_videos(delivered)
+    final = payload.get("last_assistant_message") or (replies[-1] if replies else "")
     if not videos:
         if payload.get("hook_event_name") != "SubagentStop" and is_editor_room(room):
+            if editor_gate(room, final, videos, turn_tools, results):
+                return 0
             start_sweep(room)
         return 0
     session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])
@@ -273,6 +315,7 @@ def main() -> int:
                 "--applied \"<当てはめた所を納品版の分・秒で。無ければ理由>\" --video \"<版>\"\n"
                 "（ほかの話が多い時は --rest-other で、指摘以外を全部ほかの話にできる）。"
                 "記録すると、裏で動画の手順書を育てる仕事が起きる。" + REWRITE)
+    editor_gate(room, final, videos, turn_tools, results)
     return 0
 
 

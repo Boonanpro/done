@@ -2,7 +2,8 @@
 
 使い方: /Users/mikihonda/dan-venv/bin/python add_pairs.py <組の定義.json> [--no-image]
 組の定義は並び。1組の形:
-  {"id": "nk-yt-05-wholebody",          # 案件の頭文字-動画-番号-短い名前（同じ id は上書き）
+  {"work": "作品ID", "aspect": "caption", "basis": "採用した発言ID・版と場面",
+   "id": "nk-yt-05-wholebody",          # 案件の頭文字-動画-番号-短い名前（同じ id は上書き）
    "kind": "考え方・範囲を絵にする",       # 場面の働き（INDEX.md の見出し。あれば同じ言葉を使う）
    "case": "中村さん", "video": "YouTube「今までありがとう。」",
    "role": "その場面で話していること（一言）",
@@ -18,6 +19,8 @@ import json, sys, textwrap
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 EX = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(EX.parents[3]))
+from app.services.video_first_draft import exclusions, rejected  # noqa: E402
 F, F3 = '/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc', '/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc'
 W, H = 640, 360
 GREEN, RED = (20, 110, 60), (150, 30, 30)
@@ -83,11 +86,13 @@ HEAD = '''# 場面の実例集（直す前と直した後）
 2. その働きの組の絵を開く。同じ案件の組を先に、無ければ他の案件の同じ働きの組を見る。
 3. 組の右の絵を「この分かりやすさの水準」として、この動画の中身（その人の実物の写真・資料・数字）で作る。絵や配置をそのまま写さない。色・書体・音は、その案件の決まり（references/）に従う。
 4. 作った場面の完成画面を組の左右と並べ、左（直す前）と同じ不都合が残っていないかを見る。
-5. みきさんに場面を直されたら、直す前・直した後の組でここに足す。
+5. 本人が採用した範囲だけを足す。[失敗と分かった範囲](excluded.json) は手本に使わない。買ったSNSの回は画面の直しだけを参考にし、カットは除く。
 '''
 
 
 def write_index(pairs):
+    rules = exclusions(EX)
+    pairs = [p for p in pairs if not rejected(p, rules)]
     kinds = {}
     for e in pairs:
         kinds.setdefault(e['kind'], []).append(e)
@@ -105,6 +110,12 @@ def main():
     new = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     path = EX / 'pairs.json'
     pairs = json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    rules = exclusions(EX)
+    for e in new:
+        if rejected(e, rules):
+            raise SystemExit(f"{e['id']}: 本人がこの範囲を失敗としたため実例に使えません")
+        if not all(str(e.get(k) or '').strip() for k in ('work', 'aspect', 'basis')):
+            raise SystemExit('作品ID work・適用範囲 aspect・採用根拠 basis が必要です')
     for e in new:
         for key in ('id', 'kind', 'case', 'video', 'role', 'before', 'before_label', 'words', 'lesson'):
             if not str(e.get(key) or '').strip():

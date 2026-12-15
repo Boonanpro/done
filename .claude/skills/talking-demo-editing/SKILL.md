@@ -11,6 +11,8 @@ description: "Edit videos where a speaker (the owner, a client, or voiced charac
 
 ## 始める前に読む
 
+[初稿の点検](first-draft.md) の brief で、案件の点検表から外にある型と実例も開き、各行を今回の場面に割り当てる。
+
 - 案件の決まり（その案件の色・書体・効果音・寄り方・BGM などの好み）: 中村さんは [references/nakamura-line-gift.md](references/nakamura-line-gift.md)、スヤさんの YouTube は [references/suya-youtube.md](references/suya-youtube.md)、ポルノアンチは [references/pornanti-line-gift.md](references/pornanti-line-gift.md)、新アタックの紹介映像は [references/new-attack-video.md](references/new-attack-video.md)。今作っている案件の物だけ読む。新しい案件なら references/<案件>.md を作る。開発室の「指示文」で直された版は `python scripts/prompts.py show skill/talking-demo-editing/references/<案件名>` で読む。
 - 場面の実例集 [examples/INDEX.md](examples/INDEX.md)。働きの見出しと各組の1行を読み、使う組の絵（examples/img/<id>.jpg）は場面を作る時に開いて見る。
 - YouTube に出す動画なら [../talk-script/youtube-growth.md](../talk-script/youtube-growth.md) の3〜4（冒頭と視聴維持）。
@@ -87,9 +89,11 @@ description: "Edit videos where a speaker (the owner, a client, or voiced charac
 4. 同じ働きの場面を全編から探し、同じ不都合のある所を、直した場面と同じ水準で直す。みきさんが決めた条件（書体・縁・音・配置）をほかの場面で黙って変えない。頼まれていない加工を足さない。
 5. 本人が指定した好みか採用した見た目で、色・書体・音・配置のように次の動画にも効くものは案件の決まりに足す（ほかの案件に持ち込まない）。
 6. 返す時は、頼まれた直しと、同じ水準で直したほかの場面を分けて、納品版の分・秒で書く。動画はリンクにせず、チャットに直接貼る。ダンが作った点数は付けない（物差しはみきさんの直し）。
-7. 返す前に、指摘を記録する（learning.md の `video_learning.py record`）。
+7. 返す前に指摘を記録し、[前作でも言われたこと](first-draft.md#指摘が来た時) を数える。件数が変わった時はこの作品のチャットで短く伝える。
 
 ## 渡す前の点検
+
+初稿を見せる前に、案件の点検表を一行ずつ実例と今回の完成画面で照らし、[点検結果](first-draft.md#見せる前) を残す。
 
 - 割り当て表の全場面について、使った組と完成画面を並べた確かめが済んでいるか。実例の無かった場面を挙げられるか。
 - 案件の決まりと、合意したまま終わっていない作業（部屋の差し替えなど）が残っていないか。残っていれば「完成」と言わない。

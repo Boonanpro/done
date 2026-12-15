@@ -1,5 +1,16 @@
 # 中村さん LINE特典動画のテイストと決定
 
+## 初稿で照らすもの
+
+型は ~/dan-workspace/nakamura-kata/ の kata.py と audio_kata.py。音の手引きはローンチの場面に限って照合する。見本シートの古い配色や配置は、その後に本人が直した実例と本文を優先する。
+
+|項目|この回で確かめること|開く型と実例|
+|---|---|---|
+| `caption` | 通常字幕と強調の色・太さ、寄りで顔が切れないか。 | nakamura-kata/KATA.md nakamura-kata/sheet_1.png nakamura-kata/sheet_2.png @nk-l1-13-ordinary-caption @nk-l1-15-headroom |
+| `real` | 体験談・実物・図解を選び、写真と原文が読めるか。 | nakamura-kata/sheet_3.png @nk-lg-02-realdoc @nk-l1-04-line-real-screen @nk-l1-12-interview |
+| `layout` | 図と字幕に同じ説明がないか、一覧を足す位置と余白を比べる。 | @nk-yt-01-gift15 @nk-l1-16-fixed-columns @nk-l1-02-margins |
+| `sound` | 言葉の頭と音、声量、案内の曲の切り替えを照らす。 | nakamura-kata/音の型.json nakamura-launch1-loom-1203/video/sound-guide.txt |
+
 ふくろうPのお客さん、中村さん（体質改善のコーチ）の LINE 特典動画。11/4〜の本人の指摘から決まった、この動画の見た目・音・演出。最新版の指示が先。中村さんの動画にだけ使い、ほかの案件の動画には持ち込まない。
 
 作業のファイルは `dan-workspace/fukurou-clients/nakamura/line-gift/`（組み立ては `edit-v2/build_full_v*.py`、実物の素材は `real/make_real.py`、効果音の調べは `sfx_rules/RULES.md`）。

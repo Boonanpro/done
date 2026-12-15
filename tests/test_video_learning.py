@@ -415,3 +415,133 @@ def test_sweep_recovers_loom_after_link_turn_was_already_accounted(ledger, monke
     rows = sources.read('case', 'later', 'loom')
     assert len(rows) == 1 and rows[0]['detail']['quote'] == '[1:14] 音を下げたい'
     assert sources.decisions('case', 'later') == []
+
+
+@pytest.mark.parametrize('title', ['スヤさん４本目', '中村さん LINE特典'])
+def test_no_unchecked_editor_first_draft(title, gate, ledger, monkeypatch):
+    from app.services import editor_rooms, timeline_draft as td
+    monkeypatch.setattr(G, 'start_sweep', lambda _: None)
+    monkeypatch.setattr(G, 'is_editor_room', lambda _: True)
+    monkeypatch.setattr(editor_rooms, 'feedback_scope', lambda _: ('asset', 'work'))
+    monkeypatch.setattr(td, '_read_contents_raw', lambda _: [
+        dict(id='work', title=title, timeline=dict(sequence=dict(duration=90, tracks=[])))])
+    lines = [_turn('次の動画も前のように編集して'),
+             *_tool('2', 'mcp__timeline__append_clips', {}, 'saved')]
+    assert '初稿' in _run(monkeypatch, _transcript(gate, lines), last='初稿ができました。')
+
+
+@pytest.fixture
+def draft_case(tmp_path, ledger, monkeypatch):
+    from app.services import video_first_draft as D, editor_rooms
+    monkeypatch.setenv('DAN_PROMPTS_DIR', str(tmp_path / 'prompts'))
+    monkeypatch.setattr(D, 'WORKSPACE', tmp_path)
+    monkeypatch.setattr(D, 'UPLOADS', tmp_path / 'uploads')
+    monkeypatch.setattr(editor_rooms, 'feedback_scope', lambda _: ('asset', 'work'))
+    monkeypatch.setattr(V, 'fetch_messages', lambda _: [])
+    item = dict(id='work', title='スヤさん４本目', timeline=dict(sequence={
+        'tracks': [{'type': 'video', 'clips': [dict(id='v1', timeline_start=0, timeline_end=12)]}],
+        'duration': 12}))
+    monkeypatch.setattr(D.td, '_read_contents_raw', lambda _: [item])
+    for case in D.CASES:
+        import re
+        text = (ROOT / V.SKILL / 'references' / (case + '.md')).read_text()
+        for ref in re.findall(r'(?<= )[a-z0-9_-]+/[^ |\n]+\.(?:md|json|txt|jpg|mp4|png)(?= )', text):
+            target = tmp_path / ref
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('見本')
+    return D, item
+
+
+def test_case_sheets_open_only_the_right_examples(draft_case):
+    D, _ = draft_case
+    for case, client in D.CASES.items():
+        plan = D.sheet(case)
+        assert all(client in v['example']['case'] for v in plan['opened'].values()
+                   if isinstance(v, dict) and 'example' in v)
+    plan = D.sheet('suya-youtube')
+    assert {'caption', 'accent', 'real', 'cut', 'privacy', 'ending'} <= plan['checks'].keys()
+    assert 'suya-interview-kata/presets.json' in plan['checks']['caption']['refs']
+    (D.WORKSPACE / 'suya-interview-kata/presets.json').unlink()
+    with pytest.raises(ValueError, match='見本'):
+        D.sheet('suya-youtube')
+
+
+def test_draft_must_match_the_current_edit_and_examples(draft_case, monkeypatch, gate):
+    D, item = draft_case
+    monkeypatch.setattr(G, 'start_sweep', lambda _: None)
+    plan = D.start('asset', 'work', 'suya-youtube', 'editor')
+    rows = {k: dict(clips=['v1'], refs=v['refs'], observed=k + 'の完成画面は元資料と同じ範囲')
+            for k, v in plan['checks'].items()}
+    report = dict(checks=rows, sequence=plan['sequence'], revision=plan['revision'])
+    def check():
+        D.verify('asset', 'work', report)
+    cap = rows.pop('caption')
+    with pytest.raises(ValueError, match='過不足'):
+        check()
+    rows['caption'] = dict(cap, refs=['@sy3-topic'])
+    with pytest.raises(ValueError, match='実例'):
+        check()
+    rows['caption'] = dict(cap, clips=['foreign'])
+    with pytest.raises(ValueError, match='クリップ'):
+        check()
+    rows['caption'] = cap
+    check()
+    item['timeline']['sequence']['duration'] = 14
+    assert '初稿' in D.delivery('editor', '初稿です')
+    with pytest.raises(ValueError, match='タイムライン'):
+        check()
+    report['sequence'] = D.td.sequence_hash(item['timeline']['sequence'])
+    check()
+    path = _transcript(gate, [{'type':'response_item', 'payload':{
+        'type':'function_call','name':'mcp__timeline__apply_edits','call_id':'t'}}])
+    assert _run(monkeypatch, path, room='editor', last='初稿です') == ''
+    with D.sources.database() as db:
+        assert D.state('asset','work',db)['delivered']
+
+
+def test_repeat_requires_prior_and_words_count_once_per_issue(draft_case):
+    D, item = draft_case
+    D.start('asset', 'work', 'suya-youtube', 'editor')
+    def score(changes=None):
+        return D.score('asset', 'work', changes)
+    assert score()['count'] is None
+    with V.editing() as data:
+        for user, mid, msg in [('editor','1','また声より前に出ている'), ('editor','2','字幕が先でした'),
+                               ('editor','3','今度は青で'),('another','4','別の部屋')]:
+            data['records'].append(dict(room=user,feedback=[dict(id=mid,kind='feedback',text=msg)]))
+    assert '初稿' in D.delivery('editor', '')
+    assert set(score()['pending']) == {'1','2','3'}
+    hit = dict(key='caption', prior='suya-interview-kata/KATA.md', words='声より前に')
+    with pytest.raises(ValueError, match='根拠'):
+        score({'1':dict(reason='同じ',repeat=[dict(hit,prior='@nk-yt-01-gift15')])})
+    with pytest.raises(ValueError, match='原文'):
+        score({'1':dict(reason='同じ',repeat=[dict(hit,words='捏造')])})
+    review = {'1':dict(reason='タイミングの再指摘',repeat=[hit,hit]),
+              '2':dict(reason='1の転記',duplicate='1',repeat=[]),
+              '3':dict(reason='初めての色指定',repeat=[])}
+    assert score(review)['count'] == 1
+    assert score(review)['summary'] == '再指摘は1件'
+    with D.sources.database() as db:
+        state = D.state('asset','work',db)
+        state['delivered'] = True
+        D.save('asset','work',db,state)
+    assert '再指摘は1件' in D.delivery('editor','直しました')
+    assert D.delivery('editor','直しました。再指摘は1件です。') == ''
+    assert score({'2':dict(reason='直した版で再発',repeat=[dict(hit,words='字幕が先でした')])})['count'] == 2
+
+
+def test_late_cut_rejection_preserves_the_eight_visual_examples(tmp_path):
+    from app.services import video_first_draft as D
+    ex = ROOT / V.SKILL / 'examples'
+    rows = json.loads((ex/'pairs.json').read_text())
+    rules = D.exclusions(ex)
+    visual = {p['id'] for p in rows if p['id'].startswith('sy3-') and not D.rejected(p,rules)}
+    assert {'sy3-topic','sy3-later','sy3-brands','sy3-warm','sy3-lower','sy3-operator',
+            'sy3-monitor','sy3-thumb'} <= visual
+    attempt = dict(id='bad',work='8d099b31-ddd2-435e-aeaf-4484bb02fa5f',aspect='cut',
+                   basis='公開した',kind='対談',role='会話',video='第三回')
+    spec = tmp_path/'bad.json'
+    spec.write_text(json.dumps([attempt]))
+    result = subprocess.run([sys.executable,str(ex/'tools/add_pairs.py'),str(spec),'--no-image'],
+                            capture_output=True,text=True)
+    assert result.returncode and '失敗' in result.stderr

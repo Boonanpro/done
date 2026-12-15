@@ -40,8 +40,41 @@ def main(argv=None):
     s = sub.add_parser('evidence'); s.add_argument('--job', required=True); s.add_argument('--output', required=True)
     s = sub.add_parser('complete'); s.add_argument('--job', required=True); s.add_argument('--report', required=True)
     sub.add_parser('status')
+    for name in ('brief', 'check', 'score', 'review'):
+        s = sub.add_parser(name)
+        s.add_argument('--room', required=True, help='素材の部屋')
+        s.add_argument('--work', required=True, help='作品ID')
+        if name == 'brief':
+            s.add_argument('--case', required=True)
+            s.add_argument('--editor', help='制作の部屋')
+            s.add_argument('--output', help='展開した資料の保存先')
+        if name in ('check', 'review'):
+            s.add_argument('--report', required=True)
     a = p.parse_args(argv)
-    if a.action == 'pending':
+    if a.action in ('brief', 'check', 'score', 'review'):
+        from app.services import video_first_draft as D
+        try:
+            if a.action == 'brief':
+                from app.services.editor_rooms import feedback_scope
+                editor = _room(a.editor)
+                if feedback_scope(editor) != (a.room, a.work):
+                    raise ValueError('制作の部屋と作品が一致しません')
+                out = D.start(a.room, a.work, a.case, editor)
+                if a.output:
+                    with open(a.output, 'x', encoding='utf-8') as stream:
+                        os.fchmod(stream.fileno(), 0o600)
+                        json.dump(out, stream, ensure_ascii=False, indent=2)
+                    out = {k: out[k] for k in ('case', 'revision', 'sequence', 'checks')}
+            elif a.action == 'score':
+                out = D.score(a.room, a.work)
+            else:
+                report = json.loads(Path(a.report).read_text(encoding='utf-8'))
+                fn = D.verify if a.action == 'check' else D.score
+                out = fn(a.room, a.work, report)
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+        except (KeyError, OSError, ValueError) as exc:
+            raise SystemExit(str(exc)) from exc
+    elif a.action == 'pending':
         rows = V.pending(_room(a.room), before_first=True)
         for m in rows:
             text = ' '.join((m.get('content') or '').split())

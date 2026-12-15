@@ -1,0 +1,280 @@
+"""Per-work evidence for the first edit. The case sheet is also the machine-readable checklist."""
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from app.services import edit_feedback_sources as sources, timeline_draft as td, video_learning as V
+
+CASES = {'suya-youtube': 'スヤ', 'nakamura-line-gift': '中村',
+         'pornanti-line-gift': 'ポルノアンチ', 'new-attack-video': '新アタック'}
+WORKSPACE = Path.home() / 'dan-workspace'
+UPLOADS = Path.home() / 'done' / 'uploads'
+
+
+def exclusions(root):
+    return json.loads((Path(root) / 'excluded.json').read_text(encoding='utf-8'))
+
+
+def rejected(pair, rules):
+    for rule in rules:
+        if pair['id'] in rule['pairs']:
+            return True
+        same = (pair.get('work') == rule['work'] or
+                rule['title'] in pair.get('video', '') or
+                (rule.get('prefix') and pair.get('id', '').startswith(rule['prefix'])))
+        if same and (pair.get('aspect') == rule['aspect'] or rule['aspect'] == 'all' or
+                     (rule['aspect'] == 'cut' and
+                      re.search('カット|粗編集|間の詰め|発話の選択|切り方|話のつなぎ',
+                                pair.get('kind', '') + pair.get('role', '')))):
+            return True
+    return False
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def content(room, work):
+    if not all(re.fullmatch(r'[\w-]+', key) for key in (room, work)):
+        raise ValueError('部屋と作品のIDが必要です')
+    item = td._find_content(td._read_contents_raw(room), work)
+    if not item:
+        raise ValueError('作品を読み取れません')
+    return item
+
+
+def infer(title):
+    found = [k for k, name in CASES.items() if name in title]
+    return found[0] if len(found) == 1 else None
+
+
+def sheet(case):
+    from app.services import prompt_store, skill_versions
+    if not re.fullmatch('[a-z0-9-]+', case):
+        raise ValueError('案件IDを確認してください')
+    root = skill_versions.skill_root() / 'talking-demo-editing'
+    ex = root / 'examples'
+    excluded = exclusions(ex)
+    pairs = {p['id']: p for p in json.loads((ex / 'pairs.json').read_text(encoding='utf-8'))
+             if not rejected(p, excluded)}
+    def page(key):
+        return prompt_store.text('skill/talking-demo-editing/references/' + key)
+    text = page(case)
+    pages = {case: text}
+    for name in re.findall(r'\]\(([a-z0-9-]+)\.md\)', text):
+        pages[name] = page(name)
+    checks, opened = {}, {}
+    lines = [line for line in text.splitlines() if re.match(r'^\| *`', line)]
+    for line in lines:
+        match = re.fullmatch(r'\| *`([a-z0-9-]+)` *\|([^|]+)\|([^|]+)\| *', line)
+        if not match:
+            raise ValueError('点検表の行を読み取れません ' + line[:40])
+        key, question, refs = match.groups()
+        if key in checks or not question.strip() or not refs.strip():
+            raise ValueError('点検表に重複または空欄 ' + key)
+        checks[key] = dict(rule=question.strip(), refs=refs.split())
+        for ref in refs.split():
+            if ref in opened:
+                continue
+            if ref.startswith('!'):
+                opened[ref] = next((x for x in excluded if x['id'] == ref[1:]), None)
+                if not opened[ref]:
+                    raise ValueError('失敗例が見つかりません ' + ref)
+                continue
+            if ref.startswith('#'):
+                heading = '\n## ' + ref[1:].replace('_', ' ') + '\n'
+                if heading not in text + '\n':
+                    raise ValueError('見出しがありません ' + ref)
+                opened[ref] = (text + '\n').split(heading, 1)[1].split('\n## ')[0]
+                continue
+            if ref.startswith('@'):
+                pair = pairs.get(ref[1:])
+                if not pair or CASES.get(case, '') not in pair['case']:
+                    raise ValueError('案件の実例がありません ' + ref)
+                path = ex / 'img' / (pair['id'] + '.jpg')
+            else:
+                if Path(ref).is_absolute() or '..' in Path(ref).parts:
+                    raise ValueError('型の場所を確認してください')
+                path = UPLOADS / ref[8:] if ref.startswith('uploads/') else WORKSPACE / ref
+            if not path.is_file() or not path.stat().st_size:
+                raise ValueError('見本がありません ' + str(path))
+            with path.open('rb') as stream:
+                h = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024*1024), b''):
+                    h.update(chunk)
+                sha = h.hexdigest()
+            opened[ref] = dict(path=str(path), sha=sha)
+            if ref.startswith('@'):
+                opened[ref]['example'] = pair
+            elif path.suffix in ('.md', '.txt', '.json'):
+                opened[ref]['text'] = path.read_text(encoding='utf-8')
+    if not checks:
+        raise ValueError('初稿の点検表がありません')
+    return dict(case=case, checks=checks, pages=pages, opened=opened,
+                revision=digest([pages, opened]))
+
+
+def state(room, work, db):
+    db.execute('CREATE TABLE IF NOT EXISTS first_draft (room TEXT, work TEXT, data TEXT, PRIMARY KEY(room,work))')
+    row = db.execute('SELECT data FROM first_draft WHERE room=? AND work=?', (room, work)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def save(room, work, db, data):
+    db.execute('INSERT OR REPLACE INTO first_draft VALUES (?,?,?)',
+               (room, work, json.dumps(data, ensure_ascii=False)))
+
+
+def start(room, work, case, editor):
+    item = content(room, work)
+    if infer(item['title']) not in (None, case):
+        raise ValueError('作品と案件が違います')
+    plan = sheet(case)
+    with sources.database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        data = state(room, work, db)
+        if data and data['case'] != case:
+            raise ValueError('登録済みの案件と違います')
+        data.update(case=case, editor=editor, title=item['title'], revision=plan['revision'])
+        data.setdefault('baseline', plan['checks'])
+        data.setdefault('baseline_revision', plan['revision'])
+        data.setdefault('reviews', {})
+        save(room, work, db, data)
+    plan['sequence'] = td.sequence_hash(td._content_sequence(item) or {})
+    V.remember_editor_room(editor)
+    return plan
+
+
+def verify(room, work, report):
+    seq = td._content_sequence(content(room, work))
+    clips = {c['id']: c for track in (seq or {}).get('tracks', []) for c in track.get('clips', [])}
+    if not clips or report.get('sequence') != td.sequence_hash(seq):
+        raise ValueError('現在のタイムラインと照合してください')
+    with sources.database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        data = state(room, work, db)
+        if not data:
+            raise ValueError('先に初稿の見本を開いてください')
+        plan = sheet(data['case'])
+        if plan['revision'] != data['revision'] or plan['revision'] != report.get('revision'):
+            raise ValueError('型か点検表が変わりました。再度開いてください')
+        rows = report.get('checks', {})
+        if not isinstance(rows, dict):
+            raise ValueError('点検表の形式が違います')
+        if set(rows) != set(plan['checks']):
+            raise ValueError('点検項目の過不足 ' + str(set(rows) ^ set(plan['checks'])))
+        observations = set()
+        for key, spec in plan['checks'].items():
+            row = rows[key]
+            if row.get('skip'):
+                if len(row['skip'].strip()) < 8 or row.get('clips'):
+                    raise ValueError('該当する場面がない理由が必要です ' + key)
+                continue
+            if (set(row.get('refs', [])) != set(spec['refs']) or not row.get('clips')
+                    or not set(row['clips']).issubset(clips)):
+                raise ValueError('実例と今回のクリップを確認してください ' + key)
+            note = row.get('observed', '').strip()
+            if len(note) < 8 or note in observations or note == spec['rule']:
+                raise ValueError('完成画面や発言を見比べた結果が必要です ' + key)
+            observations.add(note)
+        if not observations:
+            raise ValueError('全項目が対象外です')
+        data.update(verified=report, at=V.now().isoformat())
+        save(room, work, db, data)
+    return dict(checked=len(observations), skipped=len(rows)-len(observations))
+
+
+def feedback(data, room, work):
+    """Include directions for inspection: corrections are sometimes tagged as directions."""
+    rows = V.work_feedback(data['editor'], room, work)
+    for source in sources.read(room, work):
+        kind = source['source']
+        if kind in ('chat', 'voice') and source['detail'].get('room') != data['editor']:
+            kind = 'linked'
+        if kind in ('clip', 'loom', 'linked') and source['detail'].get('quote'):
+            rows[source['source'] + '/' + source['ref']] = source['detail']['quote']
+    return rows
+
+
+def score(room, work, reviews=None):
+    """The editor links a correction to the earlier rule by meaning. Count once per issue and request."""
+    with sources.database() as db:
+        if reviews is not None:
+            db.execute('BEGIN IMMEDIATE')
+        data = state(room, work, db)
+        if not data:
+            raise ValueError('先に案件と作品を結んでください')
+        rows = feedback(data, room, work)
+        for mid, review in (reviews or {}).items():
+            if mid not in rows:
+                raise ValueError('この作品の指摘ではありません ' + mid)
+            if not review.get('reason', '').strip() or not isinstance(review.get('repeat'), list):
+                raise ValueError('照合の理由と再指摘の一覧が必要です')
+            for hit in review['repeat']:
+                rule = data['baseline'].get(hit.get('key'))
+                if not rule or hit.get('prior') not in rule['refs'] or hit['prior'].startswith('!'):
+                    raise ValueError('初稿前の同じ案件の根拠が必要です')
+                if not hit.get('words', '').strip() or hit['words'] not in rows[mid]:
+                    raise ValueError('指摘の原文を確認してください')
+            data['reviews'][mid] = review
+        for mid, review in data['reviews'].items():
+            other = review.get('duplicate')
+            if other and (other == mid or other not in data['reviews'] or review['repeat']
+                          or data['reviews'][other].get('duplicate')):
+                raise ValueError('重複元に照合済みの発言を一つ指定してください')
+        if reviews is not None:
+            save(room, work, db, data)
+        issues = {}
+        for mid, review in data['reviews'].items():
+            if mid not in rows:
+                continue
+            for hit in review['repeat']:
+                issues[(mid, hit['key'])] = dict(hit, source=mid)
+        pending = {mid: text for mid, text in rows.items() if mid not in data['reviews']}
+        n = len(issues)
+        label = ('指摘の記録なし' if not rows else
+                 f'再指摘は{n}件' + (f'以上（未照合{len(pending)}件）' if pending else ''))
+        return dict(title=data['title'], summary=label, count=n if rows else None,
+                    pending=pending, issues=list(issues.values()), baseline=data['baseline'])
+
+
+def delivery(editor, final, *, talking=False):
+    """Only the first handoff needs a frame-by-frame checklist. Revisions still need feedback accounting."""
+    from app.services import editor_rooms
+    from app.services.thumbnail_doc import is_thumbnail
+    scope = editor_rooms.feedback_scope(editor)
+    if not scope:
+        return ''
+    room, work = scope
+    item = content(room, work)
+    if is_thumbnail(item):
+        return ''
+    with sources.database() as db:
+        data = state(room, work, db)
+    case = data.get('case') or infer(item['title'])
+    if not case:
+        return '初稿の案件が未指定です。制作の部屋と作品を brief で結んでください。' if talking else ''
+    args = f'--room {room} --work {work}'
+    if not data.get('delivered'):
+        verified = data.get('verified', {})
+        if (not verified or verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
+                or verified['revision'] != sheet(case)['revision']):
+            return f'初稿の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}'
+    pending = V.pending(editor, before_first=True)
+    if pending:
+        return f'今回の指摘を照合する前に、未分類の発言{len(pending)}件を記録してください。pending --room {editor}'
+    report = score(room, work)
+    if report['pending']:
+        return f"未照合の指摘が{len(report['pending'])}件。score {args} → review {args}"
+    if report['count'] is not None and data.get('announced') != report['summary'] and report['summary'] not in final:
+        return f"今回の動画の集計「{report['summary']}」が返事にありません。score {args}"
+    if not data.get('delivered') or data.get('announced') != report['summary']:
+        with sources.database() as db:
+            db.execute('BEGIN IMMEDIATE')
+            latest = state(room, work, db)
+            if latest != data:
+                return '初稿の点検中に記録が更新されました。再照合してください'
+            latest.update(delivered=True, announced=report['summary'])
+            save(room, work, db, latest)
+    return ''
