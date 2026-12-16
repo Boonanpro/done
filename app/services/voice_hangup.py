@@ -4,7 +4,7 @@ Why: in the 13:35 call the owner said 「ちょっと電話切って」 while th
 model hands work to one backend turn at a time, so the hang-up never reached end_call; Dan said 「うん、切るね」 and then
 「切れたよ」 to 「切れますか」, and the owner answered 「切れてないよ電話」. Here the server hears the owner's words itself: words
 that may be a hang-up (a cheap pattern first) are judged by Jev in the conversation's context, and a request to end THIS
-call ends it the way end_call does, after Dan's goodbye has been said. Nothing is said into the call.
+call ends it the way end_call does, without waiting for a separate spoken answer. Nothing is said into the call.
 
 Switch: DAN_VOICE_HANGUP=0.
 """
@@ -22,6 +22,21 @@ ENOUGH = .7
 CUE = re.compile(r'切[っらりるれろ]|きって|きる[ねよ]|電話.*(終|おわ)|通話.*(終|おわ)|終わりに|おわりに|終わろ|おわろ|バイバイ|ばいばい|またね|じゃあね|失礼します')
 
 
+# Only explicit requests about this call. Leave questions, quotations and ambiguous cuts to Jev.
+DIRECT = re.compile(
+    r'(?:ダン|ねえ|じゃあ?|もう|はい|オッケー|おっけー|OK|ありがとう|お疲れ(?:さま)?|ちょっと|一旦|いったん|とりあえず)*'
+    r'(?:この|今の)?(?:電話|通話)を?(?:切って|きって|終わらせて|終了して)(?:ください|下さい|ね)?', re.I)
+
+
+def direct_request(text):
+    compact = re.sub(r'[、。！!，,．.\s]', '', text)
+    # Allow a trailing request after a separate clause. Don't treat quoted speech as an order.
+    if re.search(r'[「」『』“”"？?]', text):
+        return False
+    tail = re.split(r'から(?=とりあえず|一旦|いったん|じゃあ)', compact)[-1]
+    return bool(DIRECT.fullmatch(tail))
+
+
 def enabled():
     return os.environ.get('DAN_VOICE_HANGUP', '1') != '0'
 
@@ -33,9 +48,18 @@ class HangUp:
         self.judge = judge or self._jev
         self._timer, self._judged, self.done = None, '', False
         self._decisions = None
+        self._owner_text = ''
+        self._last_delta = 0.0
 
-    def heard(self):
+    def heard(self, delta=None):
         if self.done: return
+        # Input may be split across two turns by simultaneous assistant speech.
+        now = time.monotonic()
+        if delta is not None and now - self._last_delta < .9:
+            self._owner_text = (self._owner_text + delta)[-512:]
+        else:
+            self._owner_text = self.latest()
+        self._last_delta = now
         if self._timer is not None: self._timer.cancel()
         self._timer = asyncio.ensure_future(self._after())
 
@@ -45,8 +69,15 @@ class HangUp:
         return ''
 
     async def _after(self):
-        await asyncio.sleep(SETTLE_S)
         text = self.latest()
+        direct = direct_request(self._owner_text)
+        await asyncio.sleep(.32 if direct else SETTLE_S)
+        if text != self.latest(): return
+        if direct and not self.done:
+            self.done = True
+            self.record('hangup_judged', asked=True, by='direct_request')
+            await self.end()
+            return
         if self.done or not text or text == self._judged or not CUE.search(text[-40:]): return
         self._judged = text
         try: asked = await self.judge(text[-200:], self.dialogue.turns[-8:])
