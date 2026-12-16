@@ -7,6 +7,7 @@
 
 台本室（app/services/script_listen.py の VOICES の engine='irodori'）が POST /synthesize {"text": "..."} を呼び、
 48kHz モノラルの wav を受け取る。モデルは起動時に1回読み込んで温めておく（最初の1文は温めないと約60秒かかる）。
+読み込んだモデルはメモリを約8GB使うので、30分使われないと自分で止まり、台本室が次に声を頼んだ時に launchd が起こし直す。
 Irodori の仮想環境の Python で動かす（launchd: scripts/install_irodori_voice.py）。
 
   <Irodori-TTS>/.venv/bin/python scripts/irodori_voice_server.py [--port 10102]
@@ -44,9 +45,14 @@ CHAIN = ('highpass=f=95,equalizer=f=200:t=o:w=1.4:g=5,equalizer=f=480:t=o:w=1.2:
          'equalizer=f=1800:t=o:w=1.6:g=3,highshelf=f=6000:g=-1.5,acompressor=threshold=0.03:ratio=5:attack=4:release=120:makeup=3.2,'
          'acompressor=threshold=0.14:ratio=3.5:attack=3:release=70:makeup=1.5,volume=4.5dB,alimiter=limit=0.84:level=0')
 
+# The loaded model takes about 8 GB of the Mac mini's memory, so the server leaves after this long unused; launchd starts
+# it again when the script room asks for the voice (script_listen._wake_irodori; warming takes about a minute).
+IDLE_SECONDS = int(os.environ.get('DAN_IRODORI_IDLE', 30 * 60))
+
 _rt = None
 _lock = threading.Lock()
 _state = {'ready': False, 'error': None, 'since': time.time()}
+_last_use = [time.time()]
 
 
 def _runtime():
@@ -78,6 +84,7 @@ def synthesize(text: str) -> bytes:
             raw, out = Path(t) / 'raw.wav', Path(t) / 'out.wav'
             save_wav(str(raw), r.audio, r.sample_rate)
             _raise_voice(raw, out)
+            _last_use[0] = time.time()
             return out.read_bytes()
 
 
@@ -87,6 +94,13 @@ def _warm():
         _state['ready'] = True
     except Exception as e:  # noqa: BLE001 - reported on /health
         _state['error'] = f'{type(e).__name__}: {e}'
+
+
+def _leave_when_idle():
+    while True:
+        time.sleep(30)
+        if time.time() - _last_use[0] > IDLE_SECONDS and not _lock.locked():
+            os._exit(0)     # a clean exit; launchd (KeepAlive only on a crash) leaves it stopped
 
 
 class H(BaseHTTPRequestHandler):
@@ -120,6 +134,7 @@ def main():
     p.add_argument('--port', type=int, default=int(os.environ.get('DAN_IRODORI_PORT', 10102)))
     a = p.parse_args()
     threading.Thread(target=_warm, name='warm', daemon=True).start()
+    threading.Thread(target=_leave_when_idle, name='idle', daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', a.port), H).serve_forever()
 
 

@@ -1,5 +1,6 @@
 """台本室の「ポルノアンチ（みきさんの声）」を作る声のサーバー（scripts/irodori_voice_server.py）を launchd で常駐させる。
 何度走らせてもよい（入っていれば起こし直す）。手元の Mac mini で動き、費用はかからない。
+30分使われないと自分で止まる（メモリ約8GB）。止まった後は台本室が launchctl kickstart で起こす。
 
   python scripts/install_irodori_voice.py           # 入れる・起こす
   python scripts/install_irodori_voice.py --remove  # 止めて登録を外す（声のモデルと学習データは消さない）
@@ -49,7 +50,7 @@ def main():
     if not server.exists(): server = SERVER
     env = {'PATH': '/opt/homebrew/bin:/usr/bin:/bin', 'PYTORCH_ENABLE_MPS_FALLBACK': '1', 'HOME': str(Path.home())}
     value = {'Label': LABEL, 'ProgramArguments': [str(PY), str(server), '--port', str(PORT)],
-             'WorkingDirectory': str(MODELS / 'Irodori-TTS'), 'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 30,
+             'WorkingDirectory': str(MODELS / 'Irodori-TTS'), 'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': False}, 'ThrottleInterval': 30,
              'ProcessType': 'Interactive', 'EnvironmentVariables': env,
              'StandardOutPath': str(LOG), 'StandardErrorPath': str(LOG)}
     PLIST.parent.mkdir(parents=True, exist_ok=True)
