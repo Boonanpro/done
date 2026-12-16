@@ -142,15 +142,16 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("pornblocker alert watcher start failed")
         try:
-            from app.services.script_listen import start_own_voice_filler
-            start_own_voice_filler()
-        except Exception:
-            logger.exception("script-listen own voice filler start failed")
-        try:
             from app.services.artifact_archive import start_sweeper
             start_sweeper()
         except Exception:
             logger.exception("artifact archive sweeper start failed")
+    try:
+        # Every sandbox, release generations too (they serve the script room): a file lock lets one of them work.
+        from app.services.script_listen import start_own_voice_filler
+        start_own_voice_filler()
+    except Exception:
+        logger.exception("script-listen own voice filler start failed")
     try:
         from app.services import artifact_backends
         artifact_backends.start_watcher()
