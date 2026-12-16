@@ -12,6 +12,7 @@ import { VoiceEdgeGlow } from './voice-edge-glow';
 import type { LiveJob } from './live-jobs';
 import { VoiceStage } from './voice-stage';
 import { WorkWaiting, isWorking } from './work-waiting';
+import { attachReplyVolume } from './reply-volume';
 import { WaitingAudio } from './waiting-audio';
 import { playCallEndTone, playCallStartTone } from './call-tones';
 
@@ -336,15 +337,18 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
       if (!live()) { cleanupLocal(); return; }
 
       // Plain Live 1, as ChatGPT's voice does it: the browser's own echo cancellation and noise
-      // suppression on the mic, the reply played by an audio element, and turn-taking and
+      // suppression on the mic, volume adjustment only on the reply, and turn-taking and
       // interruption left to the model. No local gate holds Dan's voice or drops the owner's
       // (2026-12-11: the local gates made Dan stop at fan noise and at his own voice).
-      stopTurn = () => { retryPlay.current = null; };
+      let detachVolume: (() => void) | undefined;
+      stopTurn = () => { detachVolume?.(); retryPlay.current = null; };
       stopTurnRef.current = stopTurn;
       pc.ontrack = (e) => {
         const stream = e.streams[0] || new MediaStream([e.track]);
         const element = audioEl;
         if (!element || !live()) return;
+        detachVolume?.();
+        detachVolume = attachReplyVolume(audioCtx, stream, element);
         element.srcObject = stream;
         // One line per outcome in the call log, so a silent speaker can be told from a blocked one.
         const note = (event: 'playing' | 'blocked') => {
@@ -352,7 +356,7 @@ export function VoiceSession({ roomId, focusRoomId, onClose, stageWidthClass = '
           void fetch('/api/v1/voicelog/live/backend/playback', {
             method: 'POST', headers: authHeaders(), keepalive: true,
             body: JSON.stringify({ session_id: sessionId, entries: [{ event, at: Date.now(), context: audioCtx.state,
-              path: 'element', muted: element.muted, paused: element.paused, held: false, sounding: false }] }),
+              path: element.muted ? 'graph' : 'element', muted: element.muted, paused: element.paused, held: false, sounding: false }] }),
           }).catch(() => {});
         };
         const play = () => {
