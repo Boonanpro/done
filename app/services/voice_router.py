@@ -42,7 +42,14 @@ LUNA_SECONDS = 90
 TRANSCRIPT = '\n\n通話のここまでの文字起こし'   # the job's task head (the owner's words) is what the room's chat shows
 
 # ROUTES: the text is ~/.dan/workspace/prompts/call/router-routes.md (seed app/prompts/seed/), read at each use (prompt_store).
-TO_CHAT_DAN = ('site', 'app', 'make', 'dan')
+TO_CHAT_DAN = ('site', 'app', 'make', 'dan', 'work')
+# Jev chooses among places where the request is handled differently, not among kinds of work (2026-12-16, the owner:
+# 「Jevの使い方がおかしいんじゃないの？」). Until then eight of the options (lookup, site, app, make, document, dan, message,
+# other) all went to chat Dan: 「スカイダイブってChatGPTが出した機能ってどういうもの？」 split 50% between lookup and other,
+# missed the 60% bar, and went to chat Dan anyway, as 「決めきれず」. They are one option now, 'work'. The old names still
+# arrive from older prompt files and records and go where they went.
+TO_PARALLEL = TO_CHAT_DAN + ('lookup', 'document', 'message', 'other')
+TO_LUNA = ('contact', 'rooms')
 # ASK: the text is ~/.dan/workspace/prompts/call/router-ask.md (seed app/prompts/seed/), read at each use (prompt_store).
 # WORK: the text is ~/.dan/workspace/prompts/call/router-work.md (seed app/prompts/seed/), read at each use (prompt_store).
 # The owner's words only answer what Dan asked of him (a summons, a button to press): 「はい、押したよ」 after the LINE code
@@ -158,6 +165,19 @@ def decide(answers, running, threshold=CONFIDENT):
     return route, probability
 
 
+def destination(route):
+    """Where a route of Jev's list is handled (run): options with the same place count as one choice."""
+    route = str(route or '').split(':')[0]
+    return 'parallel' if route in TO_PARALLEL else 'luna' if route in TO_LUNA else route
+
+
+def place_probability(answers, name, route):
+    """The probability Jev gave to every option handled where `route` is handled."""
+    probabilities = ((answers or {}).get(name) or {}).get('probabilities') or {}
+    place = destination(route)
+    return sum(float(p or 0) for option, p in probabilities.items() if destination(option) == place)
+
+
 def route_choice(answers, running, threshold):
     """Return the effective route and the precise question/option that determined it."""
     # Asking to see a timeline is not a revision of a running editing job.
@@ -185,6 +205,12 @@ def route_choice(answers, running, threshold):
         return 'reply', sure, 'reply', replied
     if statuses and route != 'end':
         return max(statuses, key=lambda item: item[1])
+    if route and probability < threshold:
+        # Jev split between two options handled in the same place (an older prompt file with lookup and other): the place is sure.
+        together = place_probability(answers, 'route', route)
+        if together >= threshold:
+            return route, together, 'route', route
+    # 'other' here is no option of Jev's: Jev could not decide, and chat Dan reads the whole call itself
     return (route if route and probability >= threshold else 'other'), probability, 'route', route
 
 
@@ -660,7 +686,7 @@ class Router:
         self.last_words = words
         if route in ('message', 'document', 'lookup', 'make', 'other'):
             return await self.to_chat_dan(words, route, delegation_id, created)
-        if route in ('contact', 'rooms'):
+        if route in TO_LUNA:
             return await self.luna(delegation_id, created, route=route)
         route = await self.look_at_screen(route, target, span, words)
         if route == 'calendar' and span in ('today', 'tomorrow', 'week'):
@@ -822,7 +848,7 @@ class Router:
         target = work_room(self.dialogue, self.room_id)
         with prompt_store.observed_reads() as reads:
             draft = None
-            if route in ('message', 'document', 'lookup', 'make', 'other'):
+            if route in ('message', 'document', 'lookup', 'make', 'other', 'work'):
                 from app.services.draft_voice_work import room_context
                 card = (getattr(self.stage, 'card', None) or {}).get('proposal_id') if target == self.room_id else None
                 try:
