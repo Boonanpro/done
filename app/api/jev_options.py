@@ -32,6 +32,12 @@ def _name(key):
     return name if name and key in BUILTIN else key
 
 
+def _instant(at):
+    from datetime import datetime, timezone
+    try: return datetime.fromisoformat(str(at)).astimezone(timezone.utc)
+    except ValueError: return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def _usage():
     """How often each option was chosen on the owner's calls, and his last words for it, from the call records
     (voice_sideband.LOG, the same rows 「会話の流れ」 plays). Older route names that are one option now count for it."""
@@ -56,6 +62,13 @@ def _usage():
             continue
     rows.sort(key=lambda r: r.get('at') or '')
     keys = vr.route_keys()
+    # the last time the options, their places, the bar or the question changed: what Jev chose since then is the effect of it
+    changed_at = ''
+    for pid in IDS.values():
+        try: last = (prompt_store.history(pid) or [{}])[0]
+        except (KeyError, OSError): continue
+        if last.get('by') != 'seed': changed_at = max(changed_at, str(last.get('at') or ''))
+    def after(at): return bool(changed_at) and _instant(at) >= _instant(changed_at)
     by, undecided, other = {}, [], []
     for row in rows:
         route = str(row.get('route') or '')
@@ -80,9 +93,11 @@ def _usage():
         key = first if first in keys else 'work' if first in vr.TO_PARALLEL and 'work' in keys else ''
         if key and not case.get('running'):
             samples.setdefault(key, []).append(case['say'][-160:])
+    recent = lambda items: sum(1 for e in items if after(e['at']))
     return {'since': rows[0]['at'] if rows else '', 'total': len(rows), 'samples': {k: v[:4] for k, v in samples.items()},
-            'options': {k: {'count': len(v), 'examples': tail(v)} for k, v in by.items()},
-            'undecided': {'count': len(undecided), 'examples': tail(undecided)},
+            'changed_at': changed_at, 'total_recent': sum(1 for r in rows if after(r.get('at') or '')),
+            'options': {k: {'count': len(v), 'recent': recent(v), 'examples': tail(v)} for k, v in by.items()},
+            'undecided': {'count': len(undecided), 'recent': recent(undecided), 'examples': tail(undecided)},
             'other': {'count': len(other), 'examples': tail(other)}}
 
 
