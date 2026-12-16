@@ -40,5 +40,5 @@ export function voiceGain(): number {
     const saved = Number(localStorage.getItem('dan-voice-gain'));
     if (saved > 0 && saved <= 6) return saved;
   } catch { /* noop */ }
-  return 2.2;
+  return Math.SQRT2; // +3 dB for normal speech
 }
