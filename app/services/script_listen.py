@@ -758,7 +758,23 @@ def _locate(shown, para_from, para_to, old, new, old_bmask, new_bmask):
         merged = M.rebase(old, theirs, new, new_bmask, M.bmask_of(got[0]))
         if merged:
             return para_from, para_to, got[0], got[1], theirs, merged[0], merged[1], True
+    # The two touch the same words, or the screen's idea of these paragraphs was off: the paragraphs the owner is typing
+    # in read as the screen shows them (12/17 本人「変えた文字が元に戻されたり一番上までスクロールジャンプ」: the screen
+    # threw away what was typed and read the doc again). Only when they are clearly the same paragraphs.
+    for d in sorted(range(-40, 41), key=abs):
+        g = M.tokens(shown, para_from + d, para_to + d, _chars)
+        if not g: continue
+        theirs = M.text_of(g[0])
+        if theirs.count('\n') == old.count('\n') and _alike(old, theirs):
+            return para_from + d, para_to + d, g[0], g[1], theirs, new, new_bmask, True
     raise ListenError(GONE_HERE, 409)
+
+
+def _alike(a, b):
+    """Two readings of the same paragraphs (most of the words the same)."""
+    if not a or not b: return a == b
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.8
 
 
 def keep_script_heading(old, new, new_bmask=''):

@@ -352,6 +352,10 @@ def plan(old_toks, new, new_bmask, mode, force=None, lead_of=None):
     out = []
     for tag, i1, i2, j1, j2 in ops:
         op_mode = 'suggest' if tag != 'equal' and into_suggestion(i1, i2) else mode
+        # In edit mode, taking out words the owner had struck takes them out of the doc (12/17 本人: a struck 「、」
+        # taken out came back in the doc while the screen no longer showed it, so the next save was refused and
+        # what was typed after it was thrown away).
+        if mode == 'edit' and tag == 'delete' and any(t['k'] == 'd' for t in old_toks[i1:i2]): op_mode = 'edit'
         if tag == 'equal':
             for k in range(i2 - i1):
                 t = dict(old_toks[i1 + k]); t['b'] = nb(j1 + k); t['src'] = i1 + k
