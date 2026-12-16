@@ -1503,7 +1503,11 @@ function AppMain() {
   useEffect(() => {
     if (Platform.OS !== 'android' || auth.status !== 'signed_in' || !NativeModules.DanVoiceCall?.startPinLink) return;
     // The phone's own recording carries on after a restart when its switch is on (needs no Bluetooth permission).
-    NativeModules.DanVoiceCall.resumePhoneRecording?.(API_BASE_URL);
+    const resumeRecording = () => NativeModules.DanVoiceCall.resumePhoneRecording?.(API_BASE_URL);
+    resumeRecording();
+    const recordingState = AppState.addEventListener('change', state => {
+      if (state === 'active') resumeRecording();
+    });
     void (async () => {
       if (Number(Platform.Version) >= 31) {
         const granted = await PermissionsAndroid.requestMultiple([
@@ -1518,7 +1522,7 @@ function AppMain() {
     NativeModules.DanVoiceCall.pinScreen?.(true);
     // The pin opened this screen to start a call (tap or 「ヘイダン」 while the app was not running).
     void NativeModules.DanVoiceCall.takePinTap?.().then((tapped: boolean) => { console.info('DanStart pin tap taken', tapped); if (tapped) pinTapPendingRef.current = true; }).catch(() => {});
-    return () => { sub.remove(); NativeModules.DanVoiceCall.pinScreen?.(false); };
+    return () => { recordingState.remove(); sub.remove(); NativeModules.DanVoiceCall.pinScreen?.(false); };
   }, [auth.status]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

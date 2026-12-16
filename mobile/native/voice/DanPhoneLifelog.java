@@ -57,6 +57,8 @@ public final class DanPhoneLifelog {
   private final byte[] externalOut = new byte[1275];
   private volatile String state = "off";
   private volatile long frames;   // frames handed over since the app started (diagnostics)
+  private volatile long lastInputAt = -1;
+  private volatile AudioRecord activeInput;
   private volatile boolean viaBuds;   // the running capture takes the earbuds' microphone
   private final Object routeLock = new Object();
   private Thread routeOwner;          // the capture thread whose request holds the earbuds' route (guarded by routeLock)
@@ -228,6 +230,7 @@ public final class DanPhoneLifelog {
     prefs(ctx).edit().putBoolean("phone_record", on).apply();
     if (apiBase != null && !apiBase.isEmpty()) DanPinLink.INSTANCE.rememberApi(ctx, apiBase);
     DanPhoneLifelog self = get(ctx);
+    DanLifelogResume.schedule(ctx);
     if (on) self.ensureService();
     self.refresh(on ? "switch on" : "switch off");
   }
@@ -237,8 +240,41 @@ public final class DanPhoneLifelog {
     if (!isEnabled(ctx)) return;
     if (apiBase != null && !apiBase.isEmpty()) DanPinLink.INSTANCE.rememberApi(ctx, apiBase);
     DanPhoneLifelog self = get(ctx);
+    DanLifelogResume.schedule(ctx);
     self.ensureService();
     self.refresh("resume");
+  }
+
+  /** Quiet frames count too. A thread stuck in read(), or muted by Android, is not evidence of capture. */
+  public static boolean flowing() {
+    DanPhoneLifelog i = instance;
+    if (i == null || i.worker.get() == null) return false;
+    AudioRecord input = i.activeInput;
+    long last = i.lastInputAt;
+    if (input == null || last < 0 || SystemClock.elapsedRealtime() - last > 15_000) return false;
+    if (Build.VERSION.SDK_INT >= 29) {
+      try {
+        android.media.AudioRecordingConfiguration config = input.getActiveRecordingConfiguration();
+        if (config != null && config.isClientSilenced()) return false;
+      } catch (IllegalStateException released) { return false; }
+    }
+    return true;
+  }
+
+  public static boolean permitted(Context ctx) { return get(ctx).micAllowed(); }
+
+  public static boolean paused(Context ctx) {
+    DanPhoneLifelog i = get(ctx);
+    return i.pinReady || i.callActive || i.external || i.injecting || DanAudioLease.active()
+        || ((AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE)).getMode() != AudioManager.MODE_NORMAL;
+  }
+
+  /** One replacement at most while a previous AudioRecord is still releasing. */
+  public synchronized void recover() {
+    if (!isEnabled(context) || paused(context) || !micAllowed() || flowing() || captureThreads > 1) return;
+    android.util.Log.i(TAG, "phone lifelog: no microphone data, retrying");
+    stop();
+    refresh("missing microphone data");
   }
 
   /** True while frames are being taken from the phone microphone. */
@@ -315,12 +351,14 @@ public final class DanPhoneLifelog {
       android.util.Log.i(TAG, "phone lifelog: " + next + " (" + why + ")");
       DanVoiceCallService.refreshNotification();
     }
-    if (worker.get() != null) DanLifelogResume.withdraw(context);   // recording again: 「録音を再開」 is moot
+    if (!enabled || pinReady || callActive || external || injecting) DanLifelogResume.withdraw(context);
   }
 
   private void start() {
     Thread t = new Thread(this::run, "DanPhoneLifelog");
     t.setDaemon(true);
+    lastInputAt = -1;
+    activeInput = null;
     captureThreads++;
     worker.set(t);
     t.start();
@@ -390,6 +428,10 @@ public final class DanPhoneLifelog {
       lock.acquire();
       record.startRecording();
       if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("microphone did not start");
+      synchronized (this) {
+        if (worker.get() != me) return;
+        activeInput = record;
+      }
       android.util.Log.i(TAG, "phone lifelog: microphone open (" + (buds ? "earbuds" : "phone") + ")");
       DanVoiceCallService.refreshNotification();
       short[] pcm = new short[FRAME];
@@ -401,7 +443,15 @@ public final class DanPhoneLifelog {
         at += n;
         if (at < FRAME) continue;
         at = 0;
+        if (worker.get() != me) break;
         hand(encoder, sink, pcm, out);
+        if (activeInput == record) {
+          boolean first = lastInputAt < 0;
+          lastInputAt = SystemClock.elapsedRealtime();
+          if (first) main.post(() -> {
+            if (flowing()) DanLifelogResume.withdraw(context);
+          });
+        }
       }
     } catch (Exception e) {
       android.util.Log.w(TAG, "phone lifelog: stopped: " + e);
@@ -416,7 +466,7 @@ public final class DanPhoneLifelog {
       if (now == me || now == null) viaBuds = false;   // a newer capture keeps its own
       if (lock != null && lock.isHeld()) lock.release();
       synchronized (this) {
-        worker.compareAndSet(me, null);
+        if (worker.compareAndSet(me, null)) activeInput = null;
         captureThreads--;
         notifyAll();
       }
