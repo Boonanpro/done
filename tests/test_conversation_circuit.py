@@ -109,3 +109,30 @@ def test_call_events_returns_one_call_of_the_room_without_words(tmp_path, monkey
     assert latest['events'][-1]['probability'] == .54 and 'words' not in latest['events'][-1]
     assert circuit.call_events('a', 'old')['session'] == 'old'
     assert circuit.call_events('z') == {'session': '', 'events': []}
+
+
+def test_call_jobs_carry_task_reports_and_result(tmp_path, monkeypatch):
+    """12/16: 「会話の流れ」 shows what Astra was told and what it reported, by the job of the call."""
+    import json
+    from app.services import command_job_state, conversation_circuit
+    monkeypatch.setattr(command_job_state, 'ROOT', tmp_path)
+    job_id = '692ec417-0a4b-4046-b3da-3627b78bc48a'
+    (tmp_path / f'{job_id}.json').write_text(json.dumps({
+        'id': job_id, 'model': 'astra', 'state': 'completed', 'task': '頼み全文', 'result': '結果全文', 'created_at': 'x',
+        'events': [{'kind': 'progress', 'at': 'a', 'text': '【途中】分かった'}, {'kind': 'heartbeat', 'at': 'b', 'text': 'x'},
+                   {'kind': 'result', 'at': 'c', 'text': '結果全文'}]}), encoding='utf-8')
+    jobs = conversation_circuit.call_jobs([{'phase': 'route_job_started', 'job_id': job_id},
+                                           {'phase': 'job_spoken', 'job_id': job_id[:8]}])
+    assert list(jobs) == ['692ec417']
+    got = jobs['692ec417']
+    assert got['task'] == '頼み全文' and got['result'] == '結果全文'
+    assert [e['kind'] for e in got['events']] == ['progress', 'result']
+    # a job handed over by the lookup keeps only 8 characters of its id
+    assert list(conversation_circuit.call_jobs([{'phase': 'lookup_handed_over', 'job_id': job_id[:8]}])) == ['692ec417']
+
+
+def test_jev_given_as_lines():
+    from app.services.voice_router import given_text
+    text = given_text({'conversation': [{'role': '本人', 'text': 'おはよう'}, {'role': 'ダン', 'text': 'おはよう。'}],
+                       'running_work': ['天気'], 'screen': ''})
+    assert text == '本人: おはよう\nダン: おはよう。\n動いている作業: 天気'

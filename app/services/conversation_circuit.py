@@ -376,7 +376,8 @@ def snapshot(db, room, user, selected=''):
 # 声や本人の言葉は記録に無い。裏から GPT-Live に渡した文だけは given_text に中身ごと残る（2026-12-15）。
 FLOW_FIELDS = ('route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'side', 'delegation_id',
                'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms',
-               'channel', 'kind', 'by', 'delegation', 'text', 'chars')   # given_text: what the speech model was given (12/15)
+               'channel', 'kind', 'by', 'delegation', 'text', 'chars',   # given_text: what the speech model was given (12/15)
+               'given', 'question', 'prompts', 'lookup_id', 'calls')   # what Jev / Luna / the lookup read and answered (12/16)
 
 
 @lru_cache(maxsize=4)
@@ -413,4 +414,32 @@ def call_events(room, session=''):
         return {'session': '', 'events': []}
     sid = session if session in found else (session or max(found, key=lambda s: min(r['at'] for r in found[s])))
     rows = sorted(found.get(sid, []), key=lambda r: r['at'])
-    return {'session': sid if sid in found else '', 'events': rows}
+    return {'session': sid if sid in found else '', 'events': rows, 'jobs': call_jobs(rows)}
+
+
+def call_jobs(rows):
+    """The parallel work (Astra) the call started: the task as written for it, what it reported on the way and its result,
+    by the first 8 characters of the id (job_spoken keeps 8). 12/16 the owner: Astra にどういう指示が出され、どういう報告が
+    上がってきたのかが分からないとプロンプトを直せない."""
+    from app.services import command_job_state
+    out = {}
+    for row in rows:
+        job_id = str(row.get('job_id') or '')
+        if row.get('phase') not in ('route_job_started', 'lookup_handed_over') or len(job_id) < 8 or job_id[:8] in out:
+            continue
+        job = None
+        try:
+            job = command_job_state.read(job_id) if len(job_id) == 36 else next(
+                (command_job_state.read(p.stem) for p in command_job_state.ROOT.glob(job_id[:8] + '*.json')), None)
+        except (ValueError, OSError):
+            job = None
+        if not job:
+            continue
+        out[job_id[:8]] = {
+            'id': job['id'], 'model': job.get('model') or '', 'state': job.get('state') or '', 'task': job.get('task') or '',
+            'created_at': job.get('created_at') or '', 'result': job.get('result') or '',
+            'events': [{'kind': e.get('kind'), 'at': e.get('at'), 'text': str(e.get('text') or '')[:3000],
+                        **({'activity': e['activity']} if e.get('activity') else {})}
+                       for e in job.get('events') or [] if e.get('kind') in ('progress', 'tool', 'result', 'error', 'confirmation', 'control')],
+        }
+    return out

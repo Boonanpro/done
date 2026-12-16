@@ -86,6 +86,18 @@ def label_of(text, limit=24):
     return (text[:limit] + '…') if len(text) > limit else text
 
 
+def given_text(state, limit=3000):
+    """What Jev read to choose the route, as lines (「会話の流れ」 shows it, 2026-12-16)."""
+    lines = [f"{t.get('role')}: {t.get('text')}" for t in (state.get('conversation') or [])]
+    if state.get('running_work'):
+        lines.append('動いている作業: ' + '、'.join(map(str, state['running_work'])))
+    if state.get('screen'):
+        lines.append('画面: ' + str(state['screen']))
+    if state.get('call_place'):
+        lines.append('見ている所: ' + str(state['call_place'])[:300])
+    return chr(10).join(lines)[:limit]
+
+
 def route_options(dialogue):
     options = dict(_PROMPTS['ROUTES']())
     if getattr(dialogue, 'standalone_call', False):
@@ -421,8 +433,11 @@ class Router:
             window.judge = self.judge
             with prompt_store.observed_reads() as reads:
                 route, target, span, probability, elapsed = await window.route()
+            given = getattr(window, 'jev_given', None)
+            window.jev_given = None
             self.record('route_chosen', reason=getattr(window,'decision_reason',''), delegation_id=delegation_id[:40], route=route, probability=round(probability, 2), ms=elapsed, look=window.look,
-                        prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), **({'auto': True} if auto else {}))
+                        prompts=list(reads), after_ms=round((time.monotonic() - created) * 1000), text=words[:1500],
+                        **({'given': given_text(given)} if given else {}), **({'auto': True} if auto else {}))
             if route in ('flow','explain','revise'):
                 return await window.flow_action(route,words,delegation_id,created)
             if auto and route in ('status', 'end'):
@@ -562,6 +577,7 @@ class Router:
             state['call_place'] = place
         asked = questions(running, {name: f'「{name}」' for name in targets}, self.dialogue)
         fit(state, asked)
+        self.jev_given = state   # 「会話の流れ」 shows what Jev read (route_chosen)
         got = await self.judge.choose(state, asked, model=model)
         if not got.get('available'):
             # unknown: the earlier backend reads the screen he shares itself and the editor's moments as before
@@ -826,7 +842,7 @@ class Router:
             return await self.reply(delegation_id, created, f'「{label}」を始められなかった。{out.get("error") or ""}')
         job_id = (out.get('receipt') or {}).get('id')
         if job_id: self.jobs[job_id] = label
-        self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id)
+        self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id, text=words[:600])
         await self.reply(delegation_id, created, prompt_store.fill('call/router-job-started', label=label), spoken=False)
 
     async def stop(self, route, delegation_id, created):
@@ -951,7 +967,7 @@ class Router:
                 self.record('route_luna_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__)
                 text, ended = '', False
             self.record('route_luna', delegation_id=delegation_id[:40], seconds=round(time.monotonic() - started, 1),
-                        chars=len(text or ''), ended=ended, released=released)
+                        chars=len(text or ''), ended=ended, released=released, question=words[:1500], text=(text or '')[:2000])
             if not ended and not self.closed:
                 if not text and delegation_id.startswith('auto-'):
                     # Started by Dan's own words, not by a request: with nothing to answer, nothing is said. 2026-12-12

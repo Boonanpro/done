@@ -275,6 +275,7 @@ class Prefetch:
         else:
             got = await self.judge.choose(state, asked)
         self.route_answer = (text, got)
+        self.judged_by = 'jev' if got.get('available') else 'deepseek'
         if got.get('available'):
             self.counts['jev'] += 1
             answer = got['answers']['kind']
@@ -335,7 +336,15 @@ class Prefetch:
         except Exception:
             kind = ''
         self.counts['judged'] += 1
-        self.record('prefetch_judged', result=kind, chars=len(text), ms=round((time.monotonic() - started) * 1000))
+        # The words themselves and who judged them (12/16 the owner: 抽象的に書かずに、具体的に何が通ってるのか)
+        seen = {}
+        route_answer = getattr(self, 'route_answer', None)
+        if route_answer and route_answer[0] == text and (route_answer[1] or {}).get('available'):
+            from app.services import voice_router
+            choice, probability = voice_router.chosen(route_answer[1].get('answers'), 'route')
+            seen = {'route': choice, 'probability': round(probability, 2)}
+        self.record('prefetch_judged', result=kind, chars=len(text), ms=round((time.monotonic() - started) * 1000),
+                    text=text[:400], by=getattr(self, 'judged_by', ''), **seen)
         # A slow judge may return after the request was corrected, replaced or the call closed.
         final = said_since(dialogue.turns, turn)
         untouched = not any(c is turn for c in self.calls)
