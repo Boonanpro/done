@@ -205,7 +205,7 @@ public final class DanPhoneLifelog {
    * background, which is not a permission matter (the foreground service's microphone type settles that).
    */
   @SuppressWarnings("deprecation")
-  private boolean micAllowed() {
+  public static boolean permitted(Context context) {
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false;
     AppOpsManager ops = (AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE);
     int mode = Build.VERSION.SDK_INT >= 29
@@ -242,7 +242,11 @@ public final class DanPhoneLifelog {
     DanPhoneLifelog self = get(ctx);
     DanLifelogResume.schedule(ctx);
     self.ensureService();
-    self.refresh("resume");
+    if (self.worker.get() != null && !flowing() && !paused(ctx) && permitted(ctx)) {
+      self.recover();
+    } else {
+      self.refresh("resume");
+    }
   }
 
   /** Quiet frames count too. A thread stuck in read(), or muted by Android, is not evidence of capture. */
@@ -256,28 +260,27 @@ public final class DanPhoneLifelog {
       try {
         android.media.AudioRecordingConfiguration config = input.getActiveRecordingConfiguration();
         if (config != null && config.isClientSilenced()) return false;
-      } catch (IllegalStateException released) { return false; }
+      } catch (RuntimeException unavailable) { return false; }
     }
     return true;
   }
 
-  public static boolean permitted(Context ctx) { return get(ctx).micAllowed(); }
-
   public static boolean paused(Context ctx) {
-    DanPhoneLifelog i = get(ctx);
-    return i.pinReady || i.callActive || i.external || i.injecting || DanAudioLease.active()
+    DanPhoneLifelog i = instance;
+    return (i != null && (i.pinReady || i.callActive || i.external || i.injecting))
+        || DanPinLink.INSTANCE.current() != null || DanAudioLease.active()
         || ((AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE)).getMode() != AudioManager.MODE_NORMAL;
   }
 
   /** One replacement at most while a previous AudioRecord is still releasing. */
   public synchronized void recover() {
-    if (!isEnabled(context) || paused(context) || !micAllowed() || flowing() || captureThreads > 1) return;
+    if (!isEnabled(context) || paused(context) || !permitted(context) || flowing() || captureThreads > 1) return;
     android.util.Log.i(TAG, "phone lifelog: no microphone data, retrying");
     stop();
     refresh("missing microphone data");
   }
 
-  /** True while frames are being taken from the phone microphone. */
+  /** True while a capture worker exists. Use flowing() for a progress check. */
   public static boolean capturing() { DanPhoneLifelog i = instance; return i != null && i.worker.get() != null; }
   /** off / no_permission / pin / call / test_input / recording — for the notification, logs and the adb hook. */
   public static String status() { DanPhoneLifelog i = instance; return i == null ? "off" : i.state; }
@@ -341,7 +344,7 @@ public final class DanPhoneLifelog {
   /** Decides from the switch, the pin, the calls and the permission; starts or stops the capture. Any thread. */
   public synchronized void refresh(String why) {
     boolean enabled = isEnabled(context);
-    boolean permitted = micAllowed();
+    boolean permitted = DanPhoneLifelog.permitted(context);
     boolean want = enabled && !pinReady && !callActive && !injecting && !external && permitted;
     String next = !enabled ? "off" : !permitted ? "no_permission" : pinReady ? "pin" : callActive ? "call" : injecting ? "test_input" : external ? "buds_call" : "recording";
     if (want && worker.get() == null) start();
@@ -458,7 +461,7 @@ public final class DanPhoneLifelog {
       // A failure with no visible cause (the microphone busy or not available) can only be tried again after a while.
       // A permission taken away is seen by the watcher the moment it happens; if the failure was that, settle the
       // state now, not in 30 s.
-      main.postDelayed(() -> refresh("retry"), micAllowed() ? 30_000 : 0);
+      main.postDelayed(() -> refresh("retry"), permitted(context) ? 30_000 : 0);
     } finally {
       if (record != null) { try { record.stop(); } catch (Exception ignored) {} record.release(); }
       releaseBuds(me);

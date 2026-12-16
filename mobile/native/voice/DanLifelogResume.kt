@@ -59,7 +59,7 @@ object DanLifelogResume {
 
   @JvmStatic fun offer(context: Context, why: String) {
     if (!DanPhoneLifelog.isEnabled(context) || DanPhoneLifelog.capturing()) return
-    if (!DanPhoneLifelog.paused(context)) show(context, why, !DanPhoneLifelog.permitted(context))
+    show(context, why, !DanPhoneLifelog.permitted(context))
   }
 
   private fun show(context: Context, why: String, permission: Boolean) {
