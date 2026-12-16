@@ -421,3 +421,31 @@ def test_words_typed_on_both_sides_of_struck_words_keep_their_places(tmp_path, m
     sugs = M.load(tmp_path / 'sugs.json', 'd')
     view, _ = M.overlay(doc, sugs)
     assert M.text_of(_toks(view, 1)[0]) == '「たしまえかにごあと、ちゃんと」'
+
+
+def test_taking_out_the_owners_struck_words_in_edit_mode_takes_them_out_of_the_doc():
+    # 12/17 本人: a struck 「、」 taken out in edit mode stayed in the doc while the screen no longer showed it; the next
+    # save was refused and what was typed after it was thrown away (「変えた文字が元に戻され」).
+    doc = _ends(_doc(('◎台本\n', 'HEADING_2'), 'んですよ。、好きなシーンです。\n'))
+    _, sugs, _ = _run(doc, 1, 'んですよ。好きなシーンです。', 'suggest')
+    view, _ = M.overlay(doc, sugs)
+    toks, _ = _toks(view, 1)
+    assert M.text_of(toks) == 'んですよ。、好きなシーンです。' and [t['k'] for t in toks if t['ch'] == '、'] == ['d']
+    body, fresh, _ = _run(doc, 1, 'んですよ。好きなシーンです。', 'edit', sugs=sugs)
+    assert body == '◎台本\nんですよ。好きなシーンです。\n' and fresh == []
+    # in suggestion mode it stays struck, as before
+    body, fresh, _ = _run(doc, 1, 'んですよ。好きなシーンです。', 'suggest', sugs=sugs)
+    assert body == _body(doc) and [(f['del'], f['ins']) for f in fresh] == [('、', '')]
+
+
+def test_the_screen_wins_when_it_and_the_doc_read_a_paragraph_differently():
+    # The screen thought the struck 「、」 was gone and the owner typed right there: their words are written, not thrown
+    # away with the doc read again.
+    doc = _ends(_doc(('◎台本\n', 'HEADING_2'), 'んですよ。、好きなシーンです。\n', '次の段落。\n'))
+    _, sugs, _ = _run(doc, 1, 'んですよ。好きなシーンです。', 'suggest')
+    view, _ = M.overlay(doc, sugs)
+    got = S._locate(view, 1, 1, 'んですよ。好きなシーンです。', 'んですよ。とても好きなシーンです。', '', '')
+    assert (got[0], got[1], got[4], got[5], got[7]) == (1, 1, 'んですよ。、好きなシーンです。', 'んですよ。とても好きなシーンです。', True)
+    # paragraphs that are not the same ones are still refused
+    with pytest.raises(S.ListenError):
+        S._locate(view, 1, 1, 'まったく別の文章がここにありました。', 'まったく別の文章です。', '', '')

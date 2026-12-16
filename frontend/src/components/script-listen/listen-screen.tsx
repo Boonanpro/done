@@ -1000,6 +1000,14 @@ export function ListenScreen({ docId }: { docId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, build]);
 
+  /** The doc is read again under the owner's hands: the caret goes back where it was once it is built. */
+  const keepCaret = () => {
+    const root = editorRef.current;
+    if (!root || document.activeElement !== root) return;
+    const pos = getPos(root);
+    if (pos) afterBuild.current = { pos, focus: true, play: false, line: leaves(root)[pos.line]?.textContent ?? undefined };
+  };
+
   const doSave = useCallback(async () => {
     const root = editorRef.current;
     if (!root) return;
@@ -1008,6 +1016,7 @@ export function ListenScreen({ docId }: { docId: string }) {
     if (!change) return;
     if (change === 'gap') {
       toast.error('表などをまたいだ直しはここからは入れられないので、ドキュメントから読み直しました。');
+      keepCaret();
       dirtyRef.current = false; undoRef.current = []; redoRef.current = [];
       await load();
       setBuild(b => b + 1);
@@ -1029,7 +1038,10 @@ export function ListenScreen({ docId }: { docId: string }) {
       }
     } catch (e) {
       toast.error(errorText(e));
-      // The doc did not take it: show the doc as it is (the undo steps no longer match it).
+      // The doc did not take it: show the doc as it is (the undo steps no longer match it), the caret and the page
+      // staying where they are (12/17 本人「一番上までスクロールジャンプ」: the caret fell to the top of the doc and
+      // the next key wrote there).
+      keepCaret();
       dirtyRef.current = false; undoRef.current = []; redoRef.current = [];
       const here = saysRef.current[curRef.current];
       await load(here ? { start: here.start, text: here.text } : undefined);
