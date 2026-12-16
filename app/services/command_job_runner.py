@@ -169,16 +169,21 @@ async def run(row):
             # an answer to a Choice/Input could not reach the job that asked (it would start a new chat turn instead); and
             # the report is cut at 2800 characters, which can cut a part block in the middle.
             # tests/test_chat_shapes_prompt.py pins this (test_job_runners_stay_prose_only).
-            instructions = await asyncio.to_thread(_build_system_prompt, project.get('title',''),
-                project.get('description') or '', project.get('status') or 'in_progress',
-                latest_user_message=spec['task'], room_id=row['room_id'], user_id=row['user_id'], include_room_role=False,
-                answer_shapes=False)
-            if parallel:
-                from app.services.parallel_job_runner import JOB_RULES
-                instructions += '\n' + JOB_RULES + (s.get('origin_note') or '') + \
-                    '\n共有のファイル（自分の作業フォルダ以外）を書き換える時は dan_job の write_file / edit_file を使う。ほかの作業との順番待ちがそこで自動で行われる。'
-            instructions += '\n' + CONFIRMATION_RULE + '\n' + prompt_store.text('work/codex-job-rules') + '\n'
-            from app.paths import localize as _localize; instructions = _localize(instructions)
+            async def build_instructions():
+                text = await asyncio.to_thread(_build_system_prompt, project.get('title',''),
+                    project.get('description') or '', project.get('status') or 'in_progress',
+                    latest_user_message=spec['task'], room_id=row['room_id'], user_id=row['user_id'], include_room_role=False,
+                    answer_shapes=False)
+                if parallel:
+                    from app.services.parallel_job_runner import JOB_RULES
+                    text += '\n' + JOB_RULES + (s.get('origin_note') or '') + \
+                        '\n共有のファイル（自分の作業フォルダ以外）を書き換える時は dan_job の write_file / edit_file を使う。ほかの作業との順番待ちがそこで自動で行われる。'
+                text += '\n' + CONFIRMATION_RULE + '\n' + prompt_store.text('work/codex-job-rules') + '\n'
+                from app.paths import localize as _localize
+                return _localize(text)
+            # Built while Codex starts (2026-12-16): a call's job waited 9 s for its first words, and 5 s of it were these
+            # steps one after another (instructions 0.9 s, Codex 0.9 s, the login check 1.6 s, the room's record 2.0 s).
+            instructions = asyncio.ensure_future(build_instructions())
             # Only the job-scoped Dan MCP is enabled; inherited connectors cannot
             # bypass the job's confirmation and pause boundary.
             config_path = Path(os.environ.get('CODEX_HOME', str(Path.home()/'.codex'))) / 'config.toml'
@@ -193,7 +198,11 @@ async def run(row):
                     'DAN_COMMAND_JOB_ROOT':str(state.ROOT),
                     'DAN_BROWSER_HEADLESS':'1', 'DAN_BROWSER_OBSERVATION':'dom', 'DAN_CORE_PORT':'9000',
                     'DAN_WORK_DIR':f'{_dan_ws()}/jobs/{job_id[:8]}', **({'DAN_PARALLEL_JOB':'1'} if parallel else {})}}
-            owner = CodexTurn()
+            try:
+                owner = CodexTurn()
+            except BaseException:
+                instructions.cancel()
+                raise
             owner.receive_timeout = 3600
             sent = 0
             if parallel:
@@ -203,7 +212,7 @@ async def run(row):
                 recent = await chat.get_messages(row['room_id'],row['user_id'],limit=8)
                 history = [{'role':'user','content':'部屋の記録（過去の発言）: '+str(m.get('content',''))[:6000]}
                     for m in sorted(recent,key=lambda m:m.get('created_at') or '') if not message or m.get('id')!=message['id']]
-                await owner.start([*history,{'role':'user','content':spec['task']}], [{'type':'web_search'}], instructions,
+                await owner.start([*history,{'role':'user','content':spec['task']}], [{'type':'web_search'}], await instructions,
                     'gpt-6-astra', sandbox='danger-full-access',   # the same reach as chat Dan; the owner's decision 2026-09-22
                     config_overrides={'mcp_servers':mcp})
                 state.change(job_id, lambda s:s.update(thread_id=owner.thread_id))
@@ -348,18 +357,31 @@ def _note_file_changes(job_id, owner, item):
 async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
     """GPT-6 parallel job: continue the room's own Codex thread as a fork when the room is on GPT-6 (it knows everything
     the room knows), continue the job's own thread when a finished job gets new words, otherwise start from the room's
-    record rebuilt from the database."""
+    record rebuilt from the database. `instructions` may be a future still being built: Codex starts, checks the login
+    and the room's record is read meanwhile."""
     import logging
     from app.agent.cli_runner import _load_session, _build_reseed_context
     from app.agent.codex_runner import thread_id_from_session
     from app.services.parallel_job_runner import MODELS, room_model
     log = logging.getLogger(__name__)
     s = state.read(job_id)
-    await owner.rpc('initialize', {'clientInfo': {'name': 'dan_parallel_job', 'version': '1.0'}, 'capabilities': {'experimentalApi': True}})
-    owner.send({'method': 'initialized'})
-    account = await owner.rpc('account/read', {})
-    if (account.get('account') or {}).get('type') not in ('chatgpt', 'chatgptAuthTokens'):
-        raise RuntimeError('CodexをChatGPT契約でログインしてください。APIキー課金では実行しません。')
+    # The room's record is needed only when no thread of the job or of the room is continued; known before Codex answers.
+    reseed = None
+    if not (s.get('thread_id') and s.get('persistent_thread')) and room_model(row['room_id']) != 'astra':
+        reseed = asyncio.ensure_future(asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000))
+    try:
+        await owner.rpc('initialize', {'clientInfo': {'name': 'dan_parallel_job', 'version': '1.0'}, 'capabilities': {'experimentalApi': True}})
+        owner.send({'method': 'initialized'})
+        account = await owner.rpc('account/read', {})
+        if (account.get('account') or {}).get('type') not in ('chatgpt', 'chatgptAuthTokens'):
+            raise RuntimeError('CodexをChatGPT契約でログインしてください。APIキー課金では実行しません。')
+        if isinstance(instructions, asyncio.Future):
+            instructions = await instructions
+    except BaseException:
+        for pending in (reseed, instructions):
+            if isinstance(pending, asyncio.Future):
+                pending.cancel()
+        raise
     common = {'model': _current_model(MODELS['astra']), 'cwd': str(Path(__file__).resolve().parents[2]), 'approvalPolicy': 'never',
               'sandbox': 'danger-full-access', 'developerInstructions': instructions,
               'config': {'model_reasoning_effort': 'high', 'web_search': 'live', 'mcp_servers': mcp}}
@@ -381,7 +403,8 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
                 log.warning('parallel job %s: fork failed: %s', job_id[:8], exc)
     persistent = bool(thread)
     if not thread:
-        context = await asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000)
+        context = await reseed if reseed is not None else \
+            await asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000)
         thread = (await owner.rpc('thread/start', {**common, 'ephemeral': True}))['thread']['id']
         text = f"{context}\n\n（ここから並行作業）\n{s['task']}" if context else s['task']
     owner.thread_id = thread

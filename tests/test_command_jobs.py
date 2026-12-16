@@ -158,3 +158,54 @@ def test_stop_receipt_does_not_apply_pending_condition(job, action):
     assert receipt['revision'] == 2
     assert receipt['applied_revision'] == 0
     assert '実停止は未確認' in receipt['events'][-1]['text']
+
+
+def test_a_parallel_job_builds_its_instructions_and_room_record_while_codex_starts(monkeypatch, tmp_path):
+    """12/16: a call's job waited 9 s for its first words; 5 s were the instructions, Codex's start, the login check and
+    the room's record one after another. They overlap now, and a refused login stops the ones still running."""
+    import asyncio, time
+    from app.services import command_job_runner as runner, command_job_state as state
+    monkeypatch.setattr(state, 'ROOT', tmp_path)
+    monkeypatch.setattr('app.services.parallel_job_runner.room_model', lambda room: 'opus')
+    def record(*a, **k):
+        time.sleep(.3); return '部屋の記録'
+    monkeypatch.setattr('app.agent.cli_runner._build_reseed_context', record)
+    job = '11111111-1111-1111-1111-111111111111'
+    state.create(job, user_id='u', room_id='r', origin_room_id='r', origin_project_id='p', task='頼み', report_message_id='x')
+
+    class Owner:
+        def __init__(self, login='chatgpt'): self.login, self.calls, self.sent = login, [], []
+        def send(self, message): self.sent.append(message)
+        async def rpc(self, method, params):
+            self.calls.append((method, params))
+            if method == 'account/read':
+                await asyncio.sleep(.3); return {'account': {'type': self.login}}
+            if method == 'thread/start': return {'thread': {'id': 't'}}
+            if method == 'turn/start': return {'turn': {'id': 'turn'}}
+            return {}
+
+    async def go(owner):
+        async def build():
+            await asyncio.sleep(.3); return '決まり文'
+        instructions = asyncio.ensure_future(build())
+        started = time.monotonic()
+        try:
+            await runner._start_parallel_codex(owner, job, {'room_id': 'r', 'user_id': 'u'}, {'id': 'p'}, instructions, {})
+        finally:
+            return time.monotonic() - started, instructions
+
+    took, _ = asyncio.run(go(owner := Owner()))
+    assert took < .6   # the three .3 s steps overlap
+    thread = dict(owner.calls)['thread/start']
+    assert thread['developerInstructions'] == '決まり文'
+    assert dict(owner.calls)['turn/start']['input'][0]['text'].startswith('部屋の記録')
+
+    async def refused_login():
+        owner = Owner('apiKey')
+        building = asyncio.ensure_future(asyncio.sleep(5))
+        with pytest.raises(RuntimeError, match='ChatGPT契約'):
+            await runner._start_parallel_codex(owner, job, {'room_id': 'r', 'user_id': 'u'}, {'id': 'p'}, building, {})
+        await asyncio.sleep(0)
+        return owner, building
+    owner, building = asyncio.run(refused_login())
+    assert building.cancelled() and 'thread/start' not in dict(owner.calls)
