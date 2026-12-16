@@ -674,7 +674,6 @@ class Router:
             return await self.to_chat_dan(words, route, delegation_id, created)
         if route == 'end':
             self.branch('reply',route,'通話を終了します。')
-            await self.reply(delegation_id, created, '通話はここで終わる。', spoken=True)
             if self.end_call is not None: await self.end_call()
             return
         if route.startswith('stop:'):

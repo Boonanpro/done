@@ -347,15 +347,7 @@ async def handle_response_event(send, session_id, user_id, room_id, envelope, di
         if kind == 'response.completed' and calls:
             outputs = await asyncio.gather(*calls)
             if any(out['name'] == 'end_call' and not json.loads(out['output']).get('reason') for out in outputs):
-                if session_id in ENDING: return   # already ending (the owner's 「切って」 heard by voice_hangup)
-                mark_ending(session_id, room_id)
-                # The owner asked to end the call. The phone hangs up itself 4 s after it sees end_call, so Dan can finish
-                # 「はい、切ります」. Closing here at once stopped Dan mid-word (2026-10-01: 「少々お待ちくだ…」, then
-                # silence until the phone hung up). The server closes only as a fallback for clients that do not.
-                async def fallback_close():
-                    await asyncio.sleep(HANGUP_FALLBACK_S)
-                    await close_session(send)
-                asyncio.ensure_future(fallback_close())
+                await end_session(session_id, room_id, send, record, 'end_call')
                 return
             # per the guide: every function_call_output of the response, then response.create (no delegation_id field)
             refresh_revision = None
@@ -404,7 +396,6 @@ async def handle_response_event(send, session_id, user_id, room_id, envelope, di
 
 
 ENDING = {}   # calls whose end was chosen (end_call) -> when; a closed call's id is dropped in _run's finally
-HANGUP_FALLBACK_S = 6.0   # the phone closes 3.5 s after end_call; the server closes later only for clients that don't
 FEED_SECONDS = 1.0
 RESULT_SETTLE_SECONDS = 1.5  # allow in-flight input transcripts before unsolicited speech
 SPOKEN = {'result', 'error', 'confirmation'}   # what the owner hears without asking; everything else is silent material
@@ -421,11 +412,18 @@ def mark_ending(session_id, room_id):
         pass
 
 
-async def close_session(send):
+async def end_session(session_id, room_id, send, record, by):
+    # The dedicated listener and the router can both hear the same request.
+    if session_id in ENDING: return
+    mark_ending(session_id, room_id)
+    record('call_ending', by=by)
     try:
         await send({'type': 'session.close', 'event_id': f'dan-{time.time_ns()}'})
-    except Exception:
-        pass   # already closed by the phone
+    except Exception as exc:
+        ENDING.pop(session_id, None)
+        record('call_close_failed', by=by, error_type=type(exc).__name__)
+        return
+    record('call_close_sent', by=by)
 
 
 def result_material(job, event):
@@ -906,13 +904,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             hangup = None
             from app.services import voice_hangup
             async def end_by_words(by='owner_words'):
-                if session_id in ENDING: return
-                mark_ending(session_id, room_id)
-                record('call_ending', by=by)
-                async def closing():
-                    record('call_close_sent', by=by)
-                    await close_session(send)
-                await voice_hangup.after_goodbye(lambda: spoke.get('dan_words', 0), closing)
+                await end_session(session_id, room_id, send, record, by)
             if own and plain and voice_hangup.enabled():
                 hangup = voice_hangup.HangUp(user_id, dialogue, record, end_by_words)
             if own:
@@ -1034,7 +1026,7 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                 if counts[kind] <= 3 or 'delegation' in kind or kind in ('session.closed', 'error'):
                     record('sideband_event', **summary(event))
                 if kind == 'session.input_transcript.delta' and hangup is not None:
-                    hangup.heard()
+                    hangup.heard(event.get("delta") or "")
                 if kind == 'session.input_transcript.delta' and dialogue.prefetch is not None:   # the owner's words so far, added above
                     try: dialogue.prefetch.heard(dialogue)
                     except Exception as exc: record('prefetch_failed', error_type=type(exc).__name__)   # the call goes on without it

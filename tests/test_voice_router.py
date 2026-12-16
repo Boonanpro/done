@@ -352,7 +352,17 @@ def test_the_routed_follower_comes_back_to_the_work_but_holds_a_page_just_shown(
 
 
 @pytest.mark.asyncio
-async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(monkeypatch, tmp_path):
+@pytest.mark.parametrize('request_parts', [
+    None,
+    ['オッケー、あー、ちょっと考えてみるから、とりあえず電話切', 'って'],
+    ['ダン、通話を切ってください。'],
+    ['電話切', 'って'],
+    ['電話切った？'],
+    ['電話切って', 'って言ったらどうなる？'],
+    ['動画の最後を切ってください'],
+    ['電話切って', 'ほしくない'],
+])
+async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(monkeypatch, tmp_path, request_parts):
     """The real sideband loop with a fake socket: the owner's words, then a client delegation; the answer goes back on the
     same connection with the delegation's id, before the acknowledgement delay."""
     import websockets
@@ -384,6 +394,20 @@ async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(
         async def send(self, text): out.append(json.loads(text))
         async def recv(self):
             self.count += 1
+            if request_parts:
+                if request_parts == ['電話切', 'って'] and self.count == 3:
+                    return json.dumps({'type': 'session.input_transcript.delta', 'delta': 'って'})
+                if self.count <= len(request_parts):
+                    if request_parts == ['電話切', 'って'] and self.count == 2:
+                        return json.dumps({'type': 'session.output_transcript.delta', 'delta': 'うん'})
+                    await asyncio.sleep(.03)
+                    return json.dumps({'type': 'session.input_transcript.delta', 'delta': request_parts[self.count - 1]})
+                # A closed event only comes back in response to a close command.
+                for _ in range(35):
+                    if any(event['type'] == 'session.close' for event in out):
+                        return json.dumps({'type': 'session.closed'})
+                    await asyncio.sleep(.02)
+                return json.dumps({'type': 'session.closed'})  # end the simulated observation
             if self.count == 1: return json.dumps({'type': 'session.input_transcript.delta', 'delta': '今どうなってる？'})
             if self.count == 2: return json.dumps({'type': 'session.delegation.created', 'delegation': {'id': 'item_x', 'type': 'delegation', 'target': 'client'}})
             for _ in range(40):
@@ -393,6 +417,10 @@ async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(
     monkeypatch.setattr(websockets, 'connect', lambda *a, **kw: Socket())
     began = time.monotonic()
     await S._run('call-1', 'u', 'r', 'key', True, backend={'model': 'gpt-6-luna', 'instructions': 'i', 'tools': []})
+    if request_parts:
+        command = ''.join(request_parts).endswith(('電話切って', '通話を切ってください。'))
+        assert [e['type'] for e in out] == (['session.close'] if command else [])
+        return
     answers = [e for e in out if e.get('delegation_id') == 'item_x']
     assert answers and answers[0]['type'] == 'session.commentary.append' and '動いている作業や調べものは無い' in answers[0]['content']
 
@@ -617,3 +645,14 @@ async def test_an_answer_dan_started_himself_says_nothing_when_it_has_nothing(mo
     assert not sent and 'route_answered' not in log
     await router.luna('item_asked', _time.monotonic())     # the owner asked: he is told it found no answer
     assert sent and '答えを出せなかった' in str(sent)
+
+
+@pytest.mark.asyncio
+async def test_routed_end_closes_without_sending_a_spoken_completion(monkeypatch):
+    r, sent, _ = router(monkeypatch, None, said=['もう切って'])
+    closed = []
+    async def close():
+        closed.append(True)
+    r.end_call = close
+    await r.run('end', None, None, 'request', time.monotonic())
+    assert closed == [True] and not sent
