@@ -274,8 +274,22 @@ def problems(prompt_id, value):
         missing = [k for k in need if k not in keys]
         extra = [k for k in keys if need and k not in need]
         if missing: out.append('「## ' + '」「## '.join(missing) + '」の見出しが無くなっています。プログラムがこの見出しの名前で選ぶので、見出しの行は消さないでください。')
-        if extra: out.append('「## ' + '」「## '.join(extra) + '」はプログラムが知らない見出しです。')
+        if extra and item.get('extra_keys'):
+            # options the owner adds to Jev's list (router-routes): a plain name the program does not use for something else
+            from app.services.voice_router import RESERVED
+            bad = [k for k in extra if not re.fullmatch(r'[a-z][a-z0-9_]{1,30}', k) or k in RESERVED]
+            if bad: out.append('「## ' + '」「## '.join(bad) + '」は名前に使えません。英小文字で、プログラムが別の意味で使っていない名前にしてください。')
+        elif extra: out.append('「## ' + '」「## '.join(extra) + '」はプログラムが知らない見出しです。')
         if any(not v.strip() for v in parse_sections(value).values()): out.append('中身が空の見出しがあります。')
+    if kind == 'places':
+        from app.services.voice_router import parse_places, allowed_places, PLACES
+        table = parse_places(value)
+        if not table: out.append('「選択肢: 行き先」の行が1つもありません。')
+        for key, place in table.items():
+            if place not in PLACES:
+                out.append(f'{key} の行き先「{place}」はありません（here・seek・luna・astra のどれか）。')
+            elif place not in allowed_places(key):
+                out.append(f'{key} は {place} では扱えません（{"・".join(allowed_places(key))} のどれか）。')
     if kind == 'words':
         bad = [w for w in parse_words(value) if '|' in w]
         if bad: out.append('言葉の中に「|」は使えません。')
