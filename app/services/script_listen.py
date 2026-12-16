@@ -581,7 +581,10 @@ def read(doc_id, voice=DEFAULT_VOICE):
     _inline_images(units)
     title = doc.get('title', '')
     watch_soon(doc_id)
-    warm({u['voice'] for u in units if u['kind'] == 'say'})
+    says = [u for u in units if u['kind'] == 'say']
+    # The owner's voice needs its 8 GB model only for sentences not made yet.
+    warm({u['voice'] for u in says if u['voice'] not in OWN_VOICES or not u['ready']})
+    remember_own(doc_id, voice, any(u['voice'] in OWN_VOICES for u in says))
     return {'doc_id': doc_id, 'title': title, 'revision': doc.get('revisionId'), 'version': doc.get('revisionId'),
             'voice': voice, 'units': units, 'cast': cast,
             'voices': [{'id': v['id'], 'name': v['name'], 'short': v['short'], 'gender': v['gender']} for v in VOICES],
@@ -1952,6 +1955,110 @@ def _run_queue():
             key, speak, voice, gap = _queue.pop(0)
         try: synthesize(speak, voice, gap, urgent=False)
         except Exception: time.sleep(2)
+
+
+# ---------------------------------------------------------------- the owner's voice, made before it is played
+# 12/17 本人「俺の声で再生しようとしても声を作ってますって出るんだけど毎回作る感じなん？元々あったやつはすぐ再生できたやん」.
+# The owner's voice takes about a sentence's length per sentence (AivisSpeech about 0.3 s), and making ahead only ran
+# while the screen was open and was lost whenever the sandbox reloaded. So a script he listens to in his voice is
+# remembered, and the sandbox keeps every sentence of it made: after an edit only the changed sentences, without the
+# screen being open. One process does it at a time (a file lock), the listener's own clips still go first.
+
+OWN_DOCS = STATE / 'own-voice-docs.json'
+OWN_LOCK = STATE / 'own-voice-fill.lock'
+OWN_KEEP_DAYS = 14
+OWN_EVERY = 120            # seconds between looks at the remembered scripts
+_own_docs_lock = threading.Lock()
+_own_done: dict = {}       # doc → (revision, voice) whose owner's-voice sentences were all made
+_filler = None
+
+
+def _own_docs():
+    try: return json.loads(OWN_DOCS.read_text())
+    except Exception: return {}
+
+
+def remember_own(doc_id, voice, wanted):
+    """A script read with the owner's voice (as the screen's voice or a character's) is kept made in it; read in
+    another voice, it is not any more."""
+    with _own_docs_lock:
+        docs = _own_docs()
+        if wanted: docs[doc_id] = {'voice': voice, 'at': time.time()}
+        elif doc_id in docs: docs.pop(doc_id)
+        else: return
+        STATE.mkdir(parents=True, exist_ok=True)
+        tmp = OWN_DOCS.with_suffix('.tmp')
+        tmp.write_text(json.dumps(docs, ensure_ascii=False))
+        tmp.replace(OWN_DOCS)
+
+
+def own_missing(doc_id, voice):
+    """The owner's-voice sentences of the script not made yet, in reading order: (key, speak, voice, gap)."""
+    doc, _, _ = view(doc_id)
+    units = outline(doc)
+    voice_of = {c['name']: c['voice'] for c in cast_of(doc_id, units, voice)}
+    out = []
+    for u in units:
+        if u['kind'] != 'say': continue
+        v = voice_of.get(u.get('who'), voice)
+        if v not in OWN_VOICES: continue
+        key = clip_key(u['speak'], v, u['gap'])
+        if not (CACHE / f'{key}.mp3').exists(): out.append((key, u['speak'], v, u['gap']))
+    return out
+
+
+def fill_own_once():
+    """Make every missing owner's-voice sentence of the remembered scripts. Returns how many were made."""
+    made = 0
+    cutoff = time.time() - OWN_KEEP_DAYS * 86400
+    for doc_id, info in sorted(_own_docs().items(), key=lambda kv: -kv[1].get('at', 0)):
+        if info.get('at', 0) < cutoff: continue
+        try:
+            rev = version(doc_id)
+            if rev and _own_done.get(doc_id) == (rev, info.get('voice')): continue     # unchanged since all was made
+            todo = own_missing(doc_id, info.get('voice') or DEFAULT_VOICE)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning('own voice: could not read %s', doc_id, exc_info=True)
+            continue
+        for key, speak, v, gap in todo:
+            while _urgent > 0: time.sleep(0.05)
+            try:
+                synthesize(speak, v, gap, urgent=False)
+                made += 1
+            except Exception:
+                time.sleep(5)
+        try:
+            if rev and not own_missing(doc_id, info.get('voice') or DEFAULT_VOICE):
+                _own_done[doc_id] = (rev, info.get('voice'))
+        except Exception:
+            pass
+    return made
+
+
+def _fill_loop():
+    import fcntl
+    STATE.mkdir(parents=True, exist_ok=True)
+    fh = open(OWN_LOCK, 'w')
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)      # another sandbox (an old generation) is doing it
+        except OSError:
+            time.sleep(OWN_EVERY); continue
+        try: fill_own_once()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('own voice fill failed')
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        time.sleep(OWN_EVERY)
+
+
+def start_own_voice_filler():
+    global _filler
+    if _filler is not None and _filler.is_alive(): return
+    _filler = threading.Thread(target=_fill_loop, name='script-listen-own-voice', daemon=True)
+    _filler.start()
 
 
 def clip_path(key):

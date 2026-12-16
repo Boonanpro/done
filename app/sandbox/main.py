@@ -142,6 +142,11 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("pornblocker alert watcher start failed")
         try:
+            from app.services.script_listen import start_own_voice_filler
+            start_own_voice_filler()
+        except Exception:
+            logger.exception("script-listen own voice filler start failed")
+        try:
             from app.services.artifact_archive import start_sweeper
             start_sweeper()
         except Exception:
