@@ -18,6 +18,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
      *  service, which Android 14+ refuses for the microphone type when the app is not on screen (2026-10-05). */
     @Volatile @JvmStatic var pinMode = false
     @Volatile private var live: DanVoiceCallService? = null
+    @JvmStatic fun recordingServiceReady() = pinMode && live?.withMicrophone == true
     /** Redraws the standing notification (the phone recording's state is part of it). Any thread. */
     @JvmStatic fun refreshNotification() {
       val s = live ?: return
@@ -28,6 +29,13 @@ class DanVoiceCallService : HeadlessJsTaskService() {
   private var audioLease: String? = null
   private var connectedAt = 0L
   private val handler = Handler(Looper.getMainLooper())
+  private val recordingCheck = object : Runnable {
+    override fun run() {
+      if (!running || !pinMode) return
+      DanLifelogResume.check(this@DanVoiceCallService)
+      handler.postDelayed(this, 30_000)
+    }
+  }
   private val tick = object : Runnable {
     override fun run() {
       if (!running) return
@@ -86,6 +94,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
       running = true
       startTask(HeadlessJsTaskConfig("DanVoiceCall", Arguments.createMap(), 0, true))
       handler.post(tick)
+      handler.postDelayed(recordingCheck, 30_000)
       DanBudsCallCopy.start(this)   // the earbuds' copy of LINE and phone calls (needs no button)
       // Brought back after a crash with the microphone type: nothing else would start the recording again (the screen
       // does so only at sign-in). Without the type the microphone would deliver silence, so the recording then waits.
@@ -199,6 +208,7 @@ class DanVoiceCallService : HeadlessJsTaskService() {
     live = null
     running = false
     handler.removeCallbacks(tick)
+    handler.removeCallbacks(recordingCheck)
     emit("DanVoiceStopped")
     stopForeground(STOP_FOREGROUND_REMOVE)
     DanAudioLease.release(audioLease)
