@@ -2057,6 +2057,7 @@ def _fill_loop():
 
 def start_own_voice_filler():
     global _filler
+    if os.environ.get('PYTEST_CURRENT_TEST'): return          # tests call fill_own_once themselves
     if _filler is not None and _filler.is_alive(): return
     _filler = threading.Thread(target=_fill_loop, name='script-listen-own-voice', daemon=True)
     _filler.start()
