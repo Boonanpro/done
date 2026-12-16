@@ -171,7 +171,7 @@ class Lookup:
 
     async def run(self):
         call = self.call
-        call.record('lookup_started', lookup_id=self.id, carried=bool(self.carried))
+        call.record('lookup_started', lookup_id=self.id, carried=bool(self.carried), text=str(getattr(self, 'task', '') or '')[:1500])
         try:
             answer = await self._loop()
         except asyncio.CancelledError:
@@ -189,7 +189,7 @@ class Lookup:
         self.state = 'answered'
         answer, parts = split_parts(answer)
         self.answer = answer
-        call.record('lookup_answered', lookup_id=self.id, seconds=round(time.monotonic() - self.started, 1), chars=len(answer), parts=len(parts),
+        call.record('lookup_answered', lookup_id=self.id, seconds=round(time.monotonic() - self.started, 1), chars=len(answer), parts=len(parts), text=answer[:2000],
                     after_call=call.closed)
         if parts and not call.closed:   # the screen changes as the answer is handed to the voice: they start together (2026-11-12)
             from app.services import voice_stage
