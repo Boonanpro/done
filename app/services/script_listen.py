@@ -584,7 +584,7 @@ def read(doc_id, voice=DEFAULT_VOICE):
     says = [u for u in units if u['kind'] == 'say']
     # The owner's voice needs its 8 GB model only for sentences not made yet.
     warm({u['voice'] for u in says if u['voice'] not in OWN_VOICES or not u['ready']})
-    remember_own(doc_id, voice, any(u['voice'] in OWN_VOICES for u in says))
+    if remember_own(doc_id, voice, any(u['voice'] in OWN_VOICES for u in says)): start_own_voice_filler()
     return {'doc_id': doc_id, 'title': title, 'revision': doc.get('revisionId'), 'version': doc.get('revisionId'),
             'voice': voice, 'units': units, 'cast': cast,
             'voices': [{'id': v['id'], 'name': v['name'], 'short': v['short'], 'gender': v['gender']} for v in VOICES],
@@ -1985,11 +1985,12 @@ def remember_own(doc_id, voice, wanted):
         docs = _own_docs()
         if wanted: docs[doc_id] = {'voice': voice, 'at': time.time()}
         elif doc_id in docs: docs.pop(doc_id)
-        else: return
+        else: return False
         STATE.mkdir(parents=True, exist_ok=True)
         tmp = OWN_DOCS.with_suffix('.tmp')
         tmp.write_text(json.dumps(docs, ensure_ascii=False))
         tmp.replace(OWN_DOCS)
+    return wanted
 
 
 def own_missing(doc_id, voice):
