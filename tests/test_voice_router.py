@@ -489,7 +489,7 @@ async def test_board_reports_the_inputs_and_decision_before_and_after_edit(monke
     from app.api import voicelog_routes
     from app.services import voice_live
     monkeypatch.setenv('DAN_PROMPTS_DIR', str(tmp_path))
-    judged = {'route': answer('make', .75), 'look': answer('look', .75)}
+    judged = {'route': answer('work', .75), 'look': answer('look', .75)}
     class Model:
         async def choose(self, state, questions, *, model):
             return {'available': True, 'answers': judged, 'elapsed_ms': 178, 'model': model}
@@ -508,10 +508,10 @@ async def test_board_reports_the_inputs_and_decision_before_and_after_edit(monke
     second = await r.route()
     snapshot = await voicelog_routes.live_routing('s', None)
     after, before = [row['decisions'][0] for row in snapshot['turns']]
-    assert first[0] == 'make' and before['route'] == '制作' and before['look'] is True
+    assert first[0] == 'work' and before['route'] == '作業（並行作業へ）' and before['look'] is True
     assert before['words'] == 'この字幕を大きくして' and before['ms'] == 178
     assert before['criterion'] and '60%' in before['reason']
-    assert second[0] == 'other' and after['route'] == '担当に相談' and after['look'] is False
+    assert second[0] == 'other' and after['route'] == '決めきれず並行作業へ' and after['look'] is False
     assert after['words'] == 'この図を小さくして' and after['model'] == 'jev-1.13.0' and '90%' in after['reason']
     assert not any('routing' in turn for turn in r.dialogue.history)
 
@@ -656,3 +656,37 @@ async def test_routed_end_closes_without_sending_a_spoken_completion(monkeypatch
     r.end_call = close
     await r.run('end', None, None, 'request', time.monotonic())
     assert closed == [True] and not sent
+
+
+def test_options_handled_in_the_same_place_count_as_one_choice():
+    """12/16 15:52: 「スカイダイブってChatGPTが出した機能ってどういうもの？」 split between lookup and other (both go to chat
+    Dan), the top one was 50% under the 60% bar, and the request was taken as undecided. The place was sure."""
+    split = {'route': {'type': 'choice', 'choice': 'lookup', 'probabilities': {'lookup': .5, 'other': .4, 'status': .1}}}
+    assert voice_router.decide(split, [], .6) == ('lookup', .9)
+    # two places really in doubt stay undecided
+    doubt = {'route': {'type': 'choice', 'choice': 'work', 'probabilities': {'work': .5, 'status': .45, 'end': .05}}}
+    assert voice_router.decide(doubt, [], .6) == ('other', .5)
+    # the reading office (contact, rooms) is one place, and not chat Dan's
+    assert voice_router.destination('contact') == voice_router.destination('rooms') == 'luna'
+    assert {voice_router.destination(r) for r in ('work', 'lookup', 'site', 'app', 'make', 'dan', 'document', 'message', 'other')} == {'parallel'}
+    assert voice_router.destination('status') != voice_router.destination('clock')
+
+
+def test_every_option_jev_is_given_has_a_place_that_handles_it():
+    """No option may be one the code no longer tells apart (the 12/16 fault) or one it does not handle at all."""
+    from app.services import prompt_store
+    options = set(prompt_store.parse_sections((prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8')))
+    handled = set(voice_router.TO_PARALLEL) | set(voice_router.TO_LUNA) | {'status', 'clock', 'calendar', 'show', 'end'}
+    assert options <= handled
+    places = [voice_router.destination(o) for o in options]
+    assert places.count('parallel') == 1 and places.count('luna') == 2
+
+
+def test_work_goes_to_chat_dan(monkeypatch):
+    r, sent, log = router(monkeypatch, Judge(), said=('スカイダイブってどういう機能？',))
+    went = []
+    async def to_chat_dan(words, route, delegation_id, created, carried=''):
+        went.append(route)
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
+    asyncio.run(r.run('work', '', '', 'd', time.monotonic()))
+    assert went == ['work']

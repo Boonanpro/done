@@ -47,7 +47,8 @@ async def main():
     from app.services.voice_stage import artifact_rows
     rows = await artifact_rows(user)
     targets = list(dict.fromkeys(str(r.get('label') or r.get('slug') or '')[:60] for r in rows[:120] if r.get('label') or r.get('slug')))
-    wrong, blind, times = [], 0, []
+    from app.services import voice_router
+    wrong, blind, times, undecided = [], 0, [], []
     async with Decisions(user, timeout=3.0, max_calls=len(cases) * repeat + 5) as judge:
         for case in cases:
             for _ in range(repeat):
@@ -57,13 +58,16 @@ async def main():
                     blind += 1
                     print(f'?? {case["id"]}: Jev に聞けなかった')
                     continue
-                ok = route in case['expect']
+                # judged by where the request is handled (voice_router.destination): options handled in the same place are one
+                ok = voice_router.destination(route) in {voice_router.destination(e) for e in case['expect']}
+                if route == 'other':   # not an option of Jev's: it could not decide
+                    undecided.append(case['id'])
                 if not ok: wrong.append(case['id'])
                 print(f'{"OK" if ok else "NG"} {case["id"]}: {route} ({probability:.2f}, {ms}ms)' + (f' 画面: {target}' if target else '')
                       + ('' if ok else f'  ← 正しいのは {"/".join(case["expect"])}'))
     total = len(cases) * repeat
     print(f'\n{total - len(wrong) - blind}/{total} が正しい行き先。外れ {len(wrong)}、聞けなかった {blind}。'
-          f' 判断の時間 中央値 {sorted(times)[len(times) // 2] if times else 0}ms')
+          f' 判断の時間 中央値 {sorted(times)[len(times) // 2] if times else 0}ms。決めきれず {len(undecided)}')
     sys.exit(2 if blind == total else 1 if wrong else 0)
 
 

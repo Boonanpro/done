@@ -43,7 +43,7 @@ STATE = {'running': '作業中', 'completed': '完了', 'failed': '失敗', 'can
          'superseded': '次の依頼へ移行', 'paused': '一時停止', 'queued': '受付', 'awaiting_confirmation': '確認待ち',
          'awaiting_approval': '承認待ち', 'succeeded': '完了'}
 ROUTES = {'make': '制作', 'lookup': '調査', 'app': 'アプリ操作', 'site': 'サイト操作',
-          'dan': 'ダンの開発', 'other': '担当に相談', 'reply': '返事', 'calendar': '予定',
+          'dan': 'ダンの開発', 'other': '決めきれず並行作業へ', 'work': '並行作業', 'reply': '返事', 'calendar': '予定',
           'show': '画面表示', 'status': '進み具合', 'end': '通話終了', 'clock': '時刻',
           'contact': '連絡', 'document': '文書', 'message': 'メッセージ', 'rooms': '部屋'}
 
