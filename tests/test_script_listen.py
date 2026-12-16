@@ -501,4 +501,33 @@ def test_character_tags_are_not_read_and_give_their_voice(tmp_path, monkeypatch)
     assert [(c['name'], c['voice']) for c in S.cast_of(doc_id, units, 'aida-calm')] == [('ヨダ', 'fumifumi'), ('スヤ', 'aida-calm')]
     with pytest.raises(S.ListenError):
         S.set_cast(doc_id, 'ヨダ', 'm1')
-    assert {v['gender'] for v in S.VOICES} == {'m', 'f'} and len(S.VOICES) == 4
+    assert {v['gender'] for v in S.VOICES} == {'m', 'f'} and len(S.VOICES) == 5
+
+
+def test_owner_voice_is_offered_but_not_handed_out(tmp_path, monkeypatch):
+    # 12/16 本人「台本は俺の声（ポルノアンチの声）でも読み上げれるようにしてほしいね」
+    assert 'pornanti' in S.VOICE_IDS and S.OWN_VOICES == {'pornanti'}
+    monkeypatch.setattr(S, 'CAST', tmp_path)
+    doc = _doc(('◎台本\n', 'HEADING_2'), '＃A\n', 'はい。\n', '＃B\n', 'うん。\n', '＃C\n', 'ええ。\n', '＃D\n', 'そう。\n', '＃E\n', 'へえ。\n')
+    units = S.outline(doc)
+    # Read in the owner's voice, the first character takes it; the others are given the fast voices only.
+    voices = [c['voice'] for c in S.cast_of('y' * 20, units, 'pornanti')]
+    assert voices[0] == 'pornanti' and 'pornanti' not in voices[1:]
+    voices = [c['voice'] for c in S.cast_of('z' * 20, units, 'aida-calm')]
+    assert 'pornanti' not in voices
+    S.set_cast('y' * 20, 'B', 'pornanti')          # chosen by the owner, it is kept
+    assert S.cast_of('y' * 20, units, 'aida-calm')[1]['voice'] == 'pornanti'
+
+
+def test_owner_voice_goes_to_its_own_engine(tmp_path, monkeypatch):
+    import io, wave
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b'\x10\x27' * 4800)
+    asked = []
+    monkeypatch.setattr(S, 'CACHE', tmp_path)
+    monkeypatch.setattr(S, '_own_voice_wav', lambda speak: asked.append(speak) or buf.getvalue())
+    monkeypatch.setattr(S, '_wake_engine', lambda: pytest.fail('the AivisSpeech engine is not used for the owner voice'))
+    key = S.synthesize('僕は11年以上ポルノ中毒に悩んでいました。', 'pornanti', 's')
+    assert asked == ['僕は11年以上ポルノ中毒に悩んでいました。'] and (tmp_path / f'{key}.mp3').exists()
+    assert S._meta(key)['voice'] == 'pornanti'

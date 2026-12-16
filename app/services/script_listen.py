@@ -28,6 +28,8 @@ import httpx
 from app.services import script_listen_marks as M
 
 ENGINE = os.environ.get('DAN_AIVIS_URL', 'http://127.0.0.1:10101')
+IRODORI = os.environ.get('DAN_IRODORI_URL', 'http://127.0.0.1:10102')
+IRODORI_LABEL = 'com.dan.irodori-voice'     # scripts/install_irodori_voice.py
 STATE = Path.home() / '.dan' / 'script-listen'
 CACHE = STATE / 'cache'
 ACCOUNTS = ('shub6923',)
@@ -44,8 +46,13 @@ VOICES = [
      'model': 'e9339137-2ae3-4d41-9394-fb757a7e61e6'},
     {'id': 'chu2', 'name': '女性2 明るい若い声（中2）', 'short': '女性2', 'gender': 'f', 'speaker': '中2', 'style': 'ノーマル',
      'model': '9107b8b6-1ed1-43f5-bebe-0de4df4d229d'},
+    # 12/16 本人「台本は俺の声（ポルノアンチの声）でも読み上げれるようにしてほしいね」: the owner's own voice (the ④ he chose
+    # on 12/10, Irodori-TTS with his LoRA, raised like the published videos). Made by scripts/irodori_voice_server.py, about
+    # one sentence's length per sentence, so it is never given to a character on its own (see ``cast_of``).
+    {'id': 'pornanti', 'name': 'ポルノアンチ（みきさんの声）', 'short': 'ポルノアンチ', 'gender': 'm', 'engine': 'irodori'},
 ]
 VOICE_IDS = {v['id'] for v in VOICES}
+OWN_VOICES = {v['id'] for v in VOICES if v.get('engine') == 'irodori'}
 SAMPLE_LINE = 'こんにちは。この声で台本を読み上げます。いかがでしょうか。'
 DEFAULT_VOICE = 'aida-calm'
 # Pause put after a clip, in seconds at 1x (the player's speed shortens it with the voice).
@@ -530,7 +537,7 @@ def cast_of(doc_id, units, voice=DEFAULT_VOICE):
     saved = _saved_cast(doc_id)
     out = [{'name': n, 'voice': saved.get(n) if saved.get(n) in VOICE_IDS else None} for n in names]
     taken = {c['voice'] for c in out if c['voice']}
-    pool = [voice] + [v['id'] for v in VOICES if v['id'] != voice]
+    pool = [voice] + [v['id'] for v in VOICES if v['id'] != voice and v['id'] not in OWN_VOICES]
     for c in out:
         if c['voice']: continue
         c['voice'] = next((v for v in pool if v not in taken), voice)
@@ -1757,6 +1764,7 @@ def _meta(key):
 
 _styles: dict = {}
 _engine_lock = threading.Lock()
+_own_lock = threading.Lock()
 
 
 def engine_alive():
@@ -1774,6 +1782,31 @@ def _wake_engine():
         if engine_alive(): return True
         time.sleep(1)
     return False
+
+
+def _irodori_ready():
+    try:
+        return bool(httpx.get(IRODORI + '/health', timeout=2).json().get('ready'))
+    except Exception:
+        return False
+
+
+def _wake_irodori():
+    """The owner's voice is a launchd job too; it loads and warms the model on start (about a minute)."""
+    if _irodori_ready(): return True
+    subprocess.run(['launchctl', 'kickstart', f'gui/{os.getuid()}/{IRODORI_LABEL}'], capture_output=True)
+    for _ in range(150):
+        if _irodori_ready(): return True
+        time.sleep(1)
+    return False
+
+
+def _own_voice_wav(speak):
+    if not _wake_irodori():
+        raise ListenError('みきさんの声を作る道具が起きていません。少し待ってからもう一度押してください。', 503)
+    r = httpx.post(IRODORI + '/synthesize', json={'text': speak}, timeout=180)
+    if r.status_code != 200: raise ListenError('みきさんの声で音声を作れませんでした。', 500)
+    return r.content
 
 
 def _style(voice):
@@ -1799,6 +1832,10 @@ def warm(voices):
     todo = [v for v in voices if v in VOICE_IDS and v not in _warmed]
     if not todo: return
     _warmed.update(todo)
+    if any(v in OWN_VOICES for v in todo):
+        threading.Thread(target=_wake_irodori, name='script-listen-warm-own', daemon=True).start()
+        todo = [v for v in todo if v not in OWN_VOICES]
+        if not todo: return
 
     def run():
         try:
@@ -1858,18 +1895,23 @@ def synthesize(speak, voice, gap, urgent=True):
 def _make(key, path, speak, voice, gap):
     import numpy as np
     import soundfile as sf
-    with _engine_lock:
+    own = voice in OWN_VOICES
+    with (_own_lock if own else _engine_lock):     # the owner's voice is slow; it does not hold up the other voices
         if path.exists(): return key
-        if not _wake_engine():
-            raise ListenError('読み上げの道具が起きていません。少し待ってからもう一度押してください。', 503)
-        sid = _style(voice)
-        with httpx.Client(base_url=ENGINE, timeout=120) as c:
-            q = c.post('/audio_query', params={'text': speak, 'speaker': sid})
-            q.raise_for_status(); q = q.json()
-            q['prePhonemeLength'] = 0.0; q['postPhonemeLength'] = 0.0; q['pauseLengthScale'] = PAUSE_SCALE
-            w = c.post('/synthesis', params={'speaker': sid}, json=q)
-            w.raise_for_status()
-        data, rate = sf.read(io.BytesIO(w.content), dtype='int16')
+        if own:
+            wav = _own_voice_wav(speak)
+        else:
+            if not _wake_engine():
+                raise ListenError('読み上げの道具が起きていません。少し待ってからもう一度押してください。', 503)
+            sid = _style(voice)
+            with httpx.Client(base_url=ENGINE, timeout=120) as c:
+                q = c.post('/audio_query', params={'text': speak, 'speaker': sid})
+                q.raise_for_status(); q = q.json()
+                q['prePhonemeLength'] = 0.0; q['postPhonemeLength'] = 0.0; q['pauseLengthScale'] = PAUSE_SCALE
+                w = c.post('/synthesis', params={'speaker': sid}, json=q)
+                w.raise_for_status()
+            wav = w.content
+        data, rate = sf.read(io.BytesIO(wav), dtype='int16')
         if data.ndim > 1: data = data.mean(axis=1).astype('int16')
         data = _trim(data, rate)
         data = np.concatenate([data, np.zeros(int(rate * GAPS[gap]), dtype='int16')])
