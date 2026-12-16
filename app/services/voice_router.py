@@ -50,6 +50,59 @@ TO_CHAT_DAN = ('site', 'app', 'make', 'dan', 'work')
 # arrive from older prompt files and records and go where they went.
 TO_PARALLEL = TO_CHAT_DAN + ('lookup', 'document', 'message', 'other')
 TO_LUNA = ('contact', 'rooms')
+# Where each option of Jev's is handled is the owner's to change (2026-12-17, the owner: 「Jevの選択肢を可視化しよう。必要なら中身を
+# 自分で書き換えたり挙動の調整できるようにしたい」): ~/.dan/workspace/prompts/call/router-places.md, one 「option: place」 a line.
+# here = answered by the program on the Mac mini (only the options that have such an answer), seek = the short lookup
+# (DeepSeek Flash, voice_lookup), luna = Router.luna, astra = the room's parallel work. An option he adds to router-routes
+# goes where this file says (astra when it says nothing).
+HERE = ('status', 'clock', 'calendar', 'show', 'end')
+PLACES = ('here', 'seek', 'luna', 'astra')
+LOCKED = {'end': ('here',)}   # ending the call cannot wait for a model
+RESERVED = ('reply', 'stop', 'change', 'new', 'other', 'editor', 'flow', 'explain', 'revise', 'lookup', 'site', 'app',
+            'make', 'dan', 'document', 'message')   # names the program already gives another meaning
+
+
+def default_place(key):
+    return 'here' if key in HERE else 'luna' if key in TO_LUNA else 'astra' if key in TO_PARALLEL else ''
+
+
+def allowed_places(key):
+    return LOCKED.get(key) or (PLACES if key in HERE else ('seek', 'luna', 'astra'))
+
+
+def parse_places(value):
+    out = {}
+    for line in str(value or '').splitlines():
+        key, sep, place = line.partition(':')
+        if sep and key.strip() and place.strip():
+            out[key.strip()] = place.strip()
+    return out
+
+
+def places():
+    try:
+        return parse_places(prompt_store.text('call/router-places'))
+    except Exception:
+        return {}
+
+
+def place_of(route, chosen_places=None):
+    """Where Jev's option is handled now ('' for a route that is no option of Jev's, such as reply or stop:…)."""
+    key = str(route or '').split(':')[0]
+    if ':' in str(route or '') or key in ('reply', 'editor', 'flow', 'explain', 'revise'):
+        return ''
+    table = places() if chosen_places is None else chosen_places
+    place = table.get(key) or default_place(key) or ('astra' if key in route_keys() else '')
+    if not place:
+        return ''
+    return place if place in allowed_places(key) else default_place(key) or 'astra'
+
+
+def route_keys():
+    try:
+        return list(_PROMPTS['ROUTES']())
+    except Exception:
+        return []
 # ASK: the text is ~/.dan/workspace/prompts/call/router-ask.md (seed app/prompts/seed/), read at each use (prompt_store).
 # WORK: the text is ~/.dan/workspace/prompts/call/router-work.md (seed app/prompts/seed/), read at each use (prompt_store).
 # The owner's words only answer what Dan asked of him (a summons, a button to press): 「はい、押したよ」 after the LINE code
@@ -105,8 +158,8 @@ def given_text(state, limit=3000):
     return chr(10).join(lines)[:limit]
 
 
-def route_options(dialogue):
-    options = dict(_PROMPTS['ROUTES']())
+def route_options(dialogue, routes=None):
+    options = dict(_PROMPTS['ROUTES']() if routes is None else routes)
     if getattr(dialogue, 'standalone_call', False):
         flow = prompt_store.sections('call/flow')
         options['flow'] = flow['flow']
@@ -116,11 +169,11 @@ def route_options(dialogue):
     return options
 
 
-def questions(running, targets, dialogue=None):
+def questions(running, targets, dialogue=None, routes=None, ask=None):
     """The route, the calendar span, the page to show, and for each running piece of work what the owner's
     words do to it. Asked as one more question per work: as route options, corrections such as 「ホットペッパーで確認するんだって」
     went to a new site job, and 「でもこれ四十キロじゃん」 to a lookup (scripts/voice_route_eval.py, 38 of 50 at first)."""
-    out = {'route': {'type': 'choice', 'criteria': route_options(dialogue), 'instructions': _PROMPTS['ASK']()},
+    out = {'route': {'type': 'choice', 'criteria': route_options(dialogue, routes), 'instructions': _PROMPTS['ASK']() if ask is None else ask},
            'reply': {'type': 'choice', 'criteria': _PROMPTS['REPLY'](), 'instructions': '最後の本人の言葉は、ダンにしてほしいことがあるのか、ダンに頼まれたことへの返事・報告だけか。'},
            'calendar': {'type': 'choice', 'criteria': _PROMPTS['CALENDAR'](), 'instructions': '予定を聞いている時、どの期間か。'},
            'look': look_question()}
@@ -165,20 +218,22 @@ def decide(answers, running, threshold=CONFIDENT):
     return route, probability
 
 
-def destination(route):
-    """Where a route of Jev's list is handled (run): options with the same place count as one choice."""
-    route = str(route or '').split(':')[0]
-    return 'parallel' if route in TO_PARALLEL else 'luna' if route in TO_LUNA else route
+def destination(route, chosen_places=None):
+    """Where a route of Jev's list is handled (run): options with the same place count as one choice. Each option answered
+    on the Mac mini (here) is its own place: the clock and the calendar are different answers."""
+    key = str(route or '').split(':')[0]
+    place = place_of(key, chosen_places)
+    return {'astra': 'parallel', 'luna': 'luna', 'seek': 'seek'}.get(place, key)
 
 
-def place_probability(answers, name, route):
+def place_probability(answers, name, route, chosen_places=None):
     """The probability Jev gave to every option handled where `route` is handled."""
     probabilities = ((answers or {}).get(name) or {}).get('probabilities') or {}
-    place = destination(route)
-    return sum(float(p or 0) for option, p in probabilities.items() if destination(option) == place)
+    place = destination(route, chosen_places)
+    return sum(float(p or 0) for option, p in probabilities.items() if destination(option, chosen_places) == place)
 
 
-def route_choice(answers, running, threshold):
+def route_choice(answers, running, threshold, chosen_places=None):
     """Return the effective route and the precise question/option that determined it."""
     # Asking to see a timeline is not a revision of a running editing job.
     choice, confidence = chosen(answers, 'route')
@@ -207,7 +262,7 @@ def route_choice(answers, running, threshold):
         return max(statuses, key=lambda item: item[1])
     if route and probability < threshold:
         # Jev split between two options handled in the same place (an older prompt file with lookup and other): the place is sure.
-        together = place_probability(answers, 'route', route)
+        together = place_probability(answers, 'route', route, chosen_places)
         if together >= threshold:
             return route, together, 'route', route
     # 'other' here is no option of Jev's: Jev could not decide, and chat Dan reads the whole call itself
@@ -367,7 +422,7 @@ class Router:
         except Exception: threshold = CONFIDENT
         since = max(self.marked_at, dialogue.delegated_at)
         return any(e.get('preliminary') and float(e.get('at') or 0) > since
-                   and str(e.get('route') or '').startswith(WORK_ROUTES)
+                   and (str(e.get('route') or '').startswith(WORK_ROUTES) or place_of(e.get('route')) in ('astra', 'seek'))
                    and float(e.get('probability') or 0) >= threshold
                    for e in list(getattr(dialogue, 'routing_events', ())))
 
@@ -674,6 +729,15 @@ class Router:
                 return await self.to_chat_dan(words, 'message', delegation_id, created)
         if route == 'editor':
             return await self.open_editor(words, delegation_id, created)
+        place = place_of(route)
+        if place and (place != default_place(route) or route not in HERE + TO_LUNA + TO_PARALLEL):
+            # the owner moved this option elsewhere (router-places), or it is an option he added
+            self.last_words = words
+            if place == 'seek':
+                return await self.lookup(words, delegation_id, created)
+            if place == 'luna':
+                return await self.luna(delegation_id, created, route=route)
+            return await self.to_chat_dan(words, 'work', delegation_id, created)
         if route == 'status':
             self.branch('reply',route,'作業記録を読んで進み具合を答えます。')
             return await self.reply(delegation_id, created, await asyncio.to_thread(self.status_text), spoken=True)

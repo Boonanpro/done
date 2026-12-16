@@ -13,10 +13,12 @@ from app.services.skill_versions import skill_pages
 
 from app.api.conversation_circuit import owner as circuit_owner, router as circuit_router
 from app.api.prompt_programs import router as program_router
+from app.api.jev_options import router as jev_router
 
 router = APIRouter(prefix='/prompts', tags=['prompts'])
 router.include_router(circuit_router)
 router.include_router(program_router)
+router.include_router(jev_router)
 
 
 def _list(include_skills=True):

@@ -690,3 +690,44 @@ def test_work_goes_to_chat_dan(monkeypatch):
     monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
     asyncio.run(r.run('work', '', '', 'd', time.monotonic()))
     assert went == ['work']
+
+
+def test_the_owner_moves_an_option_and_adds_one(monkeypatch):
+    """12/17 the owner: 「Jevの選択肢を可視化しよう。必要なら中身を自分で書き換えたり挙動の調整できるようにしたい」. Where each
+    option is handled is his file (call/router-places): an option he moves goes there, an option he adds goes where he said."""
+    from app.services import prompt_store
+    table = {'contact': 'astra', 'quick': 'seek', 'status': 'luna'}
+    monkeypatch.setattr(voice_router, 'places', lambda: table)
+    monkeypatch.setattr(voice_router, 'route_keys', lambda: ['status', 'contact', 'work', 'quick'])
+    assert voice_router.place_of('contact') == 'astra' and voice_router.destination('contact') == 'parallel'
+    assert voice_router.place_of('quick') == 'seek' and voice_router.destination('quick') == 'seek'
+    assert voice_router.place_of('end') == 'here'          # ending the call cannot be moved
+    assert voice_router.place_of('reply') == '' and voice_router.place_of('stop:job:1') == ''
+    # the same place counts as one choice with his places too
+    split = {'route': {'type': 'choice', 'choice': 'contact', 'probabilities': {'contact': .4, 'work': .35, 'status': .25}}}
+    assert voice_router.decide(split, [], .6) == ('contact', .75)
+    went = []
+    r, sent, log = router(monkeypatch, Judge())
+    async def to_chat_dan(words, route, delegation_id, created, carried=''): went.append(('astra', route))
+    async def lookup(words, delegation_id, created): went.append(('seek', words))
+    async def luna(delegation_id, created, route=None): went.append(('luna', route))
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
+    monkeypatch.setattr(r, 'lookup', lookup)
+    monkeypatch.setattr(r, 'luna', luna)
+    for route in ('contact', 'quick', 'status'):
+        asyncio.run(r.run(route, '', '', 'd', time.monotonic()))
+    assert [w[0] for w in went] == ['astra', 'seek', 'luna']
+    # the file is checked before it is saved
+    assert prompt_store.problems('call/router-places', 'end: astra')
+    assert not prompt_store.problems('call/router-places', 'contact: astra\nquick: seek')
+    routes = (prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8')
+    assert not prompt_store.problems('call/router-routes', routes + '\n\n## quick\n短い事実の質問')
+    assert prompt_store.problems('call/router-routes', routes + '\n\n## lookup\n名前が別の意味')
+
+
+def test_the_saved_places_send_each_option_where_it_went_before(monkeypatch):
+    from app.services import prompt_store
+    seed = voice_router.parse_places((prompt_store.SEED / 'call' / 'router-places.md').read_text(encoding='utf-8'))
+    options = prompt_store.parse_sections((prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8'))
+    assert set(seed) == set(options)
+    assert all(seed[k] == voice_router.default_place(k) for k in options)
