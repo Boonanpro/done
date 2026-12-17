@@ -201,6 +201,8 @@ def test_rebuildable_leftovers_do_not_pin_worktrees(dt):
     for rel in ('mobile/android/', 'mobile/android/app/debug.keystore', 'app/static/vendor/', 'logs/',
                 'cli_runner_debug.log', 'codex_hook_bridge.log', 'dan_latency.log.1'):
         assert dt[0].IGNORED_OK.match(rel), rel
+    for rel in ('.cache-npm/', '.test-avd/', '.cache-npm/_cacache/x'):
+        assert dt[0].IGNORED_OK.match(rel), rel
     for rel in ('notes.md', 'catalog.py', 'mobile/app.json', 'cleared-check.png', 'app/static/vendor.js'):
         assert not dt[0].IGNORED_OK.match(rel), rel
 
@@ -317,3 +319,28 @@ def test_stale_singleton_lock_does_not_pin_browser_caches(dt, tmp_path, monkeypa
     plan = m.Plan()
     m.plan_browser_caches(plan, ps='')
     assert [it['path'] for it in plan.items] == [str(stale / 'Default/Cache')]
+
+
+def test_big_logs_are_trimmed_to_their_tail(dt, tmp_path, monkeypatch):
+    """書き続ける記録が大きくなったら、最後の部分だけ残してその場で縮める。小さい記録と他の場所の物は触らない。"""
+    m = dt[0]
+    monkeypatch.setattr(m, 'LOG_TRIM_OVER', 1000)
+    monkeypatch.setattr(m, 'LOG_KEEP_BYTES', 100)
+    home = tmp_path / 'home'
+    big = home / '.dan/generations/gateway.log'
+    big.parent.mkdir(parents=True)
+    big.write_bytes(b'a' * 5000 + b'END' * 10)
+    small = home / 'done/small.log'
+    small.parent.mkdir(parents=True)
+    small.write_bytes(b'x' * 500)
+    other = home / 'done/uploads/huge.log'
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b'y' * 5000)
+    plan = m.Plan()
+    m.plan_logs(plan, home)
+    assert [Path(i['path']) for i in plan.items] == [big]
+    res = m.execute(plan)
+    assert res['done'] == 1 and res['failed'] == 0
+    data = big.read_bytes()
+    assert len(data) == 100 and data.endswith(b'END' * 10)
+    assert small.stat().st_size == 500 and other.stat().st_size == 5000
