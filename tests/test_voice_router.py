@@ -149,21 +149,46 @@ async def test_a_correction_replaces_the_running_lookup(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_without_jev_or_when_unsure_the_earlier_backend_answers(monkeypatch):
-    calls = []
+async def test_without_jev_the_words_go_to_the_work_not_to_luna(monkeypatch):
+    """12/17: Luna is no longer the fallback. In the salon call Jev did not answer, Luna read the whole call and passed the
+    owner's condition to the running work and said so; the speech model got the same news three times in 18 s."""
+    calls, handed = [], []
     class Client:
         def __init__(self): self.responses = self
         async def create(self, **kw):
             calls.append(kw)
-            return SimpleNamespace(id='resp', output=[], output_text='郵便番号は660-0807です。')
-    asked = []
-    monkeypatch.setattr(voice_lookup, '_client', lambda model=None: asked.append(model) or Client())
+            return SimpleNamespace(id='resp', output=[], output_text='x')
+    monkeypatch.setattr(voice_lookup, '_client', lambda model=None: Client())
     backend = {'model': 'gpt-6-luna', 'instructions': 'i', 'tools': [], 'tool_choice': 'auto', 'parallel_tool_calls': True, 'reasoning': {'effort': 'low'}}
     r, sent, log = router(monkeypatch, Judge(available=False), backend=backend, said=['郵便番号なんだっけ'])
+    monkeypatch.setattr(r, 'running', lambda: [])
+    async def to_chat_dan(words, route, delegation_id, created, carried=''): handed.append(words)
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
     await r.answer('del_5', time.monotonic())
-    assert calls[0]['model'] == 'gpt-6-luna' and '郵便番号なんだっけ' in calls[0]['input'][0]['content']
-    assert asked == ['gpt-6-luna']   # the connection is chosen by the backend's own model, not by the lookup's
-    assert sent[-1] == {**sent[-1], 'type': 'session.commentary.append', 'delegation_id': 'del_5', 'content': '郵便番号は660-0807です。'}
+    assert calls == [] and handed and '郵便番号なんだっけ' in handed[0]
+    assert not [e for e in sent if e.get('type') == 'session.commentary.append']   # Dan acknowledges in his own words
+
+
+@pytest.mark.asyncio
+async def test_without_jev_while_one_work_runs_the_words_join_it_silently(monkeypatch):
+    changed = []
+    r, sent, log = router(monkeypatch, Judge(available=False), said=['明日は名古屋だからその前後は無理'])
+    monkeypatch.setattr(r, 'running', lambda: [{'kind': 'job', 'id': 'job-7', 'label': '美容院'}])
+    async def change(route, words, delegation_id, created): changed.append((route, words))
+    monkeypatch.setattr(r, 'change', change)
+    await r.answer('del_6', time.monotonic())
+    assert changed and changed[0][0] == 'change:job:job-7' and '名古屋' in changed[0][1]
+
+
+@pytest.mark.asyncio
+async def test_words_picked_up_by_the_router_itself_start_no_new_work(monkeypatch):
+    handed = []
+    async def to_chat_dan(*a, **k): handed.append(a)
+    r, sent, log = router(monkeypatch, Judge(available=False), said=['うーんそうだな'])
+    monkeypatch.setattr(r, 'running', lambda: [])
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
+    await r.backup('うーんそうだな', 'auto-1', time.monotonic(), auto=True)
+    assert handed == []
 
 
 @pytest.mark.asyncio

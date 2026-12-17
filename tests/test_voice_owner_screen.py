@@ -169,9 +169,9 @@ async def test_he_asks_to_look_and_dan_always_looks(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_when_jev_does_not_answer_the_backend_gets_the_shared_screen(tmp_path, monkeypatch):
-    """Jev out of reach (its budget, the network): the earlier backend answers every request; with a shared screen it gets
-    the pictures and is told not to talk about them unasked (call/screen-backend)."""
+async def test_when_jev_does_not_answer_the_work_gets_the_shared_screen(tmp_path, monkeypatch):
+    """Jev out of reach (its budget, the network): the request goes to the work (12/17: no longer to Luna); with a shared
+    screen the pictures of while he said it go with it as files."""
     dialogue, screen, clock = setup(tmp_path, monkeypatch)
     await routes.start_owner_screen('r', routes.ScreenSession(session_id='session', surface='browser'), None)
     page = Page(screen, clock)
@@ -181,9 +181,13 @@ async def test_when_jev_does_not_answer_the_backend_gets_the_shared_screen(tmp_p
     class Down(Judge):
         async def choose(self, state, questions, *, model="jev-latest"): return {'available': False, 'reason': 'unavailable', 'elapsed_ms': 1}
     r, sent, model = luna_router(monkeypatch, dialogue, Down({}))
+    monkeypatch.setattr(r, 'running', lambda: [])
+    handed = []
+    async def to_chat_dan(self, words, route, delegation_id, created, carried=''): handed.append(self.dialogue.screen_seen)
+    monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
     await r.answer('d6', time.monotonic())
     serving.cancel()
-    assert images(model)[1] == [page.frames[0][1]] and dialogue.looking is None
+    assert handed and handed[0] and not model.responses.create.await_args_list
 
 
 @pytest.mark.asyncio

@@ -199,7 +199,8 @@ async def run(row):
                     'DAN_BROWSER_HEADLESS':'1', 'DAN_BROWSER_OBSERVATION':'dom', 'DAN_CORE_PORT':'9000',
                     'DAN_WORK_DIR':f'{_dan_ws()}/jobs/{job_id[:8]}', **({'DAN_PARALLEL_JOB':'1'} if parallel else {})}}
             try:
-                owner = CodexTurn()
+                owner = take_warm(row['room_id']) if parallel else None
+                owner = owner or CodexTurn()
             except BaseException:
                 instructions.cancel()
                 raise
@@ -354,6 +355,74 @@ def _note_file_changes(job_id, owner, item):
                         'いまの変更は元に戻し、この部分はあとで（相手が終わってから）やり直してください。ほかの部分は先に進めてかまいません。')
 
 
+async def _codex_ready(owner):
+    await owner.rpc('initialize', {'clientInfo': {'name': 'dan_parallel_job', 'version': '1.0'}, 'capabilities': {'experimentalApi': True}})
+    owner.send({'method': 'initialized'})
+    account = await owner.rpc('account/read', {})
+    if (account.get('account') or {}).get('type') not in ('chatgpt', 'chatgptAuthTokens'):
+        raise RuntimeError('CodexをChatGPT契約でログインしてください。APIキー課金では実行しません。')
+    owner.logged_in = True
+
+
+# A spare runner's Codex, started and logged in before the call's next request (job_process.spare, 2026-12-17).
+_warm = None
+RESEED_FRESH_S = 20.0   # the room's record read longer ago than this is read again when the job starts
+
+
+async def warm(room_id):
+    """Start Codex, check the login and read the room's record now, for the call's next request in this room. On the
+    owner's word (12/17 「1.5秒だとしても縮むなら入れるのはあり」): measured with the real Codex, a request then waits
+    about 1.5 s less for its first words (Codex and its login 2.35 s, the room's record 1.7 s)."""
+    global _warm
+    from app.agent.cli_runner import _build_reseed_context
+    from app.services.parallel_job_runner import room_model
+    from app.services.project_service import ProjectService
+    owner = CodexTurn()
+    try:
+        await _codex_ready(owner)
+    except BaseException:
+        owner.close()
+        raise
+    owner.reseed, owner.reseed_at = None, 0.0
+    _warm = {'room': room_id, 'owner': owner}
+    if room_model(room_id) == 'astra':
+        return   # the job forks the room's own thread: no record is read
+    project = await ProjectService().get_project_by_room_id(room_id) or {}
+    while _warm and _warm['owner'] is owner:   # kept fresh while waiting (the call goes on and the room's record grows)
+        try:
+            text = await asyncio.to_thread(_build_reseed_context, room_id, project_id=project.get('id'), max_chars=12000)
+            owner.reseed, owner.reseed_at = text, time.monotonic()
+        except Exception:
+            owner.reseed = None
+        await asyncio.sleep(RESEED_FRESH_S / 2)
+
+
+def ready(room_id):
+    """Whether this spare runner's Codex is logged in for the room (and its record read when one is needed)."""
+    w = _warm
+    if not w or w['room'] != room_id:
+        return False
+    from app.services.parallel_job_runner import room_model
+    return room_model(room_id) == 'astra' or getattr(w['owner'], 'reseed', None) is not None
+
+
+def take_warm(room_id):
+    """The spare's Codex for a job of its room (its record if read recently), or None."""
+    global _warm
+    w, _warm = _warm, None
+    if not w:
+        return None
+    owner = w['owner']
+    if w['room'] != room_id or owner.closed or owner.process.poll() is not None:
+        owner.close()
+        return None
+    text = owner.reseed if time.monotonic() - getattr(owner, 'reseed_at', 0) < RESEED_FRESH_S else None
+    fut = asyncio.get_running_loop().create_future()
+    fut.set_result(text)
+    owner.reseed = fut if text is not None else None
+    return owner
+
+
 async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
     """GPT-6 parallel job: continue the room's own Codex thread as a fork when the room is on GPT-6 (it knows everything
     the room knows), continue the job's own thread when a finished job gets new words, otherwise start from the room's
@@ -368,13 +437,12 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
     # The room's record is needed only when no thread of the job or of the room is continued; known before Codex answers.
     reseed = None
     if not (s.get('thread_id') and s.get('persistent_thread')) and room_model(row['room_id']) != 'astra':
-        reseed = asyncio.ensure_future(asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000))
+        ready = getattr(owner, 'reseed', None)   # read by a spare runner while the call went on (warm)
+        reseed = ready if ready is not None else \
+            asyncio.ensure_future(asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000))
     try:
-        await owner.rpc('initialize', {'clientInfo': {'name': 'dan_parallel_job', 'version': '1.0'}, 'capabilities': {'experimentalApi': True}})
-        owner.send({'method': 'initialized'})
-        account = await owner.rpc('account/read', {})
-        if (account.get('account') or {}).get('type') not in ('chatgpt', 'chatgptAuthTokens'):
-            raise RuntimeError('CodexをChatGPT契約でログインしてください。APIキー課金では実行しません。')
+        if not getattr(owner, 'logged_in', False):
+            await _codex_ready(owner)
         if isinstance(instructions, asyncio.Future):
             instructions = await instructions
     except BaseException:

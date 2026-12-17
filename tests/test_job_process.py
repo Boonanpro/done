@@ -101,3 +101,29 @@ asyncio.run(j.launch({'id': job}))
     finally:
         if p.poll() is None:
             p.terminate(); p.wait(timeout=5)
+
+
+def test_a_spare_runner_takes_one_job_and_a_stale_one_none(tmp_path, monkeypatch):
+    """12/17: while a call is on, a runner waits with Codex ready; the next job of its room is named to it once."""
+    import json, os, time
+    import psutil
+    from app.services import job_process, command_job_state as state
+    monkeypatch.setattr(state, 'ROOT', tmp_path)
+    folder = tmp_path / 'spares'
+    folder.mkdir()
+    me = {'pid': os.getpid(), 'created': psutil.Process().create_time(), 'born': time.time()}
+    (folder / 'room-1.json').write_text(json.dumps(me))
+    assert job_process._take_spare('room-1', 'job-a')['pid'] == os.getpid()
+    assert (tmp_path / f'spare-{os.getpid()}.job').read_text() == 'job-a'
+    assert job_process._take_spare('room-1', 'job-b') is None          # taken once
+    (folder / 'room-2.json').write_text(json.dumps({**me, 'born': time.time() - job_process.SPARE_TTL_S + 10}))
+    assert job_process._take_spare('room-2', 'job-c') is None          # about to end on its own
+    (folder / 'room-3.json').write_text(json.dumps({**me, 'created': me['created'] - 5}))
+    assert job_process._take_spare('room-3', 'job-d') is None          # not that process any more
+
+
+def test_the_draft_rules_go_only_with_a_request_about_a_draft():
+    from app.services.make_job_runner import about_draft
+    assert not about_draft({'proposal': None}, '美容院、いつも通りで今日か明日空いてる所探して')
+    assert about_draft({'proposal': None}, '中村さんに返信の文面を作って')
+    assert about_draft({'proposal': 'p-1'}, 'もう少し短くして')
