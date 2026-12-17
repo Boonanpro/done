@@ -383,11 +383,15 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
 
             async def type_in(text):
                 """Typed into the call instead of said (the call's text field, /stage/<room>/typed; scenario "typed_opening")."""
-                at = round((await page.evaluate('performance.now()') - t0) / 1000, 2)
-                answer = await page.request.post(f"{base}/api/v1/voicelog/stage/{run['room_id']}/typed",
-                                                 headers={'Authorization': f'Bearer {token}'}, data={'text': text})
-                turns.append({'role': 'owner', 'start': at, 'end': at, 'text': text, 'typed': True,
-                              'delivered': answer.ok and (await answer.json()).get('delivered')})
+                # the call may still be connecting at t=0 ({'delivered': False, 'reason': 'no call'}): try again for up to 20s
+                for _ in range(40):
+                    at = round((await page.evaluate('performance.now()') - t0) / 1000, 2)
+                    answer = await page.request.post(f"{base}/api/v1/voicelog/stage/{run['room_id']}/typed",
+                                                     headers={'Authorization': f'Bearer {token}'}, data={'text': text})
+                    delivered = answer.ok and (await answer.json()).get('delivered')
+                    if delivered: break
+                    await asyncio.sleep(0.5)
+                turns.append({'role': 'owner', 'start': at, 'end': at, 'text': text, 'typed': True, 'delivered': delivered})
 
             if scenario.get('typed_opening'):
                 await type_in(scenario['opening'])
