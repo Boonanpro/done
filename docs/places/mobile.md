@@ -7,15 +7,17 @@ speak: |
   - 画像・動画は [添付画像: …] などの印から出る。PC の成果物タブは無く、成果物は押した時だけ公開版の写しをブラウザで開く。
 watches:
   - mobile/App.tsx
+  - mobile/done-dashboard.tsx
+  - mobile/dashboard-state.ts
   - mobile/chat-markdown.tsx
   - mobile/markdown-blocks.ts
   - mobile/chat-shapes*.ts*
   - mobile/chatTimeline.ts
   - mobile/send-card.tsx
   - mobile/draft-body-editor.tsx
-fingerprint: 58323a27961118a9
-described: 7964e2458c77d219
-last_review: "2026-12-10 説明は変えない: 声で直す前の保存を、送信案のカードで実行するようにした。開き方は同じ。"
+fingerprint: a8f48d898224c523
+described: 6a988be54fb021c1
+last_review: "2026-12-17 説明は変えない: Doneの未読件数をほかの部屋にそろえた。表示と開き方は同じ。"
 ---
 # スマホのダンのアプリ
 
@@ -23,7 +25,7 @@ last_review: "2026-12-10 説明は変えない: 声で直す前の保存を、�
 
 ## 中にある物
 
-- `rooms` 部屋の一覧。
+- `rooms` 部屋の一覧。Doneに未読があるとホームの吹き出しに件数が付き、プロジェクト一覧の先頭にもDoneが出る。別のタブでは下の「ホーム」に同じ件数が付く。Doneのチャットを開いて既読になると、件数と一覧のDoneの行が消える。
 - `chat` 会話。本文は `mobile/chat-markdown.tsx` が段落・見出し・表・コードに分けて描き、文中の太字・コード・斜体は `renderInlineMarkdown`（mobile/App.tsx）が描く。部品は `mobile/chat-shapes.tsx`、描けない部品は読める文章にする。地図（タイルの計算は `mobile/chat-shapes-map-geometry.ts`）・写真の札・引用・出どころ・動画のコマ・前後の画像も描き、ピン・札・コマを押すと「<題> → <押した物>」が本人の発言として届く（1.0.90 から）。
 - `voice-draft` 会話の「声で下書きを直す」リンクを押すと、アプリの中で練習用の文面が開く。画面を開くと常時録音がマイクを空ける。「マイクを確認」で音が届くか確かめ、「で話す」で声を使って本文を直せる。送信案では「声で直す」から開き、本文を「保存」する。閉じると常時録音が再開する。
 - `live-rows` 作業中の数行（mobile/chatTimeline.ts）。
@@ -56,7 +58,7 @@ last_review: "2026-12-10 説明は変えない: 声で直す前の保存を、�
 
 `python scripts/place_map.py stamp mobile` が書き直す。手で直さない。
 
-- 見張るファイル: `mobile/App.tsx`, `mobile/chat-markdown.tsx`, `mobile/chat-shapes-answer-sends.ts`, `mobile/chat-shapes-answers.ts`, `mobile/chat-shapes-chart-geometry.ts`, `mobile/chat-shapes-job-report.ts`, `mobile/chat-shapes-live-line.ts`, `mobile/chat-shapes-map-geometry.ts`, `mobile/chat-shapes-plain.ts`, `mobile/chat-shapes-schema.ts`, `mobile/chat-shapes-use-answer-send.ts`, `mobile/chat-shapes.tsx`, `mobile/chatTimeline.ts`, `mobile/draft-body-editor.tsx`, `mobile/markdown-blocks.ts`, `mobile/send-card.tsx`
+- 見張るファイル: `mobile/App.tsx`, `mobile/chat-markdown.tsx`, `mobile/chat-shapes-answer-sends.ts`, `mobile/chat-shapes-answers.ts`, `mobile/chat-shapes-chart-geometry.ts`, `mobile/chat-shapes-job-report.ts`, `mobile/chat-shapes-live-line.ts`, `mobile/chat-shapes-map-geometry.ts`, `mobile/chat-shapes-plain.ts`, `mobile/chat-shapes-schema.ts`, `mobile/chat-shapes-use-answer-send.ts`, `mobile/chat-shapes.tsx`, `mobile/chatTimeline.ts`, `mobile/dashboard-state.ts`, `mobile/done-dashboard.tsx`, `mobile/draft-body-editor.tsx`, `mobile/markdown-blocks.ts`, `mobile/send-card.tsx`
 
-<!-- place_map:files {"mobile/App.tsx": "b0e7a688f1", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "a88af55511", "mobile/send-card.tsx": "8957ccaaf5"} -->
+<!-- place_map:files {"mobile/App.tsx": "2910de1706", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/dashboard-state.ts": "30995a6b8e", "mobile/done-dashboard.tsx": "47bc388288", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "a88af55511", "mobile/send-card.tsx": "8957ccaaf5"} -->
 <!-- place_map:auto:end -->
