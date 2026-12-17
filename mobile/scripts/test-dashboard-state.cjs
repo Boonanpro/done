@@ -10,3 +10,18 @@ assert.equal(selectedRoomIndex(active,'deleted'),0);
 assert.equal(stepRoomId(active,0,-1),'a');assert.equal(stepRoomId(active,0,1),'c');assert.equal(stepRoomId(active,1,1),'c');assert.equal(stepRoomId([],0,1),null);
 assert.equal(roomSwipe(-80,4),1);assert.equal(roomSwipe(80,4),-1);assert.equal(roomSwipe(4,80),0);assert.equal(roomSwipe(-20,2),0);assert.equal(roomSwipe(45,60),0);
 console.log('PASS: server/local activity, unread exclusion, selected-room identity, removal, boundaries, gesture direction and threshold');
+
+const {dashboardProjects}=context.exports;
+const hub={id:'hub',title:'Done',metadata:{role:'command_center'},unread_count:1,last_message_preview:'資料です'};
+const pinned={id:'pins',title:'Pinned',pinned_at:'2026-12-01'};
+const other={id:'other',title:'Another',unread_count:2};
+const ids=(room,query='')=>dashboardProjects([pinned,other,room],query).map(p=>p.id).join(',');
+assert.equal(ids(hub),'hub,pins,other');
+assert.equal(ids({...hub, unread_count:0}),'pins,other');
+assert.equal(ids({...hub, unread_count:undefined}),'pins,other');
+assert.equal(ids({...hub, unread_count:102,has_active_run:true}),'hub,pins,other');
+assert.equal(ids(hub,'done'),'hub');
+assert.equal(ids(hub,'資料'),'hub');
+assert.equal(ids(hub,'Another'),'other');
+assert.equal(dashboardProjects([other],'')[0],other);
+console.log('PASS: unread Done appears once above projects, clears on read, respects search and preserves other rooms');
