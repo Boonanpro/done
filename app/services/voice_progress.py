@@ -7,17 +7,22 @@ owner: ChatGPT's voice says 「ここまで分かったよ」 by itself, without
 (PR1358). That first version also told, when no fact came for a while, the site the work's browser moved to, what the
 work said it was doing, and 「まだ続けている」. In the owner's Shinkansen call of 12/17 20:38 that was 16 of 24 updates
 (「今は「スマートEX」を見ている。まだ答えは出ていない。」5 times, the work went back and forth between Google Maps and
-the booking site), and every one came out as 「もうちょっと待ってね、ごめんね、すぐ言うからね」 strung together: an update
-with no news in it gives the speech model nothing to say but the wait. The owner: 「ごめんね・待っててねって言うな」 is a
-patch; tell only what is new.
+the booking site), and every one came out as 「もうちょっと待ってね、ごめんね、すぐ言うからね」 strung together: the same
+site told again each time the work came back to it, each update ending on 「まだ答えは出ていない」, and 「まだ続けている」 with
+nothing in it. The owner: 「ごめんね・待っててねって言うな」 is a patch; and then (12/17 21:33) 「見てるサイトの名前とかを共有
+するのは大事だから禁止するなよ」. So where the work is (the site, what it says it does) is told again, as a fact and once:
+a site once a job however often the work goes back to it, the same doing once, nothing about the answer not being there yet,
+and no 「まだ続けている」.
 
 So the call is given facts about the work, never lines (the speech model says them in its own words; live-delegation:
 "Send an update when something useful changes: a step finishes, a delay matters"), and this decides when:
 - what the work marked for the owner (【途中】) that holds a fact: not an acknowledgement (「了解」「探すね」), not only
   what it will look at next (「〜を確認します」);
+- with nothing marked or told about the job for QUIET_S, the site the work's browser is on (read from the tool layer), once
+  a site a job, or what the work says it is doing now (its own status line), once each;
 - held until the conversation is quiet, several put together, at most one update every GAP_S across the call (anything
   given counts, a result too: `told`), none in the first FIRST_S of a job (Dan has just acknowledged it himself).
-With no new fact nothing is said. A job that has finished is not told about on the way: its result follows
+With nothing new, nothing is said. A job that has finished is not told about on the way: its result follows
 (voice_sideband.job_feed).
 """
 import re
@@ -27,6 +32,7 @@ FINDING = '【途中】'
 FIRST_S = 6.0       # GPT-Live has just said its own 「見てみるね」
 GAP_S = 10.0        # between two things given about the call's work (FLINTERS: 3 s or more, 1-2 lines)
 CALM_S = 1.5        # after the last words of either side
+QUIET_S = 20.0      # nothing marked or told about a job for this long: where the work is now may be told
 FACTS = 2           # facts put together into one update
 ACK_ONLY = re.compile(r'^(?:了解|りょうかい|わかった|分かった|OK|オッケー|はい|うん|承知)[、。!！,\s]')
 PROMISE = re.compile(r'(?:するね|見るね|探すね|調べるね|確認するね|みるね|しておくね|やるね)[。!！]?$')
@@ -55,12 +61,44 @@ def fact_of(text):
     return fact
 
 
+def site_of(job):
+    """(site, how to say it) of the page the job's browser is on, from the tool layer; ('', '') when none."""
+    text = str((job.get('last_observation') or {}).get('text') or '')
+    url = re.search(r'URL:\s*(\S+)', text)
+    if not url:
+        return '', ''
+    host = re.sub(r'^https?://(www\.)?([^/]+).*$', r'\2', url.group(1))
+    if not host or host.startswith(('localhost', '127.0.0.1')) or host.endswith('paina.info'):
+        return '', ''   # Dan's own pages and screens are not news
+    title = re.search(r'タイトル:\s*([^\n]{1,60})', text)
+    name = title.group(1).strip() if title else ''
+    return host, f'「{name}」（{host}）' if name and name != host else host
+
+
+def doing_of(events):
+    """What the work says it is doing now in its own status line (dan_job's progress tool, recorded as a tool event
+    'progress' with its 'activity'), as a plain sentence; '' when none. The tool layer's own words for other tools
+    (「メールを見ています」) are steps, not news."""
+    for e in reversed(events):
+        if e.get('kind') != 'tool' or e.get('text') != 'progress':
+            continue
+        activity = str(e.get('activity') or '').strip().rstrip('。')
+        if activity.endswith(('ています', 'でいます')) and len(activity) <= 80:
+            return activity[:-2] + 'る'
+        return ''
+    return ''
+
+
 class Job:
     def __init__(self, born):
         self.born = born
         self.seen = 0          # the last event seq taken in
         self.facts = []        # marked by the work, not told yet
         self.told_facts = set()
+        self.marked_at = born  # when the work last marked something (or began)
+        self.told_at = born    # when anything about it was last told (its start counts: Dan acknowledged it)
+        self.sites = set()     # sites told (20:38: Google Maps and スマートEX in turn, スマートEX told 5 times)
+        self.doings = set()
 
 
 class Pacer:
@@ -84,6 +122,7 @@ class Pacer:
                 continue
             j.seen = seq
             if e.get('kind') == 'progress' and str(e.get('text') or '').strip().startswith(FINDING):
+                j.marked_at = self.now()
                 fact = fact_of(e.get('text'))
                 if fact and fact not in j.told_facts and fact not in j.facts:
                     j.facts.append(fact)
@@ -98,14 +137,29 @@ class Pacer:
         """What to tell about this job now ('' for nothing), and marks it told. The caller checks the conversation."""
         j = self.jobs.get(job['id'])
         now = self.now()
-        if (j is None or not j.facts or job.get('state') not in RUNNING or now - j.born < FIRST_S
-                or now - self.last_told < GAP_S):
+        if j is None or job.get('state') not in RUNNING or now - j.born < FIRST_S or now - self.last_told < GAP_S:
             return ''
         title = self.title_of(job)
-        facts, j.facts = j.facts[-FACTS:], []
-        j.told_facts.update(facts)
-        self.last_told = now
-        return (f'途中経過（{title}）: ' if title else '途中経過: ') + '。'.join(f.rstrip('。') for f in facts) + '。'
+        head = f'途中経過（{title}）: ' if title else '途中経過: '
+        if j.facts:
+            facts, j.facts = j.facts[-FACTS:], []
+            j.told_facts.update(facts)
+            text = head + '。'.join(f.rstrip('。') for f in facts) + '。'
+        elif now - j.marked_at >= QUIET_S and now - j.told_at >= QUIET_S:
+            host, place = site_of(job)
+            doing = doing_of((job.get('events') or []) if events is None else events)
+            if host and host not in j.sites:
+                j.sites.add(host)
+                text = head + f'今は{place}を見ている。'
+            elif doing and doing not in j.doings:
+                j.doings.add(doing)
+                text = head + f'今は{doing}。'
+            else:
+                return ''
+        else:
+            return ''
+        j.told_at = self.last_told = now
+        return text
 
 
 def calm(dialogue, now=None):
