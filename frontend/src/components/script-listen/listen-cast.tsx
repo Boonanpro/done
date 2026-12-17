@@ -100,14 +100,14 @@ export function VoiceButton({ voices, cast, voice, onNarration, onCast }: {
         className={cn('flex items-center gap-1 rounded-md border px-2 py-1 text-[12px]', open ? 'border-stone-800 bg-stone-800 text-white' : 'border-stone-300 bg-white text-stone-700')}
       >
         <Volume2 className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">声</span>
+        <span>声</span>
         {cast.length > 0 && (
           <span className="flex -space-x-0.5">{cast.slice(0, 4).map(c => <span key={c.name} className={cn('h-2 w-2 rounded-full ring-1 ring-white', castColor(names, c.name).dot)} />)}</span>
         )}
         <ChevronDown className="h-3 w-3 opacity-60" />
       </button>
       {open && (
-        <div data-testid="voice-panel" className="fixed inset-x-3 top-12 z-50 rounded-lg border border-stone-200 bg-white p-3 text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-[19rem]">
+        <div data-testid="voice-panel" className="fixed inset-x-3 top-full z-50 mt-1 rounded-lg border border-stone-200 bg-white p-3 text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-[19rem]">
           {cast.length > 0 && (
             <>
               <div className="mb-1.5 text-[12px] font-semibold text-stone-500">登場人物の声</div>
@@ -167,7 +167,7 @@ export function InsertButton({ names, disabled, imageBusy, onSpeaker, onImage }:
         <span className="hidden sm:inline">入れる</span>
       </button>
       {open && (
-        <div data-testid="insert-menu" className="fixed inset-x-3 top-12 z-50 rounded-lg border border-stone-200 bg-white p-1.5 text-[13px] text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-60">
+        <div data-testid="insert-menu" className="fixed inset-x-3 top-full z-50 mt-1 rounded-lg border border-stone-200 bg-white p-1.5 text-[13px] text-stone-800 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-60">
           <div className="px-2 pb-1 pt-1 text-[11.5px] font-semibold text-stone-500">登場人物の札（読み上げない）</div>
           {names.map(n => (
             <button

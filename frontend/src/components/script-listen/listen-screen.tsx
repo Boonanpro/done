@@ -2046,9 +2046,12 @@ export function ListenScreen({ docId }: { docId: string }) {
         style={!screenWide && barHidden ? { marginTop: -barH } : undefined}
         className={cn('relative z-40 shrink-0 border-b border-stone-200 bg-white/90 px-3 py-2 backdrop-blur transition-[margin-top] duration-200 sm:px-6', !screenWide && barHidden && 'pointer-events-none')}
       >
-        <div className="mx-auto flex max-w-6xl items-center gap-2">
-          <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
-          <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">{doc.title}</div>
+        {/* phones: the title gets its own line and the buttons wrap below it, so none is pushed off the right edge (12/17 the 声 button could not be reached) */}
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 sm:flex-nowrap">
+          <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
+            <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
+            <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">{doc.title}</div>
+          </div>
           <div role="radiogroup" aria-label="書き方" className="flex shrink-0 overflow-hidden rounded-md border border-stone-300 text-[12px]">
             {([['edit', '編集', Pencil], ['suggest', '提案', PenLine]] as const).map(([m, label, Icon]) => (
               <button
