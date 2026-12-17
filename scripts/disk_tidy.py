@@ -83,7 +83,15 @@ IGNORED_OK = re.compile(r'^(frontend/node_modules|frontend/\.next|mobile/node_mo
                         r'.*\.pyc|frontend/next-env\.d\.ts|\.claude/settings\.local\.json|mobile/\.expo|'
                         # 2026-12-09: 作り直せる物だけが残って直し終わった作業場所が20個・48GB残っていた。
                         # mobile/android は expo prebuild が毎回作る（署名の debug.keystore もどこでも同じ型の物）。
-                        r'mobile/android(/|$)|app/static/vendor(/|$)|logs(/|$)|[^/]*\.log(\.\d+)?$)')
+                        r'mobile/android(/|$)|app/static/vendor(/|$)|logs(/|$)|[^/]*\.log(\.\d+)?$|'
+                        # 2026-12-18: main に入った作業場所が npm の控えと試しのエミュレータの控えだけで7GB残っていた。
+                        r'\.cache-npm(/|$)|\.test-avd(/|$))')
+
+# 2026-12-18: 止めずに書き続ける記録（gateway.log 1.3GB・frontend-dev-3001.log 0.9GB）が数日で2GB以上になっていた。
+# 大きくなった物は最後の LOG_KEEP_BYTES だけ残してその場で縮める（書いているプロセスは止めない）。
+LOG_TRIM_OVER = 300_000_000
+LOG_KEEP_BYTES = 30_000_000
+LOG_GLOBS = ('.dan/generations/*.log', 'done/*.log', 'done/logs/*.log', '.dan/logs/*.log')
 
 DEFAULT_CLIENTS = {
     '_読み方': 'dan-workspace の中のフォルダ → NAS の personal_folder/案件/<名前>/。ここに無いフォルダの元映像・納品物はNASへ写さず、Macの物も消さない。',
@@ -372,7 +380,8 @@ def plan_worktrees(plan: Plan, opened: set[str]):
         if idle < WORKTREE_IDLE:
             plan.keep('worktrees', p, '2日以内に手が入っている'); continue
         status = git(p, 'status', '--porcelain', '--ignored').stdout.splitlines()
-        dirty = [l for l in status if not l.startswith('!!')]
+        dirty = [l for l in status if not l.startswith('!!')
+                 and not (l.startswith('??') and IGNORED_OK.match(l[3:].strip().strip('"')))]
         if dirty and not stale:
             plan.keep('worktrees', p, '書きかけ（保存していない変更）がある'); continue
         if dirty:
@@ -658,6 +667,7 @@ def log(msg: str):
 
 
 def ledger_write(rec: dict):
+    DATA.mkdir(parents=True, exist_ok=True)
     with open(DATA / 'ledger.jsonl', 'a', encoding='utf-8') as f:
         f.write(json.dumps(dict(t=now(), **rec), ensure_ascii=False) + '\n')
 
@@ -688,6 +698,29 @@ def load_clients() -> dict:
         return dict(DEFAULT_CLIENTS)
 
 
+def plan_logs(plan: Plan, home: Path | None = None):
+    home = home or Path.home()
+    for pat in LOG_GLOBS:
+        for p in sorted(home.glob(pat)):
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            if p.is_file() and size > LOG_TRIM_OVER:
+                plan.add('logs', p, '大きくなりすぎた記録（最後の部分だけ残す）', bytes_=size - LOG_KEEP_BYTES)
+
+
+def trim_log(p: Path, keep: int | None = None):
+    keep = LOG_KEEP_BYTES if keep is None else keep
+    with open(p, 'rb') as f:
+        f.seek(max(0, p.stat().st_size - keep))
+        tail = f.read()
+    with open(p, 'r+b') as f:
+        f.seek(0)
+        f.write(tail)
+        f.truncate(len(tail))
+
+
 def make_plan() -> Plan:
     plan = Plan()
     opened = open_paths()
@@ -695,6 +728,7 @@ def make_plan() -> Plan:
     plan_releases(plan, opened)
     plan_worktrees(plan, opened)
     plan_browser_caches(plan)
+    plan_logs(plan)
     plan_export_parts(plan, opened)
     plan_media(plan, opened, prot, load_clients(), ledger_archived())
     return plan
@@ -742,7 +776,9 @@ def execute(plan: Plan) -> dict:
                 continue
             if not p.exists():
                 continue
-            if it['kind'] in ('releases', 'worktrees'):
+            if it['kind'] == 'logs':
+                trim_log(p); ok = True
+            elif it['kind'] in ('releases', 'worktrees'):
                 ok = (not it.get('save_branch') or _save_leftovers(p)) and _remove_worktree(p)
             elif it['kind'] == 'archived-local':
                 nas = nas or nas_root()
@@ -776,7 +812,7 @@ def summary(plan: Plan) -> str:
         n, b = by.get(k, (0, 0))
         by[k] = (n + 1, b + it['bytes'])
     names = {'releases': '古い版の控え', 'worktrees': '直し終わった作業場所', 'versions': '動画の古い版', 'scratch': '書き出しの途中の物',
-             'archive': 'NASへ写す元映像・納品物', 'archived-local': 'NASに写し済みで消すMacの物', 'browser-cache': 'ブラウザの控え'}
+             'archive': 'NASへ写す元映像・納品物', 'archived-local': 'NASに写し済みで消すMacの物', 'browser-cache': 'ブラウザの控え', 'logs': '大きくなった記録'}
     return ' / '.join(f'{names.get(k, k)} {n}件 {b / GB:.1f}GB' for k, (n, b) in by.items()) or '片付ける物はありません'
 
 
