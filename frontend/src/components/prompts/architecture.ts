@@ -90,7 +90,7 @@ export const NODES: ArchNode[] = [
     prompts: ['workspace/user', 'workspace/soul', 'workspace/rules', 'code/command-center', 'chat/continue-work'], skills: true,
     line: 'チャットで話し、道具を使って作業する。モデルは部屋ごとに決まる。USER・SOUL・RULES は毎回読む。Done の部屋だけ部屋の役目の文も読む。' },
   { id: 'voice', name: '通話のダン', model: 'GPT-Live（OpenAI）', icon: 'voice', x: 1340, y: 560, w: 210,
-    prompts: ['call/persona', 'call/flow', 'call/show-editor', 'call/policies', 'call/editor-place', 'call/router-job-started', 'call/sketch'],
+    prompts: ['call/persona', 'call/flow', 'call/show-editor', 'call/policies', 'call/editor-place', 'call/sketch'],
     line: '声で受け答えする。自分で答えられない頼みは、裏に任せる。' },
   { id: 'editor', name: 'エディターのダンと制作', model: '部屋のモデル（チャットと同じ）', icon: 'editor', x: 1340, y: 240, w: 210, same: 'chat', skills: true, video: true, prompts: ['work/editor-handoff', 'work/editor-clip-comment'],
     line: '作品ごとの隠れた部屋の、ふつうのチャット。チャットのダンと同じ決まりで動き、その作品のタイムラインの道具が足される。' },
