@@ -381,7 +381,18 @@ async def main(base, scenario_path, out_dir, keep_room=False, log_path=None):
                     await asyncio.sleep(.25)
                 return now() - last
 
-            await say(scenario['opening'])
+            async def type_in(text):
+                """Typed into the call instead of said (the call's text field, /stage/<room>/typed; scenario "typed_opening")."""
+                at = round((await page.evaluate('performance.now()') - t0) / 1000, 2)
+                answer = await page.request.post(f"{base}/api/v1/voicelog/stage/{run['room_id']}/typed",
+                                                 headers={'Authorization': f'Bearer {token}'}, data={'text': text})
+                turns.append({'role': 'owner', 'start': at, 'end': at, 'text': text, 'typed': True,
+                              'delivered': answer.ok and (await answer.json()).get('delivered')})
+
+            if scenario.get('typed_opening'):
+                await type_in(scenario['opening'])
+            else:
+                await say(scenario['opening'])
             limit = FIRST_WORDS_S
             while now() < scenario.get('max_seconds', 240):
                 quiet = await wait_for_dan(limit)

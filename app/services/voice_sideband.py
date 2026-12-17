@@ -660,6 +660,16 @@ async def chat_feed(send, room_id, dialogue, record):
                 await say(send, 'touch', '本人が通話の画面で押したもの（「これの話」という指し示し）: ' + text, record)
                 record('touch_in_call', chars=len(text))
                 continue
+            if item['kind'] == 'typed':
+                # typed into the call instead of said (2026-12-17): the owner's own words, as written. Given the way a
+                # whisper the server heard is (voice_whisper): what he said now, then commentary, after which Dan speaks.
+                from app.services.voice_whisper import as_heard
+                dialogue.add('user', text + chr(10))
+                await send({'type': 'session.instructions.append', 'event_id': f'dan-typed-{time.time_ns()}', 'delegation_id': None,
+                            'content': as_heard(text)})
+                await say(send, 'heard', f'本人：「{text}」', record)
+                record('typed_in_call', chars=len(text))
+                continue
             dialogue.add('user', '（チャットに送った）' + text + chr(10))   # the whole of it, addresses too, is in the call's transcript the work reads
             await say(send, 'chat', 'チャットに送ってきたもの: ' + text, record)
             record('chat_in_call', chars=len(text))
