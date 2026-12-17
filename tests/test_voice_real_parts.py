@@ -56,3 +56,24 @@ def test_a_lookup_is_told_to_show_the_real_thing():
     assert '```openui-lang' in text and '- Map(' in text and '- Quote(' in text and 'page_clip' in text
     assert '{parts}' not in text
     assert 'page_clip' in L.direct_names()
+
+
+@pytest.mark.asyncio
+async def test_words_typed_into_the_call_are_judged_like_words_said(calls):
+    """Typed into the call (12/17): the owner's words, and the ear judges them at once as it judges speech."""
+    voice_calls.begin('room-1', 'sess-1')
+    sent, d = [], S.Dialogue()
+    judged = []
+    class Ear:
+        def heard(self, dialogue): judged.append(dialogue.turns[-1]['text'])
+    d.prefetch = Ear()
+    async def send(event): sent.append(event)
+    feed = asyncio.create_task(S.chat_feed(send, 'room-1', d, lambda *a, **k: None))
+    try:
+        voice_calls.deliver('room-1', '尼崎駅の近くの焼肉屋を探して', kind='typed')
+        await asyncio.sleep(.8)
+    finally:
+        feed.cancel()
+    assert [t['text'].strip() for t in d.recent() if t['role'] == 'user'] == ['尼崎駅の近くの焼肉屋を探して']
+    assert [w.strip() for w in judged] == ['尼崎駅の近くの焼肉屋を探して']
+    assert any('尼崎駅の近くの焼肉屋を探して' in str(e.get('content') or '') for e in sent)

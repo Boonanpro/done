@@ -665,6 +665,11 @@ async def chat_feed(send, room_id, dialogue, record):
                 # whisper the server heard is (voice_whisper): what he said now, then commentary, after which Dan speaks.
                 from app.services.voice_whisper import as_heard
                 dialogue.add('user', text + chr(10))
+                # the ear judges it as it judges what was said, so a typed request starts its work as soon (run2 of 12/17: it
+                # waited ~10 s for Dan's promise, the router's last catch, because no judgement of the words existed)
+                if dialogue.prefetch is not None:
+                    try: dialogue.prefetch.heard(dialogue)
+                    except Exception as exc: record('prefetch_failed', error_type=type(exc).__name__)
                 await send({'type': 'session.instructions.append', 'event_id': f'dan-typed-{time.time_ns()}', 'delegation_id': None,
                             'content': as_heard(text)})
                 await say(send, 'heard', f'本人：「{text}」', record)
