@@ -73,11 +73,15 @@ def instructions():
     return persona() + chr(10) + policies()
 
 
+MD_LINK = re.compile(r'\[([^\]\n]+)\]\((?:https?://|/)[^)\s]*\)')
+
+
 def plain_text(text):
     """A chat report read as a fact: no headings, bullets, tables or emphasis marks."""
     lines = []
     for line in (text or '').splitlines():
         line = re.sub(r'^\s*(?:#+|[-*・]|\d+[.)]|>)\s*', '', line)
+        line = MD_LINK.sub(r'\1', line)   # 「[そこから徒歩9分](https://…)」 left its brackets in what was given (12/17)
         line = line.replace('**', '').replace('`', '').strip(' |')
         if line and not re.fullmatch(r'[-|:\s]+', line):
             lines.append(line.replace('|', '、'))
@@ -85,13 +89,16 @@ def plain_text(text):
 
 
 def job_said(kind, title, text):
-    """What the call is given when a job of the room says something: (voice_say kind, the fact in a sentence or two).
-    The full report is not given (a long one was given as silent material and came out as it was); the speech model
-    reads it when it wants it (voice_router 'status'). The job is named by its own title; one not named yet is not named
-    (「作業「はい、押したよ」」 was the owner's reply used as a name, 11/7)."""
-    body = plain_text(text)
+    """What the call is given when a job of the room says something: (voice_say kind, the report as plain sentences).
+    The whole report goes on the spoken side; voice_say keeps it within its kind's length. Cut to its first two sentences
+    (until 12/17), 「片道6,480円で予約していいですか？」 was dropped from both results that asked it, and the walk from the
+    station was left with the work, so 「さっきの最寄り駅なんだっけ」 went back to the work (the owner's 20:38 call). It is
+    not given on the silent side: what is given there comes out as it is anyway (a long report did, 11/3), and the work
+    of a call writes its report short (call/call-job-note). The job is named by its own title; one not named yet is not
+    named (「作業「はい、押したよ」」 was the owner's reply used as a name, 11/7)."""
+    # a line that is only a link is for the chat (「[スマートEXで予約を確認](https://smart-ex.jp/)」)
+    body = plain_text(chr(10).join(l for l in str(text or '').splitlines() if not MD_LINK.fullmatch(l.strip(' -*・'))))
     named = f'「{title}」' if title else '頼まれた作業'
     head = {'result': f'「{title}」の結果。' if title else '作業結果。', 'error': f'{named}で問題が起きた。',
             'confirmation': f'{named}から確認したいことがある。'}[kind]
-    first = ''.join(re.split(r'(?<=[。！？!?])', body.replace(chr(10), ' '), maxsplit=2)[:2])
-    return {'result': 'result', 'error': 'problem', 'confirmation': 'question'}[kind], head + first[:COMMENTARY_CHARS - len(head)]
+    return {'result': 'result', 'error': 'problem', 'confirmation': 'question'}[kind], head + ' '.join(body.splitlines())

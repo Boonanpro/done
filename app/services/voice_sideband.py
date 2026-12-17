@@ -546,6 +546,7 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
                     from app.services.voice_say import say
                     kind, said_now = voice_plain.job_said(e['kind'], spoken_title(job), e['text'])
                     said_now = await say(send, kind, said_now, record)
+                    pacer.told()   # an update right after it was strung onto it (12/17 20:51)
                     record('job_spoken', job_id=job['id'][:8], kind=e['kind'], chars=len(said_now), plain=True)
                     continue
                 material = {'result': '作業「%s」の結果:\n%s', 'error': '作業「%s」で起きた問題:\n%s',
