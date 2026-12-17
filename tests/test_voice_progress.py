@@ -40,18 +40,54 @@ def test_facts_wait_for_the_first_seconds_and_come_together_one_update_at_a_time
     assert p.due(job) == ''
 
 
-def test_with_no_new_fact_nothing_is_said_not_the_site_nor_that_it_still_goes():
-    # 12/17 20:38: 「今は「スマートEX」を見ている。まだ答えは出ていない。」 five times came out as 「待っててね、ごめんね」
+def test_where_the_work_is_is_told_once_a_site_with_nothing_about_the_answer_not_being_there():
+    # 12/17 20:38: 「今は「スマートEX」を見ている。まだ答えは出ていない。」 five times (Google Maps and スマートEX in turn)
+    # came out as 「待っててね、ごめんね」. The owner (21:33): the site is worth telling, do not drop it.
     clock = [0.0]
     p = pacer(clock)
-    page = {'text': 'URL: https://smart-ex.jp/\nタイトル: スマートEX'}
-    job = running([mark(1, '【途中】スマートEXで同じ便の予約がないかと、13号車3番C席の隣と後ろの空きを確認します。'),
-                   mark(2, '【途中】今は13号車3番C席を6480円で購入し、乗車用のモバイルSuicaを確認している。')],
-                  last_observation=page)
+    smart = {'text': 'URL: https://smart-ex.jp/\nタイトル: スマートEX'}
+    maps = {'text': 'URL: https://www.google.com/maps/place/x\nタイトル: Google マップ'}
+    job = running([mark(1, '【途中】スマートEXで同じ便の予約がないかと、13号車3番C席の隣と後ろの空きを確認します。')],
+                  last_observation=smart)
     p.observe(job, job['events'])
-    for _ in range(10):
+    clock[0] = vp.QUIET_S - 1
+    assert p.due(job) == ''   # not yet quiet: Dan has just acknowledged it
+    clock[0] = vp.QUIET_S
+    told = p.due(job)
+    assert told == '途中経過（美容院の予約）: 今は「スマートEX」（smart-ex.jp）を見ている。'
+    assert 'まだ' not in told
+    said = [told]
+    for page in (maps, smart, maps, smart, smart):
+        job['last_observation'] = page
         clock[0] += 30
-        assert p.due(job) == ''
+        said.append(p.due(job))
+    said = [t for t in said if t]
+    assert len(said) == 2 and 'Google マップ' in said[1]   # each site once, however often the work goes back
+    for _ in range(5):
+        clock[0] += 60
+        assert p.due(job) == ''   # nothing new: no 「まだ続けている」
+
+
+def test_what_the_work_says_it_does_is_told_once_and_a_fact_comes_first():
+    clock = [0.0]
+    p = pacer(clock)
+    doing = {'seq': 2, 'kind': 'tool', 'text': 'progress', 'activity': '空席の画面で13号車を選んでいます'}
+    job = running([doing])
+    p.observe(job, job['events'])
+    clock[0] = vp.QUIET_S
+    assert p.due(job) == '途中経過（美容院の予約）: 今は空席の画面で13号車を選んでいる。'
+    clock[0] += 40
+    assert p.due(job) == ''
+    job['events'].append(mark(3, '【途中】13号車3番C席の隣は空いていた'))
+    job['last_observation'] = {'text': 'URL: https://smart-ex.jp/'}
+    p.observe(job, job['events'])
+    clock[0] += vp.GAP_S
+    assert p.due(job).endswith('13号車3番C席の隣は空いていた。')   # a fact, not the site
+
+
+def test_dans_own_screens_are_not_a_site():
+    assert vp.site_of({'last_observation': {'text': 'URL: https://dan.paina.info/preview/x'}}) == ('', '')
+    assert vp.site_of({'last_observation': {'text': 'URL: http://localhost:3000/'}}) == ('', '')
 
 
 def test_what_the_work_will_do_next_is_said_only_with_what_it_found():

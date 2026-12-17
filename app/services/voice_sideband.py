@@ -14,6 +14,7 @@ Only metadata is logged (event types, sizes, timing): no audio, no words.
 """
 import asyncio
 from collections import deque
+import contextlib
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 URL = 'wss://api.openai.com/v1/live/sessions/{session_id}/attach'
 MAX_SECONDS = 3 * 3600
+REATTACH_PAUSES = (0.5, 2.0, 5.0)   # a broken line to a call that goes on is attached again (_run.reattach)
 OWNER_QUIET_S = 1.0     # no word of the owner for this long: he has stopped speaking (voice_say holds until then)
 CHUNK = 300             # an append is limited to 500 tokens; Japanese runs at about a token a character
 _tasks = {}
@@ -874,15 +876,48 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
     dialogue.session_id = session_id
     if own and room_id:
         await asyncio.to_thread(dialogue.set_focus, room_id)
+    def connect():
+        return websockets.connect(URL.format(session_id=session_id), additional_headers={'Authorization': 'Bearer '+api_key},
+                                  max_size=8*1024*1024, open_timeout=10)
     try:
-        transport = connection if connection is not None else websockets.connect(
-            URL.format(session_id=session_id), additional_headers={'Authorization': 'Bearer '+api_key},
-            max_size=8*1024*1024, open_timeout=10)
-        async with transport as socket:
+        transport = connection if connection is not None else connect()
+        async with contextlib.AsyncExitStack() as held:
+            socket = await held.enter_async_context(transport)
             record('sideband_attached', elapsed_ms=round((time.monotonic()-started)*1000), own=bool(own))
             lock = asyncio.Lock()
+
+            async def reattach(exc):
+                """The line to the call broke while the call goes on (12/17 21:10, a test call: 「keepalive ping timeout」
+                at 73 s; the call went on for five more minutes, the work's result never reached Dan, and all he could
+                say was 「ごめんね、まだ待っててね」). The same call is attached again; what was said or given meanwhile
+                waits on the lock and goes to the new line. True when attached."""
+                nonlocal socket
+                if connection is not None or session_id in ENDING or isinstance(exc, websockets.ConnectionClosedOK):
+                    return False
+                async with lock:
+                    for attempt, pause in enumerate(REATTACH_PAUSES, 1):
+                        await asyncio.sleep(pause)
+                        try:
+                            socket = await held.enter_async_context(connect())
+                        except Exception as failed:
+                            record('sideband_reattach_failed', attempt=attempt, error_type=type(failed).__name__, detail=str(failed)[:160])
+                            continue
+                        record('sideband_reattached', attempt=attempt, after_s=round(time.monotonic()-started),
+                               why=str(exc)[:160])
+                        return True
+                return False
             async def send(event):
-                async with lock: await socket.send(json.dumps(event, ensure_ascii=False))
+                line = socket
+                try:
+                    async with lock: await socket.send(json.dumps(event, ensure_ascii=False))
+                except websockets.ConnectionClosed:
+                    # the line broke under this send: it goes on the line attached again (reattach), if one comes soon
+                    if connection is not None or session_id in ENDING: raise
+                    waited = time.monotonic()
+                    while socket is line and time.monotonic() - waited < sum(REATTACH_PAUSES) + 25:
+                        await asyncio.sleep(.2)
+                    if socket is line: raise
+                    async with lock: await socket.send(json.dumps(event, ensure_ascii=False))
                 if event.get('type') in GIVEN_TYPES:   # every text the speech model is given, with where it came from
                     given(record, event, sys._getframe(1).f_code.co_name)
             # the owner's words are still arriving: voice_say holds what it gives until he has been quiet OWNER_QUIET_S
@@ -983,6 +1018,9 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             while time.monotonic()-started < MAX_SECONDS:
                 try: event = json.loads(await socket.recv())
                 except (TypeError, ValueError): continue
+                except websockets.ConnectionClosed as exc:
+                    if await reattach(exc): continue
+                    raise
                 kind = str(event.get('type') or '')
                 counts[kind] = counts.get(kind, 0)+1
                 if kind == 'session.delegation.created':
