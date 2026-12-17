@@ -148,7 +148,7 @@ async def test_words_the_ear_heard_as_work_are_handed_when_dan_hands_nothing():
 
 @pytest.mark.asyncio
 async def test_nothing_is_handed_when_it_was_not_work_or_was_handed_or_he_is_still_talking():
-    cases = [dict(route='status'), dict(route='other'), dict(probability=.3), dict(at=time.monotonic() - 300)]
+    cases = [dict(route='status'), dict(route='none'), dict(probability=.3), dict(at=time.monotonic() - 300)]
     for kw in cases:
         d = Dialogue()
         for role, text in HEARD_CALL:
@@ -168,4 +168,19 @@ async def test_nothing_is_handed_when_it_was_not_work_or_was_handed_or_he_is_sti
     d.delegated_at = d.heard_at + .1   # Dan handed it
     heard(d)
     assert not r.unrouted_request()
+    await r.close()
+
+
+@pytest.mark.asyncio
+async def test_a_typed_request_the_ear_heard_as_work_is_handed_without_waiting():
+    """Typed into the call, the words are whole: handed at once, though he typed them just now and Dan is still talking."""
+    d = Dialogue()
+    for role, text in HEARD_CALL:
+        d.add(role, text)
+    r, _, _ = router(d, quiet=.2)
+    r.spoke['dan_words'] = time.monotonic()
+    heard(d)
+    assert not r.unrouted_request()   # said, not typed: he may go on, and Dan is talking
+    d.typed_at = d.heard_at
+    assert r.unrouted_request()
     await r.close()
