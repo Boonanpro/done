@@ -203,6 +203,13 @@ async def test_plain_call_is_given_the_result_as_a_fact_and_says_it_itself(monke
         said = sent[0]['content']
         assert said.startswith('作業結果。') and 'のぞみ2号は14320円で空席あり' in said   # a job not named yet is not named
         assert not any(w in said for w in ('伝える', 'ください', '##', '- '))
+        # the whole short report, its question too (12/17 20:45: cut to two sentences, 「予約していい？」 was dropped)
+        jobs.append({'id': 'job-3', 'task': '新幹線', 'state': 'completed', 'seq': 1, 'created_at': '2026-09-22T03:01:30+00:00',
+                     'events': [{'seq': 1, 'kind': 'result', 'text': '最寄りは川名駅だよ。のぞみ400号なら、[御器所で乗り換えて川名駅に14:46着](https://www.google.com/maps/dir/?api=1)、'
+                                 '[そこから徒歩9分](https://www.homes.co.jp/x/)で14:55ごろに着くよ。\n\n明日の行きの窓側、6,480円で予約していい？\n\n[スマートEXで見る](https://smart-ex.jp/)'}]})
+        await asyncio.sleep(.05)
+        said = sent.pop()['content']
+        assert '徒歩9分' in said and said.endswith('6480円で予約していい？') and '[' not in said and 'http' not in said
         jobs.append({'id': 'job-2', 'task': '資料を作って', 'title': '提案資料づくり', 'state': 'completed', 'seq': 1, 'created_at': '2026-09-22T03:02:00+00:00',
                      'events': [{'seq': 1, 'kind': 'result', 'text': '資料を作りました。' + 'くわしい説明。' * 120}]})
         await asyncio.sleep(.05)

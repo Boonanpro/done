@@ -73,6 +73,7 @@ def speakable(kind, text):
     from app.services.voice_lookup import unspoken_urls
     from app.services.voice_lookup import URL_TEXT
     text = ' '.join(str(text or '').split())
+    text = re.sub(r'\[([^\]]+)\]\((?:https?://|/)[^)\s]*\)', r'\1', text)   # 「[25番線発](https://…)」 left its brackets (12/17)
     if kind == 'chat':   # what the owner sent: Dan knows a link came and from where, and does not read it out
         text = URL_TEXT.sub(lambda m: f'（{site_of(m.group(0))}のリンク）', text)
     text = unspoken_urls(text)

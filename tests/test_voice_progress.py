@@ -40,31 +40,42 @@ def test_facts_wait_for_the_first_seconds_and_come_together_one_update_at_a_time
     assert p.due(job) == ''
 
 
-def test_a_quiet_job_is_told_by_the_site_its_browser_moved_to_then_that_it_still_goes():
+def test_with_no_new_fact_nothing_is_said_not_the_site_nor_that_it_still_goes():
+    # 12/17 20:38: 「今は「スマートEX」を見ている。まだ答えは出ていない。」 five times came out as 「待っててね、ごめんね」
     clock = [0.0]
     p = pacer(clock)
-    page = {'text': 'URL: https://beauty.hotpepper.jp/slnH000123/\nタイトル: SHUN 予約'}
-    job = running(last_observation=page)
-    p.observe(job, [])
-    clock[0] = vp.QUIET_S
-    assert p.due(job) == '途中経過（美容院の予約）: 今は「SHUN 予約」（beauty.hotpepper.jp）を見ている。まだ答えは出ていない。'
-    clock[0] += vp.QUIET_S
-    assert p.due(job) == ''   # the same site is not news
-    clock[0] += vp.STILL_S
-    assert p.due(job).startswith('途中経過（美容院の予約）: まだ続けている。')
-    clock[0] += vp.STILL_S
-    assert p.due(job)
-    clock[0] += vp.STILL_S
-    assert p.due(job) == ''   # said twice is enough
+    page = {'text': 'URL: https://smart-ex.jp/\nタイトル: スマートEX'}
+    job = running([mark(1, '【途中】スマートEXで同じ便の予約がないかと、13号車3番C席の隣と後ろの空きを確認します。'),
+                   mark(2, '【途中】今は13号車3番C席を6480円で購入し、乗車用のモバイルSuicaを確認している。')],
+                  last_observation=page)
+    p.observe(job, job['events'])
+    for _ in range(10):
+        clock[0] += 30
+        assert p.due(job) == ''
+
+
+def test_what_the_work_will_do_next_is_said_only_with_what_it_found():
+    assert vp.fact_of('【途中】今は新幹線の空席と撮影場所までの経路を確認している。') == ''
+    assert vp.fact_of('【途中】スマートEXで6480円の予約が完了しました。予約一覧でモバイルSuicaを確認します。')
+    assert vp.fact_of('【途中】同じ便の予約はなく、3番B席と2番C席はどちらも空いていました。')
+
+
+def test_a_result_given_holds_the_next_update():
+    # 12/17 20:51: a result and an update in the same second were said as one long 「ごめんね、待っててね」
+    clock = [100.0]
+    p = pacer(clock)
+    job = running([mark(1, '【途中】13号車3番C席の隣と真後ろは空いていた')])
+    p.observe(job, job['events'])
+    clock[0] += vp.FIRST_S
+    p.told()
+    assert p.due(job) == ''
+    clock[0] += vp.GAP_S
+    assert '13号車3番C席' in p.due(job)
 
 
 def test_dans_own_pages_finished_work_and_what_was_marked_before_the_call_are_not_news():
     clock = [100.0]
     p = pacer(clock)
-    own = running(last_observation={'text': 'URL: http://localhost:3000/chat\nタイトル: Dan'})
-    p.observe(own, [])
-    clock[0] += vp.QUIET_S
-    assert p.due(own) == ''
     old = running([mark(1, '【途中】昨日の分は満席')], id='old')
     p.observe(old, old['events'], catch_up=True)
     clock[0] += vp.GAP_S
