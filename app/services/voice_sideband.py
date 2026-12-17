@@ -468,7 +468,12 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
     seen = {}
     result_arrivals = {}
     displayed_cards = {}
+    from app.services import voice_progress
+    pacer = voice_progress.Pacer(spoken_title)
+    jobs = []
     while True:
+        if routed and session_id not in ENDING:
+            await tell_notes(send, pacer, jobs, dialogue, record)
         await asyncio.sleep(FEED_SECONDS)
         try: jobs = await asyncio.to_thread(list_owned, user_id, room_id, connected_at)
         except Exception: continue
@@ -488,6 +493,8 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
             events = job.get('events') or []
             previous = seen.get(job['id'])
             old = job.get('created_at', '') < connected_at
+            if routed:   # what a job marked before the call is not news
+                pacer.observe(job, events, catch_up=previous is None and old)
             if previous is None and old and job['state'] in TERMINAL:
                 seen[job['id']] = job.get('seq', 0)
                 continue   # finished before the call: not news
@@ -506,7 +513,6 @@ async def job_feed(send, user_id, room_id, record, connected_at, session_id='', 
             if routed and session_id not in ENDING:
                 if dialogue is not None and time.monotonic() < getattr(dialogue, 'routing_until', 0):
                     continue   # a delegation is being answered: anything given now would cancel its acknowledgement
-                await tell_notes(send, job, fresh, record)
             said = [e for e in fresh if e.get('kind') in SPOKEN]
             # Do not inject a completed task into a new request while its words
             # or backend decision are still arriving. Keep the event unread so
@@ -572,19 +578,20 @@ def spoken_title(job):
     return voice_router.spoken_title(job)
 
 
-async def tell_notes(send, job, fresh, record):
-    """What a job of the call marked for the owner on the way (【途中】, voice_router.CALL_JOB_NOTE) is given to be said.
-    The job's steps are not given: given silently with the clock, they came out in unrelated replies (11/6 21:34,
-    11/7 12:25 three times). The speech model reads them when it wants them (voice_router 'status')."""
-    from app.services.voice_say import say
-    title = spoken_title(job)
-    for e in fresh:
-        text = str(e.get('text') or '').strip()
-        if e.get('kind') == 'progress' and text.startswith(FINDING):
-            fact = text[len(FINDING):].strip().splitlines()[0] if text[len(FINDING):].strip() else ''
-            if fact:
-                await say(send, 'note', (f'{title}: ' if title else '') + fact, record)
-                record('job_finding_spoken', job_id=job['id'][:8], chars=len(fact))
+async def tell_notes(send, pacer, jobs, dialogue, record):
+    """How the call's work goes, told without being asked when the conversation is quiet (voice_progress): one update at
+    a time, as facts the speech model says in its own words. Named as before: the call's map reads who gave a text by
+    this name (dev-lead call-scene, flow-build)."""
+    from app.services import voice_progress
+    if not voice_progress.calm(dialogue):
+        return
+    for job in jobs:
+        text = pacer.due(job)
+        if text:
+            from app.services.voice_say import say
+            said = await say(send, 'note', text, record)
+            record('job_finding_spoken', job_id=job['id'][:8], chars=len(said))
+            return
 
 
 def step_words(event, placed):

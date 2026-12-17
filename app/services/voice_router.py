@@ -801,16 +801,22 @@ class Router:
 
     async def reply(self, delegation_id, created, text, spoken=True):
         """The answer to this delegation, through the call's one entry (voice_say). An answer (spoken) is the one thing
-        said. A notice of work begun (not spoken) is a state, not a line: it is given silently, and only after the API
-        has asked Dan for his own acknowledgement (ACK_DELAY_MS). Given earlier it was the one thing said, so Dan
-        said the notice itself, the same sentence every time (2026-11-22, the owner: 毎回テンプレートのように言ってくる)."""
+        said. A notice of work begun (not spoken) is only recorded: given before the acknowledgement it was the one thing
+        said, the same sentence every time (2026-11-22, the owner: 毎回テンプレートのように言ってくる); given silently after
+        it, it was still read out (2026-12-17)."""
         from app.services.voice_say import say
         target = None if delegation_id.startswith('auto-') else delegation_id   # started by a promise: no delegation to answer
         if target is None and not str(text or '').strip(): return
         if not spoken:
-            early = ACK_DELAY_MS / 1000 + .05 - (time.monotonic() - created)
-            if early > 0: await asyncio.sleep(early)
-        said = await say(self.send, 'answer' if spoken else 'started', text, None, target, quiet=not spoken)
+            # A notice of work begun is not given at all (2026-12-17, the owner: 「今の条件を作業に伝えた」「作業中。結果は
+            # チャットに届く」は要らない。本当なら自然な相槌をすればいい). Given silently it was still said (thinking comes
+            # out, FLINTERS 2026-09-15), and it took the place of Dan's own acknowledgement. With nothing given, the API asks
+            # GPT-Live for its own words after ACK_DELAY_MS (live-delegation: no answer is required of a client delegation).
+            # How the work goes is told by voice_progress as it goes.
+            self.record('route_answered', delegation_id=delegation_id[:40], spoken=False, chars=0, withheld=len(str(text or '')),
+                        after_ms=round((time.monotonic() - created) * 1000))
+            return
+        said = await say(self.send, 'answer', text, None, target)
         self.record('route_answered', delegation_id=delegation_id[:40], spoken=spoken, chars=len(said),
                     after_ms=round((time.monotonic() - created) * 1000))
 
@@ -932,7 +938,7 @@ class Router:
         job_id = (out.get('receipt') or {}).get('id')
         if job_id: self.jobs[job_id] = label
         self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id, text=words[:600])
-        await self.reply(delegation_id, created, prompt_store.fill('call/router-job-started', label=label), spoken=False)
+        await self.reply(delegation_id, created, '', spoken=False)   # Dan acknowledges it in his own words (call/router-job-started is no longer given, 12/17)
 
     async def stop(self, route, delegation_id, created):
         _, kind, work_id = route.split(':', 2)

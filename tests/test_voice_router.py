@@ -113,10 +113,9 @@ async def test_site_work_goes_to_chat_dan_with_the_calls_transcript(monkeypatch)
     head, transcript = params['task'].split(voice_router.TRANSCRIPT, 1)
     assert 'しゅんさんとみひろさんなんですけど' in head and '六日までに' in head   # the request said over two turns
     assert '本人: しゅんさんとみひろさんなんですけど' in transcript and '【途中】' in transcript
-    # a state, given silently after Dan's own acknowledgement, with the name of the work (2026-11-22)
-    assert sent[-1]['type'] == 'session.thinking.append' and sent[-1]['delegation_id'] == 'del_2'
-    assert time.monotonic() - created >= voice_router.ACK_DELAY_MS / 1000
-    assert '{label}' not in sent[-1]['content']
+    # nothing is given: Dan acknowledges it in his own words (2026-12-17, the owner: 「作業中。結果はチャットに届く」は要らない)
+    assert not [e for e in sent if e.get('delegation_id') == 'del_2']
+    assert [f['spoken'] for p, f in log if p == 'route_answered'] == [False]
     assert r.jobs == {'job-1': voice_router.label_of('しゅんさんとみひろさんなんですけど六日までに両方空いてる時間を、続けて入れられる所で')}
 
 
@@ -130,7 +129,7 @@ async def test_past_the_acknowledgement_a_notice_of_work_begun_is_silent(monkeyp
     monkeypatch.setattr('app.services.parallel_job_runner.room_model', lambda room: 'opus')
     r, sent, log = router(monkeypatch, Judge({'route': answer('app', .9), 'calendar': answer('other', .9)}), said=['LINEでこすもすさんに送っておいて'])
     await r.answer('del_3', time.monotonic() - 2)   # the speech model was asked for its own 「やっとくね」 already
-    assert [e['type'] for e in sent] == ['session.thinking.append']
+    assert sent == []
 
 
 @pytest.mark.asyncio
@@ -199,21 +198,28 @@ def test_a_lookup_only_reads_when_the_call_is_routed():
 
 
 @pytest.mark.asyncio
-async def test_a_jobs_steps_are_not_given_and_what_it_marked_for_the_owner_is_said():
-    from app.services import voice_sideband
+async def test_a_jobs_steps_are_not_given_and_what_it_marked_for_the_owner_is_told_when_the_call_is_quiet():
+    from app.services import voice_sideband, voice_progress
     sent, log = [], []
     async def send(event): sent.append(event)
+    clock = [100.0]
+    pacer = voice_progress.Pacer(lambda job: '' if job.get('auto_title') else job.get('title', ''), now=lambda: clock[0])
     job = {'id': 'j1', 'state': 'running', 'task': '今回のユーザー発言（原文）:\nはい、押したよ', 'title': '作業', 'auto_title': True, 'events': []}
-    fresh = [{'seq': 1, 'kind': 'tool', 'text': 'browser', 'label': 'browser:open_target'},
-             {'seq': 2, 'kind': 'progress', 'text': 'まず入れたか確認してみる'},
-             {'seq': 3, 'kind': 'progress', 'text': '【途中】しゅんさんは6日の16時と17時が空いている'}]
-    await voice_sideband.tell_notes(send, job, fresh, lambda phase, **f: log.append(phase))
-    # one thing, said; no steps, no clock, and no name made of the owner's reply (11/7 12:25)
-    assert [(e['type'], e['content']) for e in sent] == [('session.commentary.append', 'しゅんさんは6日の16時と17時が空いている')]
-    job.update(title='しゅんさんの空き確認', auto_title=False)
-    sent.clear()
-    await voice_sideband.tell_notes(send, job, fresh[2:], lambda *a, **k: None)
-    assert sent[0]['content'] == 'しゅんさんの空き確認: しゅんさんは6日の16時と17時が空いている'
+    events = [{'seq': 1, 'kind': 'tool', 'text': 'browser', 'label': 'browser:open_target'},
+              {'seq': 2, 'kind': 'progress', 'text': 'まず入れたか確認してみる'},
+              {'seq': 3, 'kind': 'progress', 'text': '【途中】しゅんさんは6日の16時と17時が空いている'}]
+    pacer.observe(job, events)
+    await voice_sideband.tell_notes(send, pacer, [job], None, lambda phase, **f: log.append(phase))
+    assert sent == []   # Dan has just acknowledged it himself
+    clock[0] += voice_progress.FIRST_S
+    await voice_sideband.tell_notes(send, pacer, [job], None, lambda phase, **f: log.append(phase))
+    # one fact, said; no steps, no clock, and no name made of the owner's reply (11/7 12:25)
+    assert [(e['type'], e['content']) for e in sent] == [('session.commentary.append', '途中経過: しゅんさんは6日の16時と17時が空いている。')]
+    assert log == ['call_given', 'job_finding_spoken']
+    pacer.observe(job, events)   # read again by the next tick: not told twice
+    clock[0] += voice_progress.GAP_S
+    await voice_sideband.tell_notes(send, pacer, [job], None, lambda *a, **k: None)
+    assert len(sent) == 1
 
 
 @pytest.mark.asyncio
@@ -465,7 +471,8 @@ def test_the_connection_follows_the_model_named_not_the_lookups_model(monkeypatc
 
 def test_notice_of_work_begun_is_never_the_line_dan_says(monkeypatch):
     """2026-11-22: the notice reached the speech model before its own acknowledgement and was said as it was, the same
-    sentence every call. It goes in silently, after the API has asked Dan for his own words; an answer is still said."""
+    sentence every call. 2026-12-17: given silently after it, it was still read out (「今の条件を作業に伝えた」). It is not
+    given at all; an answer is still said."""
     sent, log = [], []
     async def send(event): sent.append(event)
     monkeypatch.setattr(voice_router, 'ACK_DELAY_MS', 60)
@@ -473,13 +480,9 @@ def test_notice_of_work_begun_is_never_the_line_dan_says(monkeypatch):
         r = voice_router.Router('s', 'u', 'r', SimpleNamespace(), send, lambda phase, **f: log.append((phase, f)), {})
         began = time.monotonic()
         await r.reply('d1', began, '作業「台本の直し」は作業の部屋で始まっている。', spoken=False)
-        waited = time.monotonic() - began
         await r.reply('d2', time.monotonic(), '明日は晴れ。')
-        return waited
-    waited = asyncio.run(run())
-    assert waited >= .06
-    assert [e['type'] for e in sent] == ['session.thinking.append', 'session.commentary.append']
-    assert sent[0]['delegation_id'] == 'd1' and '台本の直し' in sent[0]['content']
+    asyncio.run(run())
+    assert [(e['type'], e['delegation_id']) for e in sent] == [('session.commentary.append', 'd2')]
     assert [f['spoken'] for p, f in log if p == 'route_answered'] == [False, True]
 
 
@@ -537,14 +540,14 @@ async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, ro
     monkeypatch.setattr(voice_lookup, "_client", lambda model: SimpleNamespace(
         responses=SimpleNamespace(create=backend)))
     judge = Judge({"route": answer(route, .99)}, {"route": answer("clock", .99)})
-    r, sent, _ = router(monkeypatch, judge, backend={"model": "stub"}, said=[words])
+    r, sent, log = router(monkeypatch, judge, backend={"model": "stub"}, said=[words])
     first = asyncio.create_task(r.answer("first", time.monotonic()))
     try:
-        async def acknowledgement():
-            while not sent:
+        async def acknowledgement():   # released after Dan's own acknowledgement, with nothing given
+            while not any(p == "route_answered" for p, f in log):
                 await asyncio.sleep(.005)
-        await asyncio.wait_for(acknowledgement(), 1)
-        assert [(e["delegation_id"], e["type"]) for e in sent] == [("first", "session.thinking.append")]
+        await asyncio.wait_for(acknowledgement(), 2)
+        assert sent == []
         r.dialogue.add("assistant", "うん")
         r.dialogue.add("user", "ところで今何時？")
         await r.answer("second", time.monotonic())
@@ -552,7 +555,7 @@ async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, ro
         release.set()
         await first
         assert len(received) == 1 and words in received[0] and "ところで今何時" not in received[0]
-        assert [(e["delegation_id"], e["content"]) for e in sent[2:]] == [(None, "最初の質問への答えです。")]
+        assert [(e["delegation_id"], e["content"]) for e in sent[1:]] == [(None, "最初の質問への答えです。")]
     finally:
         release.set()
         await first
@@ -572,7 +575,7 @@ async def test_room_receives_spoken_request_with_card_context(monkeypatch, route
     r, sent, _ = router(monkeypatch, Judge({'route':answer(route,.99)}), said=[words])
     await r.run(route, '', '', 'first', time.monotonic())
     assert requests == [(r.room_id, words, 'selected')]
-    assert sent[-1]['type'] == 'session.thinking.append'
+    assert sent == []
     await r.close()
 
 
