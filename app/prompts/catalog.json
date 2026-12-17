@@ -207,7 +207,7 @@
    "source": "app/services/voice_router.py の ROUTES",
    "why": "11/5、通話で美容院2軒の空きを頼んだら短い調べものに回って「確認できなかった」が3回続いたので、何の話かではなく「どこで・何を使ってやるか」で行き先を選ぶ一覧にした。site・app・make・dan はチャットのダンの作業（作業の部屋）に回る。 12/16、選ぶ物を「何の作業か」から「どこで扱うか」に変えた。14か所のうち8か所（調べもの・サイト・アプリ・制作・文書・ダン・メッセージ・その他）は同じ並行作業に回っていて、スカイダイブの質問は調べものとその他で割れて確かさ50%になり「決めきれず」になったので、8か所を work の1つにまとめた。",
    "kind": "sections",
-   "keys": ["status", "clock", "calendar", "show", "contact", "rooms", "end", "work"],
+   "keys": ["status", "clock", "calendar", "show", "contact", "rooms", "end", "none", "work"],
    "extra_keys": true,
    "code_history": [
     {

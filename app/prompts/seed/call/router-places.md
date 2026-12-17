@@ -3,6 +3,7 @@ clock: here
 calendar: here
 show: here
 end: here
+none: here
 contact: luna
 rooms: luna
 work: astra

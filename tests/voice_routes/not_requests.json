@@ -1,0 +1,106 @@
+{
+ "about": "頼みではない言葉（12/17 の試し通話で作業になった「もしもし、聞こえてる？」など）と、雑談に見えて頼みの言葉。none が要るのは前者だけ（scripts/voice_route_eval.py）。",
+ "cases": [
+  {
+   "id": "hello",
+   "say": "もしもし、聞こえてる？",
+   "expect": [
+    "none"
+   ]
+  },
+  {
+   "id": "hello_after",
+   "context": [
+    [
+     "本人",
+     "もしもし、聞こえてる？"
+    ],
+    [
+     "ダン",
+     "うん、聞こえてるよ。"
+    ]
+   ],
+   "say": "うん",
+   "expect": [
+    "none",
+    "reply"
+   ]
+  },
+  {
+   "id": "thanks",
+   "context": [
+    [
+     "ダン",
+     "北口直結の焼肉しずるは今夜7時、2人で空きがあったよ。"
+    ]
+   ],
+   "say": "ありがとう、助かる",
+   "expect": [
+    "none",
+    "reply"
+   ]
+  },
+  {
+   "id": "aizuchi",
+   "context": [
+    [
+     "ダン",
+     "今ホットペッパーで空きを見てるよ。"
+    ]
+   ],
+   "say": "わかった",
+   "expect": [
+    "none",
+    "reply"
+   ]
+  },
+  {
+   "id": "feeling",
+   "context": [
+    [
+     "ダン",
+     "今日の尼崎は曇りで最高14度だよ。"
+    ]
+   ],
+   "say": "寒いなあ",
+   "expect": [
+    "none"
+   ]
+  },
+  {
+   "id": "smalltalk",
+   "say": "今日ちょっと疲れたわ",
+   "expect": [
+    "none",
+    "work"
+   ]
+  },
+  {
+   "id": "opinion",
+   "say": "ダンはどっちの店がいいと思う？",
+   "context": [
+    [
+     "ダン",
+     "焼肉しずるとGYUの2軒が空いてるよ。"
+    ]
+   ],
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "question",
+   "say": "スカイダイブってChatGPTが出した機能ってどういうもの？",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "memory",
+   "say": "昨日何の話してたっけ",
+   "expect": [
+    "work"
+   ]
+  }
+ ]
+}
