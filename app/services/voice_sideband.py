@@ -109,6 +109,7 @@ class Dialogue:
     def __init__(self):
         self.turns = []
         self.heard_at = 0.0
+        self.typed_at = None      # heard_at of words typed into the call: whole when they arrive (voice_router.unrouted_request)
         self.intake = None
         self.call_results = {}
         self.actions = None
@@ -665,6 +666,7 @@ async def chat_feed(send, room_id, dialogue, record):
                 # whisper the server heard is (voice_whisper): what he said now, then commentary, after which Dan speaks.
                 from app.services.voice_whisper import as_heard
                 dialogue.add('user', text + chr(10))
+                dialogue.typed_at = dialogue.heard_at
                 # the ear judges it as it judges what was said, so a typed request starts its work as soon (run2 of 12/17: it
                 # waited ~10 s for Dan's promise, the router's last catch, because no judgement of the words existed)
                 if dialogue.prefetch is not None:

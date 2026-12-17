@@ -428,8 +428,12 @@ class Router:
         dialogue = self.dialogue
         now = time.monotonic()
         if not dialogue.history or dialogue.heard_at <= 0 or self.heard_handed >= dialogue.heard_at: return False
-        if now - dialogue.heard_at < HEARD_QUIET_S or dialogue.routing_until > now: return False
-        if now - self.spoke.get('dan_words', 0) < PROMISE_QUIET_S: return False
+        if dialogue.routing_until > now: return False
+        # words typed into the call arrive whole: no waiting for him to finish or for Dan's acknowledgement to end (run3 of
+        # 12/17: the ear judged a typed request as work 0.6 s after it came, and the work began 8.6 s later, after Dan's 「見てみるよ」)
+        if getattr(dialogue, 'typed_at', None) != dialogue.heard_at:
+            if now - dialogue.heard_at < HEARD_QUIET_S: return False
+            if now - self.spoke.get('dan_words', 0) < PROMISE_QUIET_S: return False
         if dialogue.delegated_at >= dialogue.heard_at - .5: return False
         if not any(t['role'] == 'user' and t['text'].strip() for t in self.since_mark()): return False
         try: threshold = float(prompt_store.text('call/router-threshold'))
