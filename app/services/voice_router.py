@@ -351,6 +351,16 @@ class Router:
             await self.targets_now()
         except Exception:
             pass
+        # The call's next work waits ~1.4 s less with a runner made ready now (job_process.keep_spare, 12/17). Looked at
+        # again each minute: a spare ends itself after 15 minutes and a long call gets a new one.
+        from app.services import job_process
+        while not self.closed:
+            try:
+                await job_process.keep_spare(self.room_id)
+            except Exception as exc:
+                self.record('spare_failed', error_type=type(exc).__name__)
+                return
+            await asyncio.sleep(60)
 
     # -- the delegation -------------------------------------------------------------------------------------------
     async def watch_promises(self):
@@ -529,7 +539,7 @@ class Router:
             if route == 'other' and probability == 0:
                 window.dialogue.request_words, window.dialogue.request_from = words, window.mark
                 window.last_words = words
-                return await window.luna(delegation_id, created, route=route)
+                return await window.backup(words, delegation_id, created, auto=auto)
             await window.run(route, target, span, delegation_id, created)
         except Exception as exc:
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
@@ -663,7 +673,7 @@ class Router:
         if not got.get('available'):
             # unknown: the earlier backend reads the screen he shares itself and the editor's moments as before
             self.look = True if LOOK_ASKED.search(words) else None
-            return observed(('other', '', '', 0.0, got.get('elapsed_ms')), unavailable_reason(got.get('reason')) + ' 予備の担当に渡しました。', got.get('elapsed_ms'))
+            return observed(('other', '', '', 0.0, got.get('elapsed_ms')), unavailable_reason(got.get('reason')) + ' 作業に渡しました。', got.get('elapsed_ms'))
         self.look = looks(got['answers'], words, threshold)
         route, probability, key, answer = route_choice(got['answers'], running, threshold)
         criterion = asked.get(key, {}).get('criteria', {}).get(answer, '')
@@ -770,8 +780,8 @@ class Router:
             return await self.stop(route, delegation_id, created)
         if route.startswith('change:'):
             return await self.change(route, words, delegation_id, created)
-        # document / message / rooms / other: the earlier backend, which writes on the stage and reads other rooms
-        return await self.luna(delegation_id, created)
+        # anything else is work (12/17: Luna is no longer the fallback; it only reads contacts and other rooms)
+        return await self.backup(words, delegation_id, created)
 
     async def look_at_screen(self, route, target, span, words):
         """When Jev said the request needs the screen: the pictures of his shared screen while he said it, for the model
@@ -890,7 +900,7 @@ class Router:
         from app.services import voice_lookup
         call = voice_lookup.for_call(self.user_id, self.room_id)
         if call is None or call.closed:
-            return await self.luna(delegation_id, created)
+            return await self.to_chat_dan(words, 'work', delegation_id, created)
         label = label_of(words)
         task = 'この通話で本人が今頼んだこと（言葉のまま）: ' + words
         editor = getattr(self.dialogue, 'editor', None)
@@ -910,7 +920,7 @@ class Router:
             if out.get('displayed') is False:
                 return await self.reply(delegation_id, created, f'「{name}」の表示を頼んだ。端末で開いたかは未確認。')
             return await self.reply(delegation_id, created, f'画面に「{name}」を出した。')
-        return await self.luna(delegation_id, created)
+        return await self.to_chat_dan(self.last_words or self.request_words(), 'work', delegation_id, created)   # the work finds the page
 
     async def to_chat_dan(self, words, route, delegation_id, created, carried=''):
         self.branch('parallel',route,'本人の依頼を並行作業に渡します。')
@@ -989,10 +999,22 @@ class Router:
                 return await self.reply(delegation_id, created, '呼び出した作業に伝えた。そこから先はその作業が続ける。')
             except Exception as exc:
                 self.record('reply_to_summons_failed', error_type=type(exc).__name__)
+        return await self.backup(words, delegation_id, created)
+
+    async def backup(self, words, delegation_id, created, *, auto=False):
+        """Where a request goes when nothing more particular took it (Jev did not answer, an answer with no one asking).
+        Until 12/17 it was Luna, which read the whole call and then mostly passed the words on to the running work and
+        said so: in the salon call of 12/17 11:17 the speech model got the same news three times in 18 s (twice from the
+        work, once from Luna). The words go to the work themselves: to the one running job of the call, without a word
+        on the call, or else as new work. Words the router picked up on its own (auto) start no new work."""
         running = [w for w in self.running() if w['kind'] == 'job']
         if len(running) == 1:
             return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
-        return await self.luna(delegation_id, created)
+        if auto:
+            self.record('backup_dropped', running=len(running), text=words[:200])
+            return await self.reply(delegation_id, created, '', spoken=False)
+        await self.look_at_screen('work', '', '', words)   # Jev unheard (look None): a shared screen goes to the work as files
+        return await self.to_chat_dan(words, 'work', delegation_id, created)
 
     async def contact_context(self, words=None):
         """Chatwork, mail and LINE as they are now, read side by side before the backend's first round, so
@@ -1183,6 +1205,12 @@ class Router:
 
     async def close(self):
         self.closed = True
+        if self.warming is not None:   # a router that warmed (not observe_only) leaves no spare runner behind
+            try:
+                from app.services import job_process
+                job_process.drop_spare(self.room_id)
+            except Exception:
+                pass
         if self.watching is not None and not self.watching.done(): self.watching.cancel()
         if self.warming is not None and not self.warming.done(): self.warming.cancel()
         for task in list(self.tasks): task.cancel()

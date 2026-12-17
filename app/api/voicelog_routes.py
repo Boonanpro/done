@@ -297,6 +297,25 @@ async def call_touch(room_id: str, request: Request, touch: StageTouch):
     return {'delivered': True}
 
 
+class StageTyped(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post('/stage/{room_id}/typed')
+async def call_typed(room_id: str, request: Request, typed: StageTyped):
+    """The owner typed words into the call instead of saying them (the call's text field, 2026-12-17). They go in as his
+    own words, as they were written. Before, they were turned into speech and heard again by the speech model, and the
+    work got what it heard: 「美容院とマイベ」 for what he wrote (the owner, 12/17: 送信したメッセージと内容が違いました)."""
+    from app.services import voice_calls
+    user = _get_user(request)
+    if not await ChatService().get_room(room_id, user.user_id):
+        raise HTTPException(status_code=403, detail='No access to this room')
+    if not voice_calls.active(room_id):
+        return {'delivered': False, 'reason': 'no call'}
+    voice_calls.deliver(room_id, typed.text.strip(), kind='typed')
+    return {'delivered': True}
+
+
 _EDITOR_TOOLS = [   # the editor assistant's shared definitions (the phone/web voice tools retired 2026-09-23)
     {
         "type": "function",
