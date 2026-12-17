@@ -297,3 +297,23 @@ def test_recent_unmerged_worktree_stays(dt, monkeypatch):
     (wt / 'notes.md').write_text('書きかけ')
     plan = m.Plan(); m.plan_worktrees(plan, set())
     assert not plan.items and wt.exists()
+
+
+def test_stale_singleton_lock_does_not_pin_browser_caches(dt, tmp_path, monkeypatch):
+    """落ちたブラウザの古い SingletonLock では「開いている」と見なさず控えを消す。生きている印・別の機械の印は残す。"""
+    import socket, subprocess, sys as _sys
+    m, ws, live, data = dt
+    root = tmp_path / 'ai'
+    monkeypatch.setattr(m, 'BROWSER_ROOT', root)
+    monkeypatch.setattr(m, 'BROWSER_CACHE_MIN', 1)
+    pr = subprocess.Popen([_sys.executable, '-c', 'pass']); pr.wait()
+    host = socket.gethostname()
+    stale, live_, other = (root / f'browser_data--{n}' for n in ('stale', 'live', 'other'))
+    for prof in (stale, live_, other):
+        _file(prof / 'Default/Cache/Cache_Data/f', size=4096)
+    os.symlink(f'{host}-{pr.pid}', stale / 'SingletonLock')
+    os.symlink(f'{host}-{os.getpid()}', live_ / 'SingletonLock')
+    os.symlink(f'elsewhere-{pr.pid}', other / 'SingletonLock')
+    plan = m.Plan()
+    m.plan_browser_caches(plan, ps='')
+    assert [it['path'] for it in plan.items] == [str(stale / 'Default/Cache')]

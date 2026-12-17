@@ -261,6 +261,32 @@ BROWSER_CACHE_DIRS = ('Default/Cache', 'Default/Code Cache', 'Default/Service Wo
 BROWSER_CACHE_MIN = 50 * 1024 * 1024
 
 
+def _lock_alive(lock: Path) -> bool:
+    """Chrome の SingletonLock（中身は「ホスト名-プロセス番号」）が今も生きているか。
+    2026-12-17: 落ちたブラウザの古い印が残ったまま「開いているブラウザ」と見なされ、閉じた通話用ブラウザ76個の控えが
+    消えずに残っていた。同じ Mac のプロセスが居なければ古い印として扱う。読めない・別の機械の印は安全側で生きているとする。"""
+    if not os.path.lexists(lock):
+        return False
+    try:
+        target = os.readlink(lock)
+    except OSError:
+        return True
+    host, _, pid = target.rpartition('-')
+    if not pid.isdigit():
+        return True
+    import socket
+    names = {socket.gethostname(), socket.gethostname().split('.')[0]}
+    if host and host not in names and host.split('.')[0] not in names:
+        return True
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def plan_browser_caches(plan: Plan, ps: str | None = None):
     if not BROWSER_ROOT.is_dir():
         return
@@ -273,7 +299,7 @@ def plan_browser_caches(plan: Plan, ps: str | None = None):
     for prof in sorted(BROWSER_ROOT.glob('browser_data--*')):
         if not prof.is_dir() or prof.is_symlink():
             continue
-        if str(prof) in ps or os.path.lexists(prof / 'SingletonLock'):
+        if str(prof) in ps or _lock_alive(prof / 'SingletonLock'):
             plan.keep('browser-cache', prof, '開いているブラウザ'); continue
         for rel in BROWSER_CACHE_DIRS:
             c = prof / rel
