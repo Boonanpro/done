@@ -41,6 +41,7 @@ LABELS = {
     "show": "画面表示",
     "status": "進み具合",
     "end": "通話終了",
+    "none": "頼みではない（その場で返事）",
     "clock": "時刻",
     "contact": "連絡",
     "document": "文書",

@@ -704,7 +704,7 @@ def test_every_option_jev_is_given_has_a_place_that_handles_it():
     """No option may be one the code no longer tells apart (the 12/16 fault) or one it does not handle at all."""
     from app.services import prompt_store
     options = set(prompt_store.parse_sections((prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8')))
-    handled = set(voice_router.TO_PARALLEL) | set(voice_router.TO_LUNA) | {'status', 'clock', 'calendar', 'show', 'end'}
+    handled = set(voice_router.TO_PARALLEL) | set(voice_router.TO_LUNA) | {'status', 'clock', 'calendar', 'show', 'end', 'none'}
     assert options <= handled
     places = [voice_router.destination(o) for o in options]
     assert places.count('parallel') == 1 and places.count('luna') == 2
@@ -759,3 +759,28 @@ def test_the_saved_places_send_each_option_where_it_went_before(monkeypatch):
     options = prompt_store.parse_sections((prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8'))
     assert set(seed) == set(options)
     assert all(seed[k] == voice_router.default_place(k) for k in options)
+
+
+@pytest.mark.asyncio
+async def test_not_a_request_picked_up_by_the_router_starts_nothing(monkeypatch):
+    """12/17 test call: 「もしもし、聞こえてる？」 was read as work by the ear and the router started work from it 4 times."""
+    started = []
+    r, sent, log = router(monkeypatch, Judge({'route': answer('none', .99)}), said=['もしもし、聞こえてる？'])
+    async def to_chat_dan(*a, **k): started.append(a)
+    monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
+    await r.answer('auto-1', time.monotonic(), auto=True)
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_picked_up_by_the_router_with_nothing_to_answer_starts_nothing(monkeypatch):
+    started = []
+    r, sent, log = router(monkeypatch, Judge({'route': answer('reply', .9)}), said=['うん'])
+    async def to_chat_dan(*a, **k): started.append(a)
+    monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
+    await r.answer('auto-2', time.monotonic(), auto=True)
+    assert started == []
+
+
+def test_none_is_answered_on_the_call_and_cannot_be_moved():
+    assert voice_router.default_place('none') == 'here' and voice_router.allowed_places('none') == ('here',)

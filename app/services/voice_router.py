@@ -55,9 +55,12 @@ TO_LUNA = ('contact', 'rooms')
 # here = answered by the program on the Mac mini (only the options that have such an answer), seek = the short lookup
 # (DeepSeek Flash, voice_lookup), luna = Router.luna, astra = the room's parallel work. An option he adds to router-routes
 # goes where this file says (astra when it says nothing).
-HERE = ('status', 'clock', 'calendar', 'show', 'end')
+HERE = ('status', 'clock', 'calendar', 'show', 'end', 'none')
 PLACES = ('here', 'seek', 'luna', 'astra')
-LOCKED = {'end': ('here',)}   # ending the call cannot wait for a model
+LOCKED = {'end': ('here',), 'none': ('here',)}   # ending the call cannot wait for a model; nothing to do is done nowhere
+# none (12/17): no request at all. When 'work' took every request (12/16) it took 「もしもし、聞こえてる？」 too: the ear read
+# it as work at 94%, the router started work from it on its own, and the work said 「うん、聞こえてるよ」 again (4 times in
+# a 4-minute test call). Picked up by the router itself (auto) it starts nothing; delegated by the speech model it is work.
 RESERVED = ('reply', 'stop', 'change', 'new', 'other', 'editor', 'flow', 'explain', 'revise', 'lookup', 'site', 'app',
             'make', 'dan', 'document', 'message')   # names the program already gives another meaning
 
@@ -328,6 +331,7 @@ class Router:
         self.send_lock = asyncio.Lock()   # shared by the transcript windows of one call
         self.stage_requests = asyncio.Lock()   # a revision uses the draft made by the preceding request
         self.closed = False
+        self.auto = False           # this delegation was picked up by the router itself (answer(auto=True))
         self.answering = {}         # delegation id -> (label, started): requests the earlier backend (luna) is working on now
         self.last_words = ''        # the request of the last delegation (an answer to Dan's question goes on from it)
         self.promises = set()       # Dan's turns already read for an unrouted promise
@@ -522,6 +526,7 @@ class Router:
                 from app.services.jev_decisions import Decisions
                 self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=200, retry_transient_after=10)
             window.judge = self.judge
+            window.auto = auto   # picked up by the router itself: what is not clearly work starts nothing (backup)
             with prompt_store.observed_reads() as reads:
                 route, target, span, probability, elapsed = await window.route()
             given = getattr(window, 'jev_given', None)
@@ -531,7 +536,7 @@ class Router:
                         **({'given': given_text(given)} if given else {}), **({'auto': True} if auto else {}))
             if route in ('flow','explain','revise'):
                 return await window.flow_action(route,words,delegation_id,created)
-            if auto and route in ('status', 'end'):
+            if auto and route in ('status', 'end', 'none'):
                 return
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
@@ -747,6 +752,8 @@ class Router:
                 return await self.lookup(words, delegation_id, created)
             if place == 'luna':
                 return await self.luna(delegation_id, created, route=route)
+            return await self.to_chat_dan(words, 'work', delegation_id, created)
+        if route == 'none':   # the speech model delegated it: it wanted something done, so it is work
             return await self.to_chat_dan(words, 'work', delegation_id, created)
         if route == 'status':
             self.branch('reply',route,'作業記録を読んで進み具合を答えます。')
@@ -1001,12 +1008,14 @@ class Router:
                 self.record('reply_to_summons_failed', error_type=type(exc).__name__)
         return await self.backup(words, delegation_id, created)
 
-    async def backup(self, words, delegation_id, created, *, auto=False):
+    async def backup(self, words, delegation_id, created, *, auto=None):
         """Where a request goes when nothing more particular took it (Jev did not answer, an answer with no one asking).
         Until 12/17 it was Luna, which read the whole call and then mostly passed the words on to the running work and
         said so: in the salon call of 12/17 11:17 the speech model got the same news three times in 18 s (twice from the
         work, once from Luna). The words go to the work themselves: to the one running job of the call, without a word
         on the call, or else as new work. Words the router picked up on its own (auto) start no new work."""
+        if auto is None:
+            auto = getattr(self, 'auto', False)
         running = [w for w in self.running() if w['kind'] == 'job']
         if len(running) == 1:
             return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
