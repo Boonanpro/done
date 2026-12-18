@@ -33,7 +33,7 @@ def test_moved_text_is_the_same_as_in_the_code_before(store):
         'voice_responses.BACKGROUND_RULES': voice_responses.BACKGROUND_RULES,
         'voice_router.ROUTES': voice_router.ROUTES, 'voice_router.ASK': voice_router.ASK,
         'voice_router.WORK': voice_router.WORK, 'voice_router.REPLY': voice_router.REPLY,
-        'voice_router.CALENDAR': voice_router.CALENDAR, 'voice_router.PROMISE': voice_router.PROMISE.pattern,
+        'voice_router.CALENDAR': voice_router.CALENDAR,
         'voice_router.LUNA_RULES': voice_router.LUNA_RULES, 'voice_router.CALL_JOB_NOTE': voice_router.CALL_JOB_NOTE,
         'voice_lookup.INSTRUCTIONS': voice_lookup.INSTRUCTIONS, 'voice_parts.VOICE_TASK': voice_parts.VOICE_TASK,
         'make_job_runner.ORIGIN_NOTE': make_job_runner.ORIGIN_NOTE,

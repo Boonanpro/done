@@ -10,8 +10,7 @@ NODES = {
         "話し途中の聞き取り",
         "話している間に行き先の候補を選びます。候補だけでは作業は始まりません。",
     ),
-    "promise": ("約束の拾い上げ", "ダンが引き受けたのに頼みを渡していない時、発言を振り分けに戻します。"),
-    "heard": ("頼みの拾い上げ", "作業の頼みを聞き取ったのに、通話のダンが渡していない時に拾います。"),
+    "heard": ("話し終えた頼み", "通話のダンが任せなかった言葉を、話し終えてから振り分けに渡します。始めるかは振り分けが決めます。"),
     "shortcut": ("言葉の近道", "はっきりした表示や操作の頼みを直接渡します。"),
     "router": ("振り分け", "会話と進行中の仕事から行き先を選びます。"),
     "stage": ("通話画面", "頼まれた資料や画面を開きます。"),
@@ -243,7 +242,7 @@ def tool_event(dialogue, name, output):
 def history_event(row):
     phase = row["phase"]
     if phase == "promise_unrouted":
-        node = {"editor": "shortcut", "flow": "shortcut", "promise": "promise", "heard": "heard"}.get(
+        node = {"editor": "shortcut", "flow": "shortcut", "promise": "heard", "heard": "heard"}.get(
             row.get("why")
         )
         if node:

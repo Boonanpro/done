@@ -132,7 +132,7 @@ async def test_words_the_ear_heard_as_work_are_handed_when_dan_hands_nothing():
     async def route(): return 'make', '', '', .9, 120
     async def to_chat_dan(words, route, delegation_id, created, carried=''): routed.append((delegation_id, words))
     r.route, r.to_chat_dan = route, to_chat_dan
-    r.watching = asyncio.ensure_future(r.watch_promises())
+    r.watching = asyncio.ensure_future(r.watch_heard())
     try:
         await asyncio.sleep(1.0)
         assert len(routed) == 1 and routed[0][0].startswith('auto-')

@@ -1,7 +1,8 @@
 """The 2026-11-05 15:05 call (the owner's 「直して」 of 11/6).
 
 - 「R630の公式ページへのリンクを入れて、先生宛てのメールを作り直すね。ちょっと待ってて」 and no request ran: the owner asked twice
-  whether the mail was done and got 「まだ」 for 7 min. A promise with no delegation is now routed by the server itself.
+  whether the mail was done and got 「まだ」 for 7 min. The owner's words no delegation took go to Jev (12/18: no longer
+  Dan's promise; Jev alone decides whether work starts).
 - The revision asked the owner which product and for its address, though both were found in the call; the address was read
   out; a second run drafted a message nobody asked for. The earlier backend now gets the call's drafts and findings.
 - The screen: a product's page showed its top only, a difference showed one page, a place no map."""
@@ -42,13 +43,20 @@ def make(turns, quiet=3.0, delegated_after=False):
     return r, sent, log
 
 
+def heard(r, starts):
+    r.dialogue.routing_events.append(dict(preliminary=True, route='work' if starts else 'none', probability=.9,
+                                          starts=starts, at=time.monotonic(), words=MAIL_CALL[2][1], turn=2))
+
+
 @pytest.mark.asyncio
-async def test_a_promise_that_no_request_carried_is_routed_by_the_server(monkeypatch):
+async def test_the_owners_words_no_delegation_took_reach_jev_and_carry_the_whole_request(monkeypatch):
+    """12/18: the catch is no longer Dan's promise (「作り直すね」) but Jev, which read the conversation, on the owner's words."""
     r, sent, log = make(MAIL_CALL)
     try:
-        assert r.unrouted_promise() == 3
+        heard(r, .9)
+        assert r.unrouted_request()
         requests = []
-        async def route(): return 'message', '', '', .95, 150
+        async def route(): return 'work', '', '', .95, 150
         async def accept(params, room, user, **kwargs):
             requests.append(params['task'].split(voice_router.TRANSCRIPT)[0])
             return {'accepted': True, 'receipt': {'id': 'draft'}}
@@ -56,26 +64,28 @@ async def test_a_promise_that_no_request_carried_is_routed_by_the_server(monkeyp
         monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args: None)
         monkeypatch.setattr('app.services.voice_editor.call_editor', lambda room: None)
         r.route = route
-        r.start_promised('promise')
+        r.heard_handed = r.dialogue.heard_at
+        r.start_promised('heard')
         await asyncio.wait_for(asyncio.gather(*r.tasks), timeout=2)
         request, = requests
         assert 'まろっぴゃくさんじゅう' in request and 'あるろっぴゃくさんじゅう' in request
         assert 'まだ送るなよ' in request
-        assert ('promise_unrouted', {'why': 'promise'}) in log
-        assert r.unrouted_promise() is None   # read once
+        assert ('promise_unrouted', {'why': 'heard'}) in log
+        assert not r.unrouted_request()   # once
     finally:
         await r.close()
 
 
 @pytest.mark.asyncio
-async def test_no_promise_when_dan_asks_answers_himself_or_a_request_went_out():
-    asked = MAIL_CALL[:2]
-    answered = [('user', '筋トレ器具って経費にできるかな'),
-                ('assistant', 'ちょっとその扱いを確認するね。えっとね、筋トレ器具一式は、仕事場に置いても経費として認められない可能性が高いと思う。税理士さんに事前に相談して、経費として通るか確かめてから買うのが安全だと思うよ。')]
-    for turns, kw in ((asked, {}), (answered, {}), (MAIL_CALL, {'delegated_after': True}), (MAIL_CALL, {'quiet': .5})):
-        r, _, _ = make(turns, **kw)
-        try: assert r.unrouted_promise() is None, (turns[-1][1][:20], kw)
-        finally: await r.close()
+async def test_dans_promise_alone_starts_nothing():
+    """Dan said 「作り直すね」 but Jev put the owner's words below the threshold: nothing starts (Jev alone decides)."""
+    r, _, _ = make(MAIL_CALL)
+    try:
+        heard(r, .3)
+        assert not r.unrouted_request()
+        assert not hasattr(r, 'unrouted_promise')
+    finally:
+        await r.close()
 
 
 @pytest.mark.asyncio
