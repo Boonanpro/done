@@ -79,6 +79,8 @@ async def process(q, user, home, room_cache):
             items = json.loads(event['plan'])
         if meeting:
             pickup.file_meeting(items, event, user, home, rooms, known)
+        elif event['id'].startswith('個人LINE ') and event['body'].startswith('1対1のトーク / '):
+            pickup.review_direct_line(items, event, user, home, rooms, known)
         else:
             results = pickup.file_items(items, event['id'], user, home, rooms, known)
             for disposition, key in results:

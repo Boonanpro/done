@@ -1221,6 +1221,14 @@
    "source": "app/services/conversation_pickup.py"
   },
   {
+   "id": "work/line-review",
+   "title": "個人LINEで返事が残っている用件を確認する",
+   "place": "work",
+   "reader": "個人LINEの連絡を受けたダン",
+   "when": "通知から必要そうな用件を見つけた時、提案を出す前",
+   "source": "app/services/conversation_pickup.py"
+  },
+  {
    "id": "work/meeting-review",
    "title": "通話全体から決まったことと宿題を拾う",
    "place": "work",
