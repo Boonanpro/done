@@ -560,19 +560,44 @@ def set_cast(doc_id, name, voice):
     return {'name': name, 'voice': voice}
 
 
+def _readings(doc_id):
+    """Per-script pronunciation hints for the owner's voice. See scripts/script_reading.py."""
+    if not re.fullmatch(r'[\w-]{10,100}', doc_id or ''): return {}
+    try:
+        data = json.loads((STATE / 'readings' / f'{doc_id}.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict): return {}
+    return {k: v for k, v in data.items() if k.strip() and isinstance(v, str) and v.strip()}
+
+
+def _speech_units(doc_id, units, cast, voice, hints=None):
+    # Only 'speak' goes to the synthesizer and into the clip key. Keep editor text and offsets intact.
+    voice_of = {c['name']: c['voice'] for c in cast}
+    if hints is None: hints = _readings(doc_id)
+    pattern = re.compile('|'.join(map(re.escape, sorted(hints, key=len, reverse=True)))) if hints else None
+    for u in units:
+        if u['kind'] != 'say': continue
+        u['voice'] = voice_of.get(u.get('who'), voice)
+        if pattern and u['voice'] == 'pornanti':
+            spoken = pattern.sub(lambda m: hints[m[0]], u['speak'])
+            if len(spoken) > 400 and spoken != u['speak']:
+                raise ListenError('読み方を指定した文が400字を超えます。')
+            u['speak'] = spoken
+        u['key'] = clip_key(u['speak'], u['voice'], u['gap'])
+        yield u
+
+
 def read(doc_id, voice=DEFAULT_VOICE):
     if voice not in VOICE_IDS: voice = DEFAULT_VOICE      # a voice the list no longer has (m1, shinjou before 12/2)
     doc, kept, _ = view(doc_id)
     units = outline(doc)
     cast = cast_of(doc_id, units, voice)
-    voice_of = {c['name']: c['voice'] for c in cast}
     for n, u in enumerate(units):
         u['n'] = n
-        if u['kind'] == 'say':
-            u['voice'] = voice_of.get(u.get('who'), voice)
-            u['key'] = clip_key(u['speak'], u['voice'], u['gap'])
-            u['ready'] = (CACHE / f"{u['key']}.mp3").exists()
-            u['seconds'] = _meta(u['key']).get('seconds')
+    for u in _speech_units(doc_id, units, cast, voice):
+        u['ready'] = (CACHE / f"{u['key']}.mp3").exists()
+        u['seconds'] = _meta(u['key']).get('seconds')
     try:
         from app.services import script_listen_thumbs as T
         T.annotate(doc_id, units)
@@ -1985,7 +2010,7 @@ OWN_LOCK = STATE / 'own-voice-fill.lock'
 OWN_KEEP_DAYS = 14
 OWN_EVERY = 120            # seconds between looks at the remembered scripts
 _own_docs_lock = threading.Lock()
-_own_done: dict = {}       # doc → (revision, voice) whose owner's-voice sentences were all made
+_own_done: dict = {}       # doc → (revision, voice, readings) whose owner's-voice sentences were all made
 _filler = None
 
 
@@ -2013,15 +2038,9 @@ def own_missing(doc_id, voice):
     """The owner's-voice sentences of the script not made yet, in reading order: (key, speak, voice, gap)."""
     doc, _, _ = view(doc_id)
     units = outline(doc)
-    voice_of = {c['name']: c['voice'] for c in cast_of(doc_id, units, voice)}
-    out = []
-    for u in units:
-        if u['kind'] != 'say': continue
-        v = voice_of.get(u.get('who'), voice)
-        if v not in OWN_VOICES: continue
-        key = clip_key(u['speak'], v, u['gap'])
-        if not (CACHE / f'{key}.mp3').exists(): out.append((key, u['speak'], v, u['gap']))
-    return out
+    cast = cast_of(doc_id, units, voice)
+    return [(u['key'], u['speak'], u['voice'], u['gap']) for u in _speech_units(doc_id, units, cast, voice)
+            if u['voice'] in OWN_VOICES and not (CACHE / f"{u['key']}.mp3").exists()]
 
 
 def fill_own_once():
@@ -2032,7 +2051,8 @@ def fill_own_once():
         if info.get('at', 0) < cutoff: continue
         try:
             rev = version(doc_id)
-            if rev and _own_done.get(doc_id) == (rev, info.get('voice')): continue     # unchanged since all was made
+            stamp = (rev, info.get('voice'), _readings(doc_id))
+            if rev and _own_done.get(doc_id) == stamp: continue     # unchanged since all was made
             todo = own_missing(doc_id, info.get('voice') or DEFAULT_VOICE)
         except Exception:
             import logging
@@ -2047,7 +2067,7 @@ def fill_own_once():
                 time.sleep(5)
         try:
             if rev and not own_missing(doc_id, info.get('voice') or DEFAULT_VOICE):
-                _own_done[doc_id] = (rev, info.get('voice'))
+                _own_done[doc_id] = stamp
         except Exception:
             pass
     return made
