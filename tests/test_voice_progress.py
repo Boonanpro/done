@@ -9,7 +9,7 @@ def pacer(clock):
 
 
 def text(p, job):
-    return p.due(job)[0]
+    return p.due(job)
 
 
 def running(events=(), **more):
@@ -56,7 +56,7 @@ def test_where_the_work_is_is_told_once_a_site_with_nothing_about_the_answer_not
     p.observe(job, job['events'])
     clock[0] = vp.QUIET_S - 1
     assert text(p, job) == ''   # not yet quiet: Dan has just acknowledged it
-    clock[0] = vp.QUIET_S
+    clock[0] = vp.STATUS_QUIET_S
     told = text(p, job)
     assert told == '途中経過（美容院の予約）: 今は「スマートEX」（smart-ex.jp）を見ている。'
     assert 'まだ' not in told
@@ -78,7 +78,7 @@ def test_what_the_work_says_it_does_is_told_once_and_a_fact_comes_first():
     doing = {'seq': 2, 'kind': 'tool', 'text': 'progress', 'activity': '空席の画面で13号車を選んでいます'}
     job = running([doing])
     p.observe(job, job['events'])
-    clock[0] = vp.QUIET_S
+    clock[0] = vp.STATUS_QUIET_S
     assert text(p, job) == '途中経過（美容院の予約）: 今は空席の画面で13号車を選んでいる。'
     clock[0] += 40
     assert text(p, job) == ''
@@ -143,23 +143,30 @@ def test_an_empty_page_title_is_not_read_from_the_next_line():
     assert site_of(job) == ('shinkansen2.jr-central.co.jp', 'shinkansen2.jr-central.co.jp')
 
 
-def test_only_facts_make_dan_speak_and_where_the_work_is_goes_in_silently():
-    """12/18 12:28: 21 of Dan's 23 turns in ten minutes came from updates pushed to be said; with nothing found they ended
-    on 「待っててね」. OpenAI's guide: progress as thinking, commentary only for what is worth saying."""
+def test_where_the_work_is_waits_for_the_whole_call_to_be_quiet():
+    """12/18 12:28: 21 of Dan's 23 turns in ten minutes came from updates. The same day, giving where the work is
+    silently (thinking) still had Dan speak within a second of each of five. So it is given only after the whole call
+    has been quiet for STATUS_QUIET_S: no update about any job, and nobody speaking."""
     clock = [0.0]
     p = pacer(clock)
-    job = running(last_observation={'text': 'URL: https://beauty.hotpepper.jp/x\nタイトル: ホットペッパービューティー'})
-    p.observe(job, job['events'])
-    clock[0] = vp.QUIET_S
-    told, spoken = p.due(job)
-    assert '今は「ホットペッパービューティー」' in told and spoken is False
-    job['events'].append(mark(1, '【途中】SHUNさんは22日14時が空いている'))
-    p.observe(job, job['events'])
-    told, spoken = p.due(job)   # the silent one held nothing back
-    assert 'SHUNさんは22日14時' in told and spoken is True
+    page = lambda host: {'text': f'URL: https://{host}/x\nタイトル: {host}'}
+    salon = running(last_observation=page('beauty.hotpepper.jp'))
+    esim = running(id='k', title='eSIM', last_observation=page('item.rakuten.co.jp'))
+    for job in (salon, esim):
+        p.observe(job, job['events'])
+    clock[0] = vp.STATUS_QUIET_S
+    assert p.due(salon, idle=5) == ''   # the owner spoke five seconds ago
+    assert 'hotpepper' in p.due(salon, idle=vp.STATUS_QUIET_S)
+    assert p.due(esim, idle=vp.STATUS_QUIET_S) == ''   # one place at a time across the call
+    clock[0] += vp.STATUS_QUIET_S
+    assert 'rakuten' in p.due(esim, idle=vp.STATUS_QUIET_S)
+    salon['events'].append(mark(1, '【途中】SHUNさんは22日14時が空いている'))
+    p.observe(salon, salon['events'])
+    clock[0] += vp.GAP_S
+    assert 'SHUNさんは22日14時' in p.due(salon, idle=1)   # a fact does not wait for a quiet call
 
 
-def test_after_the_owner_asks_for_quiet_facts_go_in_silently_until_he_speaks_again():
+def test_after_the_owner_asks_for_quiet_nothing_on_the_way_is_given_until_he_speaks_again():
     """12/18 12:36:30 「うるさい」, Dan 「黙ってるね」, and six seconds later an update had him talking again."""
     quiet = SimpleNamespace(history=[{'role': 'user', 'text': 'ちょっとうるさい'}, {'role': 'assistant', 'text': '黙ってるね'}])
     assert vp.hushed(quiet)
@@ -171,9 +178,5 @@ def test_after_the_owner_asks_for_quiet_facts_go_in_silently_until_he_speaks_aga
     job = running([mark(1, '【途中】SHUNさんは22日14時が空いている')])
     p.observe(job, job['events'])
     clock[0] = vp.FIRST_S
-    told, spoken = p.due(job, hush=True)
-    assert 'SHUNさん' in told and spoken is False
-    job['events'].append(mark(2, '【途中】眉毛は16時が空いている'))
-    p.observe(job, job['events'])
-    clock[0] += 1
-    assert p.due(job)[1] is True   # a silent fact does not hold the next one back
+    assert p.due(job, hush=True) == ''
+    assert 'SHUNさん' in p.due(job)
