@@ -20,10 +20,15 @@ class LiveSessionTests(unittest.IsolatedAsyncioTestCase):
     def test_history_order_roles_and_budget(self):
         from app.services.voice_history import room_history
         rows = room_history([
-            {'created_at': '2', 'sender_type': 'ai', 'content': '🎙 予約は11Eです。'},
+            {'created_at': '2', 'sender_type': 'ai', 'content': '予約は11Eです。'},
             {'created_at': '1', 'sender_type': 'human', 'content': '窓側を希望'},
+            # what Dan said aloud in an earlier call is not given back (12/18: its 「ごめんね、待っててね」 became the next call's way of talking)
+            {'created_at': '3', 'sender_type': 'ai', 'content': '🎙 予約してるよ、ごめんね、待っててね。'},
+            {'created_at': '4', 'sender_type': 'human', 'content': '🎙 美容院も見て'},
         ])
-        self.assertEqual([r['role'] for r in rows], ['user', 'assistant'])
+        self.assertEqual([r['role'] for r in rows], ['user', 'assistant', 'user'])
+        self.assertNotIn('待っててね', str(rows))
+        self.assertIn('美容院も見て', str(rows))
         restored = live.session_config(rows)['input'][0]['content'][0]['text']
         self.assertLess(restored.index('窓側を希望'), restored.index('予約は11E'))
         large = room_history([{'created_at': '3', 'sender_type': 'ai', 'content': 'あ'*20000+'末尾の決定'}])

@@ -277,6 +277,22 @@
    ]
   },
   {
+   "id": "call/router-split",
+   "title": "1回の発言に入った複数の頼みを別々の作業に分ける",
+   "place": "router",
+   "reader": "DeepSeek Flash（考えずに即答）",
+   "when": "通話で新しい作業を始める時（1回だけ）",
+   "source": "app/services/voice_router.py の SPLIT",
+   "why": "12/18 12:28の通話で、eSIM・美容院と眉毛・勉強会・LINEの流れの保存を1つの作業が順番に処理し、後から言い足した勉強会と美容院が別の作業として二重に動いた。仕事ごとに作業を分けて名前を付けると、言い足しが同じ物を扱う作業に届く。",
+   "kind": "text",
+   "code_history": [
+    {
+     "date": "2026-12-18",
+     "what": "通話: 複数の頼みを別々の作業に分けて同時に始める"
+    }
+   ]
+  },
+  {
    "id": "call/router-reply",
    "title": "「はい、押したよ」を新しい頼みと取り違えない読み分け",
    "place": "router",

@@ -799,3 +799,40 @@ async def test_an_answer_picked_up_by_the_router_with_nothing_to_answer_starts_n
 
 def test_none_is_answered_on_the_call_and_cannot_be_moved():
     assert voice_router.default_place('none') == 'here' and voice_router.allowed_places('none') == ('here',)
+
+
+def test_several_things_asked_at_once_start_one_named_job_each(monkeypatch):
+    """12/18 12:28: eSIM, the salon and brows, a study meeting and a LINE flow went to one job that did them in turn, and
+    「勉強会は今日予約して」 then started a second job on the same booking: the first job was named after the eSIM."""
+    r, sent, log = router(monkeypatch, Judge(), said=('明日韓国行くからeSIM取って、あと美容院の予約もして',))
+    started = []
+    async def split(words):
+        return [{'title': 'eSIM', 'words': '明日韓国行くからeSIM取って'}, {'title': '美容院の予約', 'words': '美容院の予約もして'}]
+    async def start(user_id, room_id, dialogue, words, carried='', *, internal_check=False, draft_context=None, title=''):
+        started.append((title, words))
+        return {'accepted': True, 'receipt': {'id': f'job-{len(started)}'}}
+    monkeypatch.setattr(voice_router, 'split_request', split)
+    monkeypatch.setattr(voice_router, 'start_chat_dan', start)
+    monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *a: None)
+    asyncio.run(r.to_chat_dan('明日韓国行くからeSIM取って、あと美容院の予約もして', 'work', 'd', time.monotonic()))
+    assert [t for t, _ in started] == ['eSIM', '美容院の予約']
+    assert '「美容院の予約」は、別の作業が同時に進めている' in started[0][1] and started[0][1].startswith('明日韓国行くからeSIM取って')
+    assert r.jobs == {'job-1': 'eSIM', 'job-2': '美容院の予約'}
+    assert not [e for e in sent if e.get('type') == 'session.commentary.append']   # Dan acknowledges it himself
+
+
+def test_one_thing_or_no_answer_from_the_splitter_is_one_job(monkeypatch):
+    class Reply:
+        def __init__(self, text): self.choices = [SimpleNamespace(message=SimpleNamespace(content=text))]
+    def client(answer):
+        async def create(**kw):
+            if isinstance(answer, Exception): raise answer
+            return Reply(answer)
+        return lambda model=None: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(voice_router, '_PROMPTS', {**voice_router._PROMPTS, 'SPLIT': lambda: '分ける'})
+    monkeypatch.setattr(voice_lookup, '_client', client('{"jobs":[{"title":"焼肉","words":"焼肉屋を2軒探して"}]}'))
+    assert asyncio.run(voice_router.split_request('焼肉屋を2軒探して')) == []
+    monkeypatch.setattr(voice_lookup, '_client', client(TimeoutError()))
+    assert asyncio.run(voice_router.split_request('焼肉屋を2軒探して')) == []
+    monkeypatch.setattr(voice_lookup, '_client', client('{"jobs":[{"title":"a","words":"x"},{"title":"b","words":"y"}]}'))
+    assert len(asyncio.run(voice_router.split_request('xとy'))) == 2

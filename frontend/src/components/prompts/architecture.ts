@@ -104,7 +104,7 @@ export const NODES: ArchNode[] = [
     prompts: ['call/show-editor','call/flow'],
     line: '表示や資料の操作を直接受け付ける。送信の頼みは送信作業に回し、許可を別に確かめる。' },
   { id: 'router', name: '振り分け', model: 'Jev', icon: 'router', x: 1620, y: 560, w: 181,
-    prompts: ['call/flow','call/show-editor','call/router-model', 'call/router-threshold', 'call/router-look-ask', 'call/router-look', 'call/router-routes', 'call/router-places', 'call/router-ask', 'call/router-work', 'call/router-reply', 'call/router-calendar', 'call/editor-place', 'call/focus-room'],
+    prompts: ['call/flow','call/show-editor','call/router-model', 'call/router-threshold', 'call/router-look-ask', 'call/router-look', 'call/router-routes', 'call/router-places', 'call/router-ask', 'call/router-work', 'call/router-split', 'call/router-reply', 'call/router-calendar', 'call/editor-place', 'call/focus-room'],
     line: '本人の頼みを作業に回すか、どこへ回すかを一瞬で選ぶ。作業を始めるかを決めるのはここだけ。' },
   { id: 'editorTalk', name: 'エディターの「話す」', model: 'GPT-Live ＋ GPT-6 Astra', icon: 'editorTalk', x: 1080, y: 900, w: 210,
     prompts: ['code/editor-live', 'code/editor-reasoning', 'code/editor-conversation'],

@@ -24,6 +24,16 @@ So the call is given facts about the work, never lines (the speech model says th
   given counts, a result too: `told`), none in the first FIRST_S of a job (Dan has just acknowledged it himself).
 With nothing new, nothing is said. A job that has finished is not told about on the way: its result follows
 (voice_sideband.job_feed).
+
+Only facts make Dan speak (2026-12-18). Everything above went in as words to say (commentary), and each one makes the
+speech model take a turn at once. In the owner's 12/18 12:28 call that was 21 of Dan's 23 turns in ten minutes, against 6
+of the owner's, four jobs running; with nothing found and nothing to ask, the turn ended on 「待っててね」 and grew into
+「ごめんね、待っててね、急ぐからね」 strung many times in one turn; six seconds after his 「うるさい」 and Dan's 「黙ってるね」
+the next update had him talking again. OpenAI's delegation guide: background progress goes in as thinking (known, not
+said), commentary only for an update worth saying. So where the work is (the site, what it says it is doing) goes in
+silently: Dan has it to mix into his own next turn or to answer 「今何してる？」 with. A new fact goes in to be said, and
+after the owner told Dan to be quiet (HUSH) facts too go in silently until he speaks again. Results, questions and
+failures are not this file's (voice_sideband.job_feed) and are said.
 """
 import re
 import time
@@ -41,6 +51,17 @@ PROMISE = re.compile(r'(?:するね|見るね|探すね|調べるね|確認す�
 NEXT = re.compile(r'(?:確認|調べ|探|検索|見|比べ|選|照合|開|進)[^。]{0,8}(?:します|する|しています|している|中|ます|る)$')
 FOUND = re.compile(r'\d|満席|空き|空いて|見つか|分かっ|わかっ|なかった|あった|でした|だった|ました|完了|でき|無い|ない|ある|誤り|間違')
 RUNNING = ('queued', 'running')
+# The owner asked Dan to be quiet (12/18 12:36:30 「うるさい」). Until he says something else, nothing about the work on
+# the way is said; it is still given silently.
+HUSH = re.compile(r'うるさい|黙って|だまって|静かにして|しずかにして|喋らないで|しゃべらないで|話しかけないで|口を?閉じて')
+
+
+def hushed(dialogue):
+    """The owner's last words asked Dan to be quiet."""
+    for turn in reversed(getattr(dialogue, 'history', None) or []):
+        if turn.get('role') == 'user':
+            return bool(HUSH.search(str(turn.get('text') or '')[-60:]))
+    return False
 
 
 def sentences(text):
@@ -135,19 +156,24 @@ class Pacer:
         """Something about the call's work was given now (a result): the next update waits GAP_S from here."""
         self.last_told = self.now()
 
-    def due(self, job, events=None):
-        """What to tell about this job now ('' for nothing), and marks it told. The caller checks the conversation."""
+    def due(self, job, events=None, hush=False):
+        """(text, spoken) to give about this job now (('', False) for nothing), and marks it told. Spoken only for a new
+        fact while the owner has not asked for quiet; where the work is goes in silently. The caller checks the
+        conversation."""
         j = self.jobs.get(job['id'])
         now = self.now()
-        if j is None or job.get('state') not in RUNNING or now - j.born < FIRST_S or now - self.last_told < GAP_S:
-            return ''
+        if j is None or job.get('state') not in RUNNING or now - j.born < FIRST_S:
+            return '', False
         title = self.title_of(job)
         head = f'途中経過（{title}）: ' if title else '途中経過: '
-        if j.facts:
+        if j.facts and now - self.last_told >= GAP_S:
             facts, j.facts = j.facts[-FACTS:], []
             j.told_facts.update(facts)
-            text = head + '。'.join(f.rstrip('。') for f in facts) + '。'
-        elif now - j.marked_at >= QUIET_S and now - j.told_at >= QUIET_S:
+            j.told_at = now
+            if not hush:
+                self.last_told = now
+            return head + '。'.join(f.rstrip('。') for f in facts) + '。', not hush
+        if now - j.marked_at >= QUIET_S and now - j.told_at >= QUIET_S:
             host, place = site_of(job)
             doing = doing_of((job.get('events') or []) if events is None else events)
             if host and host not in j.sites:
@@ -157,11 +183,10 @@ class Pacer:
                 j.doings.add(doing)
                 text = head + f'今は{doing}。'
             else:
-                return ''
-        else:
-            return ''
-        j.told_at = self.last_told = now
-        return text
+                return '', False
+            j.told_at = now
+            return text, False
+        return '', False
 
 
 def calm(dialogue, now=None):

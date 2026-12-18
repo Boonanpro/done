@@ -8,6 +8,10 @@ def pacer(clock):
     return vp.Pacer(lambda job: job.get('title', ''), now=lambda: clock[0])
 
 
+def text(p, job):
+    return p.due(job)[0]
+
+
 def running(events=(), **more):
     return {'id': 'j', 'state': 'running', 'title': '美容院の予約', 'events': list(events), **more}
 
@@ -28,16 +32,16 @@ def test_facts_wait_for_the_first_seconds_and_come_together_one_update_at_a_time
     p = pacer(clock)
     job = running([mark(1, '【途中】SHUNさんは今日・明日とも満席'), mark(2, '【途中】指名なしなら今日の15時が空いている')])
     p.observe(job, job['events'])
-    assert p.due(job) == ''
+    assert text(p, job) == ''
     clock[0] = vp.FIRST_S
-    assert p.due(job) == '途中経過（美容院の予約）: SHUNさんは今日・明日とも満席。指名なしなら今日の15時が空いている。'
+    assert text(p, job) == '途中経過（美容院の予約）: SHUNさんは今日・明日とも満席。指名なしなら今日の15時が空いている。'
     job['events'].append(mark(3, '【途中】mihiroさんは19日16時が最短'))
     p.observe(job, job['events'])
     clock[0] += 2
-    assert p.due(job) == ''   # too soon after the last update
+    assert text(p, job) == ''   # too soon after the last update
     clock[0] += vp.GAP_S
-    assert 'mihiroさんは19日16時が最短' in p.due(job)
-    assert p.due(job) == ''
+    assert 'mihiroさんは19日16時が最短' in text(p, job)
+    assert text(p, job) == ''
 
 
 def test_where_the_work_is_is_told_once_a_site_with_nothing_about_the_answer_not_being_there():
@@ -51,21 +55,21 @@ def test_where_the_work_is_is_told_once_a_site_with_nothing_about_the_answer_not
                   last_observation=smart)
     p.observe(job, job['events'])
     clock[0] = vp.QUIET_S - 1
-    assert p.due(job) == ''   # not yet quiet: Dan has just acknowledged it
+    assert text(p, job) == ''   # not yet quiet: Dan has just acknowledged it
     clock[0] = vp.QUIET_S
-    told = p.due(job)
+    told = text(p, job)
     assert told == '途中経過（美容院の予約）: 今は「スマートEX」（smart-ex.jp）を見ている。'
     assert 'まだ' not in told
     said = [told]
     for page in (maps, smart, maps, smart, smart):
         job['last_observation'] = page
         clock[0] += 30
-        said.append(p.due(job))
+        said.append(text(p, job))
     said = [t for t in said if t]
     assert len(said) == 2 and 'Google マップ' in said[1]   # each site once, however often the work goes back
     for _ in range(5):
         clock[0] += 60
-        assert p.due(job) == ''   # nothing new: no 「まだ続けている」
+        assert text(p, job) == ''   # nothing new: no 「まだ続けている」
 
 
 def test_what_the_work_says_it_does_is_told_once_and_a_fact_comes_first():
@@ -75,14 +79,14 @@ def test_what_the_work_says_it_does_is_told_once_and_a_fact_comes_first():
     job = running([doing])
     p.observe(job, job['events'])
     clock[0] = vp.QUIET_S
-    assert p.due(job) == '途中経過（美容院の予約）: 今は空席の画面で13号車を選んでいる。'
+    assert text(p, job) == '途中経過（美容院の予約）: 今は空席の画面で13号車を選んでいる。'
     clock[0] += 40
-    assert p.due(job) == ''
+    assert text(p, job) == ''
     job['events'].append(mark(3, '【途中】13号車3番C席の隣は空いていた'))
     job['last_observation'] = {'text': 'URL: https://smart-ex.jp/'}
     p.observe(job, job['events'])
     clock[0] += vp.GAP_S
-    assert p.due(job).endswith('13号車3番C席の隣は空いていた。')   # a fact, not the site
+    assert text(p, job).endswith('13号車3番C席の隣は空いていた。')   # a fact, not the site
 
 
 def test_dans_own_screens_are_not_a_site():
@@ -104,9 +108,9 @@ def test_a_result_given_holds_the_next_update():
     p.observe(job, job['events'])
     clock[0] += vp.FIRST_S
     p.told()
-    assert p.due(job) == ''
+    assert text(p, job) == ''
     clock[0] += vp.GAP_S
-    assert '13号車3番C席' in p.due(job)
+    assert '13号車3番C席' in text(p, job)
 
 
 def test_dans_own_pages_finished_work_and_what_was_marked_before_the_call_are_not_news():
@@ -115,13 +119,13 @@ def test_dans_own_pages_finished_work_and_what_was_marked_before_the_call_are_no
     old = running([mark(1, '【途中】昨日の分は満席')], id='old')
     p.observe(old, old['events'], catch_up=True)
     clock[0] += vp.GAP_S
-    assert p.due(old) == ''
+    assert text(p, old) == ''
     done = running([mark(1, '【途中】空きがあった')], id='done')
     p.observe(done, done['events'])
     done['state'] = 'completed'
     p.observe(done, done['events'])
     clock[0] += vp.GAP_S
-    assert p.due(done) == ''
+    assert text(p, done) == ''
 
 
 def test_nothing_is_told_while_either_side_talks():
@@ -137,3 +141,39 @@ def test_an_empty_page_title_is_not_read_from_the_next_line():
     from app.services.voice_progress import site_of
     job = {'last_observation': {'text': 'URL: https://shinkansen2.jr-central.co.jp/RSV_P/\nタイトル:\n画面の本文:\nスマートEX'}}
     assert site_of(job) == ('shinkansen2.jr-central.co.jp', 'shinkansen2.jr-central.co.jp')
+
+
+def test_only_facts_make_dan_speak_and_where_the_work_is_goes_in_silently():
+    """12/18 12:28: 21 of Dan's 23 turns in ten minutes came from updates pushed to be said; with nothing found they ended
+    on 「待っててね」. OpenAI's guide: progress as thinking, commentary only for what is worth saying."""
+    clock = [0.0]
+    p = pacer(clock)
+    job = running(last_observation={'text': 'URL: https://beauty.hotpepper.jp/x\nタイトル: ホットペッパービューティー'})
+    p.observe(job, job['events'])
+    clock[0] = vp.QUIET_S
+    told, spoken = p.due(job)
+    assert '今は「ホットペッパービューティー」' in told and spoken is False
+    job['events'].append(mark(1, '【途中】SHUNさんは22日14時が空いている'))
+    p.observe(job, job['events'])
+    told, spoken = p.due(job)   # the silent one held nothing back
+    assert 'SHUNさんは22日14時' in told and spoken is True
+
+
+def test_after_the_owner_asks_for_quiet_facts_go_in_silently_until_he_speaks_again():
+    """12/18 12:36:30 「うるさい」, Dan 「黙ってるね」, and six seconds later an update had him talking again."""
+    quiet = SimpleNamespace(history=[{'role': 'user', 'text': 'ちょっとうるさい'}, {'role': 'assistant', 'text': '黙ってるね'}])
+    assert vp.hushed(quiet)
+    quiet.history.append({'role': 'user', 'text': '美容院どうなった？'})
+    assert not vp.hushed(quiet)
+    assert not vp.hushed(SimpleNamespace(history=[{'role': 'user', 'text': '眉毛も予約して'}]))
+    clock = [0.0]
+    p = pacer(clock)
+    job = running([mark(1, '【途中】SHUNさんは22日14時が空いている')])
+    p.observe(job, job['events'])
+    clock[0] = vp.FIRST_S
+    told, spoken = p.due(job, hush=True)
+    assert 'SHUNさん' in told and spoken is False
+    job['events'].append(mark(2, '【途中】眉毛は16時が空いている'))
+    p.observe(job, job['events'])
+    clock[0] += 1
+    assert p.due(job)[1] is True   # a silent fact does not hold the next one back
