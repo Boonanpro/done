@@ -43,6 +43,33 @@ def classify(body, rooms, known, model='gpt-6-astra', *, notification_preference
     return items
 
 
+def review_direct_line(items, event, user, home, rooms, known):
+    """A notification-only guess can trigger private verification, never a reply assignment."""
+    permitted = {r['room_id'] for r in rooms}
+    targets = {}
+    for item in items:
+        match = known.get(item.get('existing'))
+        if match and (not item['update'] or match['status'] == 'cancelled'):
+            continue
+        room = match['room_id'] if match else item.get('room') if item.get('room') in permitted else home
+        targets.setdefault(room, set())
+        if match:
+            targets[room].add(match['id'])
+    if not targets:
+        return
+    # One chat inspection even if two questions were routed to different projects.
+    room = next(iter(targets)) if len(targets) == 1 else home
+    facts = {'source': event['id'], 'notifications': event['body'],
+             'related_work': sorted(set().union(*targets.values()))}
+    key = work.key_for('conversation', room, event['id'])
+    peer = event['body'].splitlines()[0].removeprefix('1対1のトーク / ')
+    work.enqueue(key=key, room_id=room, user_id=user, source='conversation',
+                 goal=f'個人LINE「{peer}」の送受信と未対応の用件の確認',
+                 authority='調査・下書き・本人への提案のみ。外部送信は許可されていない。',
+                 criteria='実際のトークと照合し、返信済みの件を除いた残りの用件だけを扱う。',
+                 prompt=prompt_store.text('work/line-review') + '\n' + json.dumps(facts, ensure_ascii=False))
+
+
 def file_items(items, event, user, home, rooms, known):
     permitted = {r['room_id'] for r in rooms}
     result = []

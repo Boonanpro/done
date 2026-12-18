@@ -18,6 +18,8 @@ class Queue:
             CREATE TABLE IF NOT EXISTS event(id TEXT PRIMARY KEY, body TEXT, plan TEXT,
                 done INTEGER DEFAULT 0, due REAL DEFAULT 0, attempt INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS pending_event ON event(done,due);
+            CREATE TABLE IF NOT EXISTS direct_notice(id TEXT PRIMARY KEY, peer TEXT, event_id TEXT);
+            CREATE INDEX IF NOT EXISTS direct_peer ON direct_notice(peer,event_id);
             CREATE TABLE IF NOT EXISTS recording(clip TEXT PRIMARY KEY, at REAL, ends REAL,
                 words TEXT, original TEXT, session TEXT);
             CREATE INDEX IF NOT EXISTS recording_session ON recording(session,at);
@@ -43,6 +45,26 @@ def audio(q, now, sources_allowed):
     pickup_recordings.collect(q, now, sources_allowed)
 
 
+def _direct_notice(q, key, peer, text):
+    # Notification timestamps can refer to a device sync, even for yesterday's
+    # messages. Group a short burst by peer, keeping every ID for cursor replay.
+    if q.db.execute('SELECT 1 FROM event WHERE id=? UNION ALL SELECT 1 FROM direct_notice WHERE id=?',
+                    (key, key)).fetchone():
+        return
+    now = time.time()
+    current = q.db.execute("""SELECT e.id FROM direct_notice n JOIN event e ON e.id=n.event_id
+        WHERE n.peer=? AND e.done=0 AND e.plan IS NULL AND e.attempt=0 AND e.due>?
+        AND length(e.body)<16000 LIMIT 1""", (peer, now)).fetchone()
+    if current:
+        event_id = current[0]
+        q.db.execute('UPDATE event SET body=body || ? WHERE id=?', ('\n' + key + '\n' + text, event_id))
+    else:
+        event_id = key
+        q.db.execute('INSERT INTO event(id,body,due) VALUES (?,?,?)',
+                     (key, '1対1のトーク / ' + peer + '\n' + text, now + 5))
+    q.db.execute('INSERT INTO direct_notice VALUES (?,?,?)', (key, peer, event_id))
+
+
 def personal(q):
     for path in sorted(line_notices.ROOT.glob('????-??.jsonl')):
         offset = q.value('line:' + path.name) or 0
@@ -56,8 +78,11 @@ def personal(q):
                 row = json.loads(line)
                 if row['at'] >= q.value('start') and row['talk'] not in (q.value('crm:line_group') or []):
                     # 12/9 グループの中で他のメンバーが運営に頼んだ投稿を本人あてと取り違えた。グループかどうかを読む側に渡す。
-                    talk = f"グループトーク「{row['talk']}」" if row.get('group') else '1対1のトーク'
-                    q.add('個人LINE ' + str(row['id']), talk + ' / ' + row['sender'] + '\n' + row['text'])
+                    key = '個人LINE ' + str(row['id'])
+                    if row.get('group'):
+                        q.add(key, f"グループトーク「{row['talk']}」 / {row['sender']}\n{row['text']}")
+                    else:
+                        _direct_notice(q, key, row['talk'], row['text'])
                 q.put('line:' + path.name, f.tell())
 
 
