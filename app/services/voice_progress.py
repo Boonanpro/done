@@ -70,8 +70,10 @@ def site_of(job):
     host = re.sub(r'^https?://(www\.)?([^/]+).*$', r'\2', url.group(1))
     if not host or host.startswith(('localhost', '127.0.0.1')) or host.endswith('paina.info'):
         return '', ''   # Dan's own pages and screens are not news
-    title = re.search(r'タイトル:\s*([^\n]{1,60})', text)
+    title = re.search(r'タイトル:[ \t]*([^\n]{1,60})', text)   # an empty title is not the next line (12/18:「画面の本文:」)
     name = title.group(1).strip() if title else ''
+    if name.endswith((':', '：')):
+        name = ''
     return host, f'「{name}」（{host}）' if name and name != host else host
 
 

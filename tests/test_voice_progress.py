@@ -130,3 +130,10 @@ def test_nothing_is_told_while_either_side_talks():
     assert not vp.calm(SimpleNamespace(speaking_until=now + 1, heard_at=0, routing_until=0), now)
     assert not vp.calm(SimpleNamespace(speaking_until=0, heard_at=now - .5, routing_until=0), now)
     assert not vp.calm(SimpleNamespace(speaking_until=0, heard_at=0, routing_until=now + 1), now)
+
+
+def test_an_empty_page_title_is_not_read_from_the_next_line():
+    """12/18 test call: 「今は「画面の本文:」（shinkansen2.jr-central.co.jp）を見ている」 was said as the site's name."""
+    from app.services.voice_progress import site_of
+    job = {'last_observation': {'text': 'URL: https://shinkansen2.jr-central.co.jp/RSV_P/\nタイトル:\n画面の本文:\nスマートEX'}}
+    assert site_of(job) == ('shinkansen2.jr-central.co.jp', 'shinkansen2.jr-central.co.jp')
