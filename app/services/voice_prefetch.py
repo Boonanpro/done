@@ -251,6 +251,14 @@ class Prefetch:
         history = getattr(self.dialogue, 'history', [])
         turn = next((i for i in range(len(history)-1, -1, -1) if history[i]['role'] == 'user'), -1)
         state = {'utterance_so_far': text}
+        if 'route' in asked and turn > 0:
+            # what was said before these words: 「うん、お願い」 after Dan's question is work, 「さっきの1軒目、何分だっけ？」 after
+            # Dan told it is not (12/18: Jev alone decides whether work starts, Router.unrouted_request)
+            # (the question reads the last 本人 of conversation as the request, as the router's does)
+            before = [{'role': '本人' if t['role'] == 'user' else 'ダン', 'text': t['text'].strip()[-400:]}
+                      for t in history[:turn] if t['text'].strip()][-6:]
+            if before:
+                state['conversation'] = before + [{'role': '本人', 'text': text}]
         editor = getattr(self.dialogue, 'editor', None) if self.dialogue is not None else None
         if editor is not None:   # the same place the delegation's route is chosen with (voice_router.route)
             state['call_place'] = await asyncio.to_thread(editor.place)
@@ -267,6 +275,7 @@ class Prefetch:
                 choice, probability = voice_router.chosen(answers, 'route')
                 self.dialogue.routing_events.append(dict(
                     words=text, turn=turn, preliminary=True, route=choice, probability=round(probability, 3),
+                    starts=voice_router.starting(answers),   # its options that start something, summed (voice_router.starts)
                     at=time.monotonic(),   # the router hands a request it heard and nobody delegated (Router.unrouted_request)
                     look=voice_router.looks(answers, text, threshold) if answers else None,
                     ms=got.get('elapsed_ms'), model=model,

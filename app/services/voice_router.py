@@ -60,7 +60,15 @@ PLACES = ('here', 'seek', 'luna', 'astra')
 LOCKED = {'end': ('here',), 'none': ('here',)}   # ending the call cannot wait for a model; nothing to do is done nowhere
 # none (12/17): no request at all. When 'work' took every request (12/16) it took 「もしもし、聞こえてる？」 too: the ear read
 # it as work at 94%, the router started work from it on its own, and the work said 「うん、聞こえてるよ」 again (4 times in
-# a 4-minute test call). Picked up by the router itself (auto) it starts nothing; delegated by the speech model it is work.
+# a 4-minute test call). It starts nothing, whoever asked (12/18 below).
+#
+# Only Jev decides whether work starts (2026-12-18, the owner: 「ちゃんと動作するようになったなら安全策はいらない。バグの温床に
+# なるし美しくない」, then 「進めて」). Until then the speech model decided too: what it delegated became work even when Jev
+# said none, a promise in Dan's own words (「見てみるね」) started work, and the ear's catch (heard) started what the speech
+# model had not delegated. In the test call of 12/17 run3 the speech model answered 「さっきの1軒目、駅から何分だっけ？」
+# itself (「徒歩4分だよ」) and the catch started work on the same words. Now the owner's settled words reach Jev once, by
+# whichever comes first: the speech model's delegation (at once), his typed words (at once) or the ear (after he and Dan
+# are quiet). Jev reads the conversation and chooses; the speech model only talks.
 RESERVED = ('reply', 'stop', 'change', 'new', 'other', 'editor', 'flow', 'explain', 'revise', 'lookup', 'site', 'app',
             'make', 'dan', 'document', 'message')   # names the program already gives another meaning
 
@@ -112,19 +120,13 @@ def route_keys():
 # was routed as a new site job named 「はい、押したよ」, and a second job then did the same work (11/7 12:25).
 # REPLY: the text is ~/.dan/workspace/prompts/call/router-reply.md (seed app/prompts/seed/), read at each use (prompt_store).
 # CALENDAR: the text is ~/.dan/workspace/prompts/call/router-calendar.md (seed app/prompts/seed/), read at each use (prompt_store).
-# Dan said he would do something and no request reached here: 「R630の公式ページへのリンクを入れて、先生宛てのメールを作り
-# 直すね。ちょっと待ってて」 (11/5 15:12) and nothing ran; the owner asked twice whether the mail was done, heard 「まだ」 and
-# waited 7 min. The promise is read at the end of Dan's turn, once he has been quiet PROMISE_QUIET_S.
-# PROMISE: the text is ~/.dan/workspace/prompts/call/router-promise-words.md (seed app/prompts/seed/), read at each use (prompt_store).
 ASKING = re.compile(r'(？|\?|くれる|ですか|でしょうか|かな|どれ|どの|合ってる|いい[？?]?$)')
-PROMISE_QUIET_S = 2.0
-PROMISE_TAIL = 70         # the promise is among the last characters of Dan's turn (not 「確認するね。…」 followed by the answer itself)
-# The ear (voice_prefetch) heard a request for work and Dan only said 「聞いてるよ。今やってるからね」: nothing was handed, and
-# the three corrections of 11/27 23:44 (the title top left, the font, the last video's thumbnail) reached no work. When the
-# ear judged the owner's words since the last delegation to be work and nobody handed them, the router hands them itself
-# once the owner has been quiet HEARD_QUIET_S, whatever Dan said.
+# The owner's words that no delegation took (the speech model only said 「聞いてるよ。今やってるからね」, 11/27 23:44, and the
+# three corrections reached no work) go to Jev once he has been quiet HEARD_QUIET_S and Dan DAN_QUIET_S, when the ear's
+# Jev, reading the conversation, put them at least at the threshold on options that start something.
+DAN_QUIET_S = 2.0
 HEARD_QUIET_S = 4.0
-WORK_ROUTES = TO_CHAT_DAN + ('document', 'message', 'lookup', 'change:')
+STARTS = ('astra', 'seek', 'luna')   # the places where something starts (here answers on the spot or does nothing)
 ANSWER_CHARS = 30         # the owner's words this short, after Dan asked back, answer that question: the earlier request goes with them
 LOOK_ASKED = re.compile(r'画面(?:を|も)?(?:見て|みて|見える|見えて|見ながら|確認して)|(?:これ|ここ)(?:を)?見て')
 NO_LOOK = ('status', 'clock', 'reply', 'end', 'stop:')   # answered from the call's own state: nothing on the screen helps
@@ -236,6 +238,19 @@ def place_probability(answers, name, route, chosen_places=None):
     return sum(float(p or 0) for option, p in probabilities.items() if destination(option, chosen_places) == place)
 
 
+def starts(event, chosen_places=None):
+    """How sure the ear's Jev was that the owner's words start something (work, a lookup, Luna), its options summed."""
+    if 'starts' in event:
+        return float(event.get('starts') or 0)
+    return float(event.get('probability') or 0) if place_of(event.get('route'), chosen_places) in STARTS else 0.0
+
+
+def starting(answers, chosen_places=None):
+    probabilities = ((answers or {}).get('route') or {}).get('probabilities') or {}
+    table = places() if chosen_places is None else chosen_places
+    return round(sum(float(p or 0) for key, p in probabilities.items() if place_of(key, table) in STARTS), 3)
+
+
 def route_choice(answers, running, threshold, chosen_places=None):
     """Return the effective route and the precise question/option that determined it."""
     # Asking to see a timeline is not a revision of a running editing job.
@@ -331,10 +346,9 @@ class Router:
         self.send_lock = asyncio.Lock()   # shared by the transcript windows of one call
         self.stage_requests = asyncio.Lock()   # a revision uses the draft made by the preceding request
         self.closed = False
-        self.auto = False           # this delegation was picked up by the router itself (answer(auto=True))
+        self.auto = False           # the owner's words reached Jev from the ear, not from a delegation (answer(auto=True))
         self.answering = {}         # delegation id -> (label, started): requests the earlier backend (luna) is working on now
         self.last_words = ''        # the request of the last delegation (an answer to Dan's question goes on from it)
-        self.promises = set()       # Dan's turns already read for an unrouted promise
         self.marked_at = 0.0        # when the mark was last moved (time.monotonic())
         self.heard_handed = 0.0     # the owner's words (Dialogue.heard_at) the router handed itself as a heard request
         if observe_only:
@@ -342,7 +356,7 @@ class Router:
             return
         try:   # Jev's key and the owner's artifacts are read now, not on the first request (the first route took 415 ms)
             self.warming = asyncio.ensure_future(self.warm())
-            self.watching = asyncio.ensure_future(self.watch_promises())
+            self.watching = asyncio.ensure_future(self.watch_heard())
         except RuntimeError:
             self.warming = self.watching = None
 
@@ -367,15 +381,14 @@ class Router:
             await asyncio.sleep(60)
 
     # -- the delegation -------------------------------------------------------------------------------------------
-    async def watch_promises(self):
+    async def watch_heard(self):
+        """The owner's words that no delegation took go to Jev from here, once he and Dan are quiet."""
         while not self.closed:
             await asyncio.sleep(.4)
             try:
                 if self.unrouted_display():
                     self.heard_handed = self.dialogue.heard_at
                     self.start_promised('display')
-                elif self.unrouted_promise() is not None:
-                    self.start_promised('promise')
                 elif self.unrouted_request():
                     self.heard_handed = self.dialogue.heard_at
                     self.start_promised('heard')
@@ -404,27 +417,10 @@ class Router:
             return route in ('editor','flow','explain') and p >= .85
         return False
 
-    def unrouted_promise(self):
-        """The index of Dan's last turn when it ends with a promise to do something that no request carried: the owner
-        spoke since the last delegation, no delegation came after the owner's words, Dan has been quiet a while and did not
-        ask a question. None otherwise."""
-        history = self.dialogue.history
-        if not history or history[-1]['role'] != 'assistant': return None
-        index = len(history) - 1
-        if index in self.promises: return None
-        now = time.monotonic()
-        if now - self.spoke.get('dan_words', now) < PROMISE_QUIET_S or self.dialogue.routing_until > now: return None
-        self.promises.add(index)
-        tail = history[index]['text'].strip()[-PROMISE_TAIL:]
-        if not _PROMPTS['PROMISE']().search(tail) or ASKING.search(tail.split('。')[-1] or tail): return None
-        if self.dialogue.delegated_at >= self.dialogue.heard_at - .5: return None
-        if not any(t['role'] == 'user' for t in self.since_mark()): return None
-        return index
-
     def unrouted_request(self):
         """True when the ear judged the owner's words since the last delegation to be a request for work (a preliminary
         route of TO_CHAT_DAN or a change of running work, at the router's threshold), the owner has been quiet
-        HEARD_QUIET_S, Dan has been quiet PROMISE_QUIET_S, and no delegation came after the owner's words."""
+        HEARD_QUIET_S, Dan has been quiet DAN_QUIET_S, and no delegation came after the owner's words."""
         dialogue = self.dialogue
         now = time.monotonic()
         if not dialogue.history or dialogue.heard_at <= 0 or self.heard_handed >= dialogue.heard_at: return False
@@ -433,21 +429,19 @@ class Router:
         # 12/17: the ear judged a typed request as work 0.6 s after it came, and the work began 8.6 s later, after Dan's 「見てみるよ」)
         if getattr(dialogue, 'typed_at', None) != dialogue.heard_at:
             if now - dialogue.heard_at < HEARD_QUIET_S: return False
-            if now - self.spoke.get('dan_words', 0) < PROMISE_QUIET_S: return False
+            if now - self.spoke.get('dan_words', 0) < DAN_QUIET_S: return False
         if dialogue.delegated_at >= dialogue.heard_at - .5: return False
         if not any(t['role'] == 'user' and t['text'].strip() for t in self.since_mark()): return False
         try: threshold = float(prompt_store.text('call/router-threshold'))
         except Exception: threshold = CONFIDENT
         since = max(self.marked_at, dialogue.delegated_at)
-        return any(e.get('preliminary') and float(e.get('at') or 0) > since
-                   and (str(e.get('route') or '').startswith(WORK_ROUTES) or place_of(e.get('route')) in ('astra', 'seek'))
-                   and float(e.get('probability') or 0) >= threshold
+        return any(e.get('preliminary') and float(e.get('at') or 0) > since and starts(e) >= threshold
                    for e in list(getattr(dialogue, 'routing_events', ())))
 
     def start_promised(self, why):
         """Route the owner's words the way a delegation would be routed, without one: what is said goes in as commentary
         with no delegation id."""
-        if why in ('promise','heard'):
+        if why == 'heard':
             call_flow.observe(self.dialogue,why,'dispatch',call_flow.NODES[why][1])
             self.record('promise_unrouted', why=why)
         created = time.monotonic() - ACK_DELAY_MS / 1000   # past the acknowledgement: a notice of work begun goes in silently
@@ -540,7 +534,10 @@ class Router:
                         **({'given': given_text(given)} if given else {}), **({'auto': True} if auto else {}))
             if route in ('flow','explain','revise'):
                 return await window.flow_action(route,words,delegation_id,created)
-            if auto and route in ('status', 'end', 'none'):
+            if route == 'none':   # Jev: nothing to do. The speech model answers in its own words (ACK_DELAY_MS)
+                window.branch('reply', route, '頼みではないので、裏では何も始めません。')
+                return await window.reply(delegation_id, created, '', spoken=False)
+            if auto and route in ('status', 'end'):   # nobody asked the router: the speech model answers these itself
                 return
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
@@ -548,7 +545,7 @@ class Router:
             if route == 'other' and probability == 0:
                 window.dialogue.request_words, window.dialogue.request_from = words, window.mark
                 window.last_words = words
-                return await window.backup(words, delegation_id, created, auto=auto)
+                return await window.backup(words, delegation_id, created)
             await window.run(route, target, span, delegation_id, created)
         except Exception as exc:
             self.record('route_failed', delegation_id=delegation_id[:40], error_type=type(exc).__name__, detail=str(exc)[:160])
@@ -664,7 +661,9 @@ class Router:
             # The text-only fast routes cannot resolve a pointing gesture. The normal visual backend has the same work tools.
             return observed(('other', '', '', 1.0, 0), '手描きボードの絵があるため、文字だけでの振り分けを省きました。')
         running = self.running()
-        early = self.early_route(running, threshold, model)
+        # From the ear the words come after the owner and Dan were quiet: no hurry, and Jev reads what Dan said since
+        # (12/17 run3: 「さっきの1軒目、駅から何分だっけ？」 was already answered by the time the work began)
+        early = None if self.auto else self.early_route(running, threshold, model)
         if early is not None:
             prior = self.dialogue.prefetch.route_answer[1]
             return observed(early, '話している間の判断が最後の発言と一致しました。', prior.get('elapsed_ms'),
@@ -756,8 +755,6 @@ class Router:
                 return await self.lookup(words, delegation_id, created)
             if place == 'luna':
                 return await self.luna(delegation_id, created, route=route)
-            return await self.to_chat_dan(words, 'work', delegation_id, created)
-        if route == 'none':   # the speech model delegated it: it wanted something done, so it is work
             return await self.to_chat_dan(words, 'work', delegation_id, created)
         if route == 'status':
             self.branch('reply',route,'作業記録を読んで進み具合を答えます。')
@@ -999,7 +996,7 @@ class Router:
     async def replied(self, words, delegation_id, created):
         """The owner only answered what Dan asked of him. A summons said in this call is answered in the room that called
         (its work goes on from the owner's words there); otherwise only a sole running job can receive an unqualified answer.
-        No new work starts. With neither, the earlier backend reads the whole call (luna)."""
+        No new work starts: with neither, the speech model answers in its own words (12/18, Jev alone starts work)."""
         summons = [s for s in getattr(self.dialogue, 'summons', []) if time.monotonic() - s['at'] < SUMMON_REPLY_S]
         if summons and summons[-1].get('room_id'):
             s = summons[-1]
@@ -1010,22 +1007,21 @@ class Router:
                 return await self.reply(delegation_id, created, '呼び出した作業に伝えた。そこから先はその作業が続ける。')
             except Exception as exc:
                 self.record('reply_to_summons_failed', error_type=type(exc).__name__)
-        return await self.backup(words, delegation_id, created)
-
-    async def backup(self, words, delegation_id, created, *, auto=None):
-        """Where a request goes when nothing more particular took it (Jev did not answer, an answer with no one asking).
-        Until 12/17 it was Luna, which read the whole call and then mostly passed the words on to the running work and
-        said so: in the salon call of 12/17 11:17 the speech model got the same news three times in 18 s (twice from the
-        work, once from Luna). The words go to the work themselves: to the one running job of the call, without a word
-        on the call, or else as new work. Words the router picked up on its own (auto) start no new work."""
-        if auto is None:
-            auto = getattr(self, 'auto', False)
         running = [w for w in self.running() if w['kind'] == 'job']
         if len(running) == 1:
             return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
-        if auto:
-            self.record('backup_dropped', running=len(running), text=words[:200])
-            return await self.reply(delegation_id, created, '', spoken=False)
+        self.record('reply_unanswered', running=len(running), text=words[:200])
+        return await self.reply(delegation_id, created, '', spoken=False)
+
+    async def backup(self, words, delegation_id, created):
+        """Where a request goes when Jev gave no answer.
+        Until 12/17 it was Luna, which read the whole call and then mostly passed the words on to the running work and
+        said so: in the salon call of 12/17 11:17 the speech model got the same news three times in 18 s (twice from the
+        work, once from Luna). The words go to the work themselves: to the one running job of the call, without a word
+        on the call, or else as new work. Jev not answering is an outage, not a judgement: the request is not dropped."""
+        running = [w for w in self.running() if w['kind'] == 'job']
+        if len(running) == 1:
+            return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
         await self.look_at_screen('work', '', '', words)   # Jev unheard (look None): a shared screen goes to the work as files
         return await self.to_chat_dan(words, 'work', delegation_id, created)
 
@@ -1409,7 +1405,6 @@ _PROMPTS = {
     'WORK': lambda: prompt_store.sections('call/router-work'),
     'REPLY': lambda: prompt_store.sections('call/router-reply'),
     'CALENDAR': lambda: prompt_store.sections('call/router-calendar'),
-    'PROMISE': lambda: re.compile('(' + '|'.join(re.escape(w) for w in prompt_store.words('call/router-promise-words')) + ')'),
     'LUNA_RULES': lambda: prompt_store.text('call/luna-rules'),
     'LOOK': lambda: prompt_store.sections('call/router-look'),
     'LOOK_ASK': lambda: prompt_store.text('call/router-look-ask'),

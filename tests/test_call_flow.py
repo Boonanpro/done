@@ -102,7 +102,7 @@ async def test_semantic_map_and_selected_branch_handoff(call, monkeypatch):
 async def test_immediate_display_without_delegation(call):
     call.dialogue.add("user", "指示文出して")
     call.dialogue.heard_at -= 1
-    watcher = asyncio.create_task(call.watch_promises())
+    watcher = asyncio.create_task(call.watch_heard())
     try:
         await asyncio.sleep(0.9)
         assert call.stage.direct["kind"] == "flow" and call.reply.await_count == 1
@@ -132,8 +132,8 @@ def test_map_covers_every_emitted_node():
     ).read_text()
     for node in call_flow.NODES:
         assert f"id: '{node}'" in src
-    for source in ["heard", "promise"]:
-        assert call_flow.history_event(dict(phase="promise_unrouted", why=source))[0] == source
+    for source in ["heard", "promise"]:   # promise: records from before 12/18, when Dan's own promise started work
+        assert call_flow.history_event(dict(phase="promise_unrouted", why=source))[0] == "heard"
 
 
 def test_map_button_follows_session_and_does_not_restore_over_new_work(call, monkeypatch):

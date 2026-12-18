@@ -181,14 +181,29 @@ async def test_without_jev_while_one_work_runs_the_words_join_it_silently(monkey
 
 
 @pytest.mark.asyncio
-async def test_words_picked_up_by_the_router_itself_start_no_new_work(monkeypatch):
-    handed = []
-    async def to_chat_dan(*a, **k): handed.append(a)
-    r, sent, log = router(monkeypatch, Judge(available=False), said=['うーんそうだな'])
+@pytest.mark.parametrize('delegation_id', ['del_n', 'auto-n'])
+async def test_jev_alone_decides_that_nothing_starts_whoever_asked(monkeypatch, delegation_id):
+    """12/18: what the speech model delegated became work even when Jev said none. Now none starts nothing either way,
+    and the speech model answers in its own words (nothing is given to it)."""
+    started = []
+    r, sent, log = router(monkeypatch, Judge({'route': answer('none', .95)}), said=['さっきの1軒目、駅から何分だっけ？'])
     monkeypatch.setattr(r, 'running', lambda: [])
-    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
-    await r.backup('うーんそうだな', 'auto-1', time.monotonic(), auto=True)
-    assert handed == []
+    async def to_chat_dan(*a, **k): started.append(a)
+    monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
+    await r.answer(delegation_id, time.monotonic(), auto=delegation_id.startswith('auto-'))
+    assert started == []
+    assert not [e for e in sent if e.get('type') in ('session.commentary.append', 'conversation.item.create')]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_with_no_one_to_answer_starts_nothing_even_when_delegated(monkeypatch):
+    started = []
+    r, sent, log = router(monkeypatch, Judge({'route': answer('reply', .9)}), said=['うん'])
+    monkeypatch.setattr(r, 'running', lambda: [])
+    async def to_chat_dan(*a, **k): started.append(a)
+    monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
+    await r.answer('del_r', time.monotonic())
+    assert started == []
 
 
 @pytest.mark.asyncio
