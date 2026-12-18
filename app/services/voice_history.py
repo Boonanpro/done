@@ -5,6 +5,11 @@
 # assumed to bound tokens; they do not for digits, symbols and table pipes. Counted with the model family's tokenizer,
 # with room left for the wrapper text and the room's file list.
 BUDGET_TOKENS = 6000
+# What Dan said aloud in earlier calls (saved with 🎙) is not given back to the next call. In the owner's 12/18 12:28 call
+# the room's last 96 messages held about 30 of Dan's spoken turns from the 12/17 20:38 call, strung with 「ごめんね、待っ
+# ててね」, and the speech model spoke that way from its first update on, after updates that held only facts. The owner's
+# own spoken words stay, and what the work found is in the room as its own (unspoken) messages.
+SPOKEN = '🎙'
 
 
 def _counter():
@@ -22,10 +27,13 @@ def room_history(messages, budget=BUDGET_TOKENS):
     kept = []
     remaining = budget
     for message in sorted(messages, key=lambda m: m.get('created_at') or '', reverse=True)[:96]:
-        text = (message.get('content') or '').strip().removeprefix('🎙').strip()
+        raw = (message.get('content') or '').strip()
+        role = 'user' if message.get('sender_type') in ('human', 'user') else 'assistant'
+        if role == 'assistant' and raw.startswith(SPOKEN):
+            continue
+        text = raw.removeprefix(SPOKEN).strip()
         if not text:
             continue
-        role = 'user' if message.get('sender_type') in ('human', 'user') else 'assistant'
         text = f"[{message.get('created_at', '')}] {text}"
         cost = count(text) + 10
         if cost > remaining:

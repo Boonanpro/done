@@ -934,6 +934,9 @@ class Router:
         self.branch('parallel',route,'本人の依頼を並行作業に渡します。')
         label = label_of(words)
         target = work_room(self.dialogue, self.room_id)
+        # several things asked in one breath become one job each, side by side (split_request); read while the room is
+        split = (asyncio.create_task(split_request(words))
+                 if route == 'work' and not carried and getattr(self.dialogue, 'editor', None) is None else None)
         with prompt_store.observed_reads() as reads:
             draft = None
             if route in ('message', 'document', 'lookup', 'make', 'other', 'work'):
@@ -943,9 +946,13 @@ class Router:
                     draft = await asyncio.to_thread(room_context, self.user_id, target, card, str(self.session_id))
                 except ValueError:
                     if not card or route == 'message':
+                        if split: split.cancel()
                         raise
                     # A closed draft cannot prevent unrelated work from starting.
                     draft = {'room':str(target), 'provider':'live', 'session':str(self.session_id), 'proposal':None}
+            parts = await split if split else []
+            if parts:
+                return await self.start_parts(parts, draft, reads, delegation_id, created)
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried,
                                        **({'draft_context': draft} if draft else {}))
         if out.get('no_request'):
@@ -957,6 +964,28 @@ class Router:
         if job_id: self.jobs[job_id] = label
         self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id, text=words[:600])
         await self.reply(delegation_id, created, '', spoken=False)   # Dan acknowledges it in his own words (call/router-job-started is no longer given, 12/17)
+
+    async def start_parts(self, parts, draft, reads, delegation_id, created):
+        """One job for each thing asked, started together, each with its own name: Jev reads the running jobs by name, so
+        what the owner adds later reaches the job doing the same thing (12/18: 「勉強会は今日予約して」 went to a new job
+        because the one doing it was named after the eSIM)."""
+        self.record('request_split', parts=len(parts), titles=[p['title'] for p in parts])
+        outs = await asyncio.gather(*(start_chat_dan(self.user_id, self.room_id, self.dialogue, part_words(p, parts),
+                                                     title=p['title'], **({'draft_context': draft} if draft else {}))
+                                      for p in parts), return_exceptions=True)
+        refused = []
+        for p, out in zip(parts, outs):
+            out = out if isinstance(out, dict) else {'accepted': False, 'error': type(out).__name__}
+            job_id = (out.get('receipt') or {}).get('id') if out.get('accepted') else None
+            if not job_id:
+                refused.append(p['title'] or label_of(p['words']))
+                self.record('route_job_refused', route='work')
+                continue
+            self.jobs[job_id] = label_of(p['title'] or p['words'])
+            self.record('route_job_started', route='work', job_id=str(job_id), prompts=list(reads), split=True, text=p['words'][:600])
+        if refused:
+            return await self.reply(delegation_id, created, '「' + '」「'.join(refused) + '」を始められなかった。')
+        await self.reply(delegation_id, created, '', spoken=False)
 
     async def stop(self, route, delegation_id, created):
         _, kind, work_id = route.split(':', 2)
@@ -1378,7 +1407,38 @@ async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=Fal
     return task, editor, frames
 
 
-async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, internal_check=False, draft_context=None):
+# SPLIT: the text is ~/.dan/workspace/prompts/call/router-split.md (seed app/prompts/seed/), read at each use (prompt_store).
+# One request with several things in it was one job doing them in turn (12/18 12:28: eSIM, the salon and brows, a study
+# meeting and saving a LINE flow; twelve minutes in, the eSIM had only just begun, and the second half was never reached).
+# DeepSeek Flash without thinking answers in about 0.8 s (with thinking low 3.8 s, default 10 s), read while the room's
+# context is read; past SPLIT_TIMEOUT_S, or on any failure, the request goes as one job as before.
+SPLIT_MODEL = 'deepseek-flash'
+SPLIT_TIMEOUT_S = 4.0
+
+
+async def split_request(words):
+    """[{'title', 'words'}, ...] when the owner asked for two or more separate things; [] for one (or no answer)."""
+    from app.services.voice_lookup import _client
+    try:
+        response = await asyncio.wait_for(_client(SPLIT_MODEL).chat.completions.create(
+            model=SPLIT_MODEL, reasoning_effort='none', max_tokens=1500, response_format={'type': 'json_object'},
+            messages=[{'role': 'system', 'content': _PROMPTS['SPLIT']()}, {'role': 'user', 'content': words}]), SPLIT_TIMEOUT_S)
+        jobs = json.loads(response.choices[0].message.content or '{}').get('jobs') or []
+    except Exception:
+        return []
+    jobs = [{'title': str(j.get('title') or '').strip()[:30], 'words': str(j.get('words') or '').strip()}
+            for j in jobs if isinstance(j, dict)]
+    jobs = [j for j in jobs if j['words']]
+    return jobs if len(jobs) > 1 else []
+
+
+def part_words(part, parts):
+    others = [p['title'] or label_of(p['words']) for p in parts if p is not part]
+    return (part['words'] + chr(10) + '（同じ発言で頼まれた別の件「' + '」「'.join(others)
+            + '」は、別の作業が同時に進めている。この作業は「' + (part['title'] or label_of(part['words'])) + '」だけを進める）')
+
+
+async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, internal_check=False, draft_context=None, title=''):
     if not words.strip() or re.fullmatch(r'(?:[んうンウンー〜、。,.!！?？\s]|はい|ええ|おっけー|オッケー|なるほど)+', words, re.I):
         return {'accepted': False, 'no_request': True, 'error': '作業の依頼はありません。'}
     from app.services import voice_editor
@@ -1392,7 +1452,7 @@ async def start_chat_dan(user_id, room_id, dialogue, words, carried='', *, inter
         for moment, dest in frames:
             loop.run_in_executor(None, voice_editor.draw_frame, editor.asset_room_id, editor.content_id, moment, dest)
     try:
-        return await execute({'action': 'work', 'task': task, 'engine': 'make',
+        return await execute({'action': 'work', 'task': task, 'engine': 'make', **({'title': title} if title else {}),
                               **({'target_room_id': target} if target != room_id else {})},
                              room_id, user_id, voice_handoff=True, internal_check=internal_check, **({'draft_context': draft_context} if draft_context else {}))
     except Exception as exc:
@@ -1403,6 +1463,7 @@ _PROMPTS = {
     'ROUTES': lambda: prompt_store.sections('call/router-routes'),
     'ASK': lambda: prompt_store.text('call/router-ask'),
     'WORK': lambda: prompt_store.sections('call/router-work'),
+    'SPLIT': lambda: prompt_store.text('call/router-split'),
     'REPLY': lambda: prompt_store.sections('call/router-reply'),
     'CALENDAR': lambda: prompt_store.sections('call/router-calendar'),
     'LUNA_RULES': lambda: prompt_store.text('call/luna-rules'),

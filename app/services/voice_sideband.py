@@ -584,13 +584,15 @@ def spoken_title(job):
 
 async def tell_notes(send, pacer, jobs, dialogue, record):
     """How the call's work goes, told without being asked when the conversation is quiet (voice_progress): one update at
-    a time, as facts the speech model says in its own words. Named as before: the call's map reads who gave a text by
-    this name (dev-lead call-scene, flow-build)."""
+    a time, as facts the speech model says in its own words; nothing after the owner asked for quiet. Named as before:
+    the call's map reads who gave a text by this name (dev-lead call-scene, flow-build)."""
     from app.services import voice_progress
     if not voice_progress.calm(dialogue):
         return
+    hush = voice_progress.hushed(dialogue)
+    idle = voice_progress.idle(dialogue) if dialogue is not None else None
     for job in jobs:
-        text = pacer.due(job)
+        text = pacer.due(job, hush=hush, idle=idle)
         if text:
             from app.services.voice_say import say
             said = await say(send, 'note', text, record)

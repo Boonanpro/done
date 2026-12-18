@@ -24,6 +24,19 @@ So the call is given facts about the work, never lines (the speech model says th
   given counts, a result too: `told`), none in the first FIRST_S of a job (Dan has just acknowledged it himself).
 With nothing new, nothing is said. A job that has finished is not told about on the way: its result follows
 (voice_sideband.job_feed).
+
+Fewer updates (2026-12-18). In the owner's 12/18 12:28 call 21 of Dan's 23 turns in ten minutes came from updates,
+against 6 of the owner's, four jobs running; with nothing found and nothing to ask, a turn ended on 「待っててね」 and grew
+into 「ごめんね、待っててね、急ぐからね」 strung many times in one turn, and six seconds after his 「うるさい」 and Dan's
+「黙ってるね」 the next update had him talking again. Giving where the work is silently (thinking, as OpenAI's delegation
+guide puts background progress) was tried in a test call the same day: Dan spoke within a second of each of the five
+(「今はホットペッパービューティーで…見てるところ」); the guide itself says silence is not guaranteed, and voice_say's rule
+holds (what is given is said). So what is given is what may be said, and less of it:
+- a new fact as it comes (GAP_S apart);
+- where the work is only when the whole call has been quiet for STATUS_QUIET_S (no update, nobody speaking), one at a
+  time across all jobs;
+- after the owner told Dan to be quiet (HUSH), nothing on the way until he speaks again. Results, questions and failures
+  are not this file's (voice_sideband.job_feed) and are said.
 """
 import re
 import time
@@ -33,6 +46,7 @@ FIRST_S = 6.0       # GPT-Live has just said its own 「見てみるね」
 GAP_S = 10.0        # between two things given about the call's work (FLINTERS: 3 s or more, 1-2 lines)
 CALM_S = 1.5        # after the last words of either side
 QUIET_S = 20.0      # nothing marked or told about a job for this long: where the work is now may be told
+STATUS_QUIET_S = 30.0   # and nothing given or said in the whole call for this long (12/18: one site after another)
 FACTS = 2           # facts put together into one update
 ACK_ONLY = re.compile(r'^(?:了解|りょうかい|わかった|分かった|OK|オッケー|はい|うん|承知)[、。!！,\s]')
 PROMISE = re.compile(r'(?:するね|見るね|探すね|調べるね|確認するね|みるね|しておくね|やるね)[。!！]?$')
@@ -41,6 +55,17 @@ PROMISE = re.compile(r'(?:するね|見るね|探すね|調べるね|確認す�
 NEXT = re.compile(r'(?:確認|調べ|探|検索|見|比べ|選|照合|開|進)[^。]{0,8}(?:します|する|しています|している|中|ます|る)$')
 FOUND = re.compile(r'\d|満席|空き|空いて|見つか|分かっ|わかっ|なかった|あった|でした|だった|ました|完了|でき|無い|ない|ある|誤り|間違')
 RUNNING = ('queued', 'running')
+# The owner asked Dan to be quiet (12/18 12:36:30 「うるさい」). Until he says something else, nothing about the work on
+# the way is given (facts wait; results are still said).
+HUSH = re.compile(r'うるさい|黙って|だまって|静かにして|しずかにして|喋らないで|しゃべらないで|話しかけないで|口を?閉じて')
+
+
+def hushed(dialogue):
+    """The owner's last words asked Dan to be quiet."""
+    for turn in reversed(getattr(dialogue, 'history', None) or []):
+        if turn.get('role') == 'user':
+            return bool(HUSH.search(str(turn.get('text') or '')[-60:]))
+    return False
 
 
 def sentences(text):
@@ -135,11 +160,12 @@ class Pacer:
         """Something about the call's work was given now (a result): the next update waits GAP_S from here."""
         self.last_told = self.now()
 
-    def due(self, job, events=None):
-        """What to tell about this job now ('' for nothing), and marks it told. The caller checks the conversation."""
+    def due(self, job, events=None, hush=False, idle=None):
+        """What to tell about this job now ('' for nothing), and marks it told. `hush`: the owner asked for quiet.
+        `idle`: seconds since either side last spoke (None: not known). The caller checks the conversation is calm."""
         j = self.jobs.get(job['id'])
         now = self.now()
-        if j is None or job.get('state') not in RUNNING or now - j.born < FIRST_S or now - self.last_told < GAP_S:
+        if hush or j is None or job.get('state') not in RUNNING or now - j.born < FIRST_S or now - self.last_told < GAP_S:
             return ''
         title = self.title_of(job)
         head = f'途中経過（{title}）: ' if title else '途中経過: '
@@ -147,7 +173,8 @@ class Pacer:
             facts, j.facts = j.facts[-FACTS:], []
             j.told_facts.update(facts)
             text = head + '。'.join(f.rstrip('。') for f in facts) + '。'
-        elif now - j.marked_at >= QUIET_S and now - j.told_at >= QUIET_S:
+        elif (now - j.marked_at >= QUIET_S and now - j.told_at >= QUIET_S and now - self.last_told >= STATUS_QUIET_S
+              and (idle is None or idle >= STATUS_QUIET_S)):
             host, place = site_of(job)
             doing = doing_of((job.get('events') or []) if events is None else events)
             if host and host not in j.sites:
@@ -162,6 +189,12 @@ class Pacer:
             return ''
         j.told_at = self.last_told = now
         return text
+
+
+def idle(dialogue, now=None):
+    """Seconds since either side last spoke."""
+    now = time.monotonic() if now is None else now
+    return now - max(getattr(dialogue, 'speaking_until', 0) - 1.2, getattr(dialogue, 'heard_at', 0))
 
 
 def calm(dialogue, now=None):
