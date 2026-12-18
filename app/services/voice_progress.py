@@ -56,7 +56,7 @@ NEXT = re.compile(r'(?:確認|調べ|探|検索|見|比べ|選|照合|開|進)[^
 FOUND = re.compile(r'\d|満席|空き|空いて|見つか|分かっ|わかっ|なかった|あった|でした|だった|ました|完了|でき|無い|ない|ある|誤り|間違')
 RUNNING = ('queued', 'running')
 # The owner asked Dan to be quiet (12/18 12:36:30 「うるさい」). Until he says something else, nothing about the work on
-# the way is said; it is still given silently.
+# the way is given (facts wait; results are still said).
 HUSH = re.compile(r'うるさい|黙って|だまって|静かにして|しずかにして|喋らないで|しゃべらないで|話しかけないで|口を?閉じて')
 
 
