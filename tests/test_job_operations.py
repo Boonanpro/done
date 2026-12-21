@@ -25,7 +25,7 @@ def test_codex_call_operations(call):
     job=read(call)
     run,web = job['operations']
     assert run['programs']==['cat','python dan_calendar.py']
-    assert run['skills']==['.claude/skills/calendar/SKILL.md']
+    assert run['skills']==['skills/calendar/SKILL.md']
     assert run['ms']==121 and run['status']=='finished' and run['end']>=run['at']
     assert web['end_only'] and 'ms' not in web
     assert web['targets']==['大阪 天気']
