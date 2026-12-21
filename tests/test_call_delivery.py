@@ -133,3 +133,20 @@ async def test_ambiguous_correction_never_goes_to_both_or_starts_a_duplicate():
     await r.backup('新幹線は14時で','auto-2',time.monotonic())
     assert r.change.await_count == 1 and r.change.await_args.args[0] == 'change:job:b'
     r.to_chat_dan.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_followup_title_does_not_invent_a_subject_from_the_split_prompt(monkeypatch):
+    words = '早すぎる。14時ちょうどか少し過ぎがいい。もう一度選び直して'
+    d = voice_sideband.Dialogue()
+    d.add('user', '明日の新幹線を選んで')
+    d.add('assistant', '13時43分着です')
+    d.add('user', words)
+    r = router.Router('s','u','r',d,AsyncMock(),lambda *a,**kw:None,{},observe_only=True)
+    monkeypatch.setattr(router,'split_request',AsyncMock(return_value=[{'title':'眉毛の時間変更','words':words}]))
+    monkeypatch.setattr('app.services.draft_voice_work.room_context',lambda *a:None)
+    submit = AsyncMock(return_value={'accepted': True, 'receipt':{'id':'train'}})
+    monkeypatch.setattr(router,'start_chat_dan',submit)
+    await r.to_chat_dan(words,'work','auto-1',time.monotonic())
+    assert '眉毛' not in submit.await_args.kwargs['title'] and '眉毛' not in r.jobs['train']
+    assert submit.await_args.args[3] == words

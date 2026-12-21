@@ -981,6 +981,13 @@ class Router:
             if len(parts) > 1:
                 return await self.start_parts(parts, draft, reads, delegation_id, created)
             title = parts[0]['title'] if parts else ''
+            # A splitter only sees the latest words. On a follow-up it borrowed the
+            # subject of its example (a salon) for a train. Leave an unsupported
+            # name to the normal job namer, which also sees the transcript.
+            if title:
+                subject = re.split(r'[のをがはにへでと、：: ]', title, maxsplit=1)[0]
+                if subject and subject.casefold() not in spoken_text(words).casefold():
+                    title = ''
             if title: label = label_of(title)
             out = await start_chat_dan(self.user_id, self.room_id, self.dialogue, words, carried=carried, title=title,
                                        **({'draft_context': draft} if draft else {}))
