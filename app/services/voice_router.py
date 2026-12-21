@@ -619,13 +619,20 @@ class Router:
         """The recent turns for Jev, the owner's words since the last delegation as the last turn."""
         history = self.dialogue.history
         index, offset = self.mark
-        turns = []
-        for i, t in enumerate(history):
-            if i == index and offset and t['role'] == 'user':
-                turns.append({'role': 'user', 'text': t['text'][:offset]})
-                turns.append({'role': 'user', 'text': t['text'][offset:]})
-            else:
+        # The last deltas can arrive after Live starts replying. Keep that reply
+        # out of the decision about this turn, and never leave Jev a final 「。」.
+        turns = history[:index]
+        if offset and index < len(history):
+            t = history[index]
+            turns.append({'role': t['role'], 'text': t['text'][:offset]})
+        current = []
+        for t in self.since_mark():
+            if t['role'] == 'user':
+                current.append(t['text'])
+            elif not current:
                 turns.append(t)
+        if current:
+            turns.append({'role': 'user', 'text': ''.join(current)})
         return [{'role': '本人' if t['role'] == 'user' else 'ダン', 'text': t['text'].strip()[:600]} for t in turns if t['text'].strip()][-limit:]
 
     def running(self):

@@ -150,3 +150,18 @@ async def test_followup_title_does_not_invent_a_subject_from_the_split_prompt(mo
     await r.to_chat_dan(words,'work','auto-1',time.monotonic())
     assert '眉毛' not in submit.await_args.kwargs['title'] and '眉毛' not in r.jobs['train']
     assert submit.await_args.args[3] == words
+
+
+def test_late_punctuation_is_part_of_the_request_even_when_dan_has_started_speaking():
+    d = voice_sideband.Dialogue()
+    r = router.Router('s','u','r',d,AsyncMock(),lambda *a,**kw:None,{},observe_only=True)
+    d.add('user','会議室を選んで')
+    r.claim_request()
+    d.add('assistant','青の間です')
+    d.add('user','参加者が6人に増えたから、選び直して')
+    d.add('assistant','6')
+    d.add('user','。')
+    d.add('assistant','人なら')
+    assert r.conversation() == [{'role':'本人','text':'会議室を選んで'}, {'role':'ダン','text':'青の間です'},
+                                {'role':'本人','text':'参加者が6人に増えたから、選び直して。'}]
+    assert d.history[-1]['text'] == '人なら'
