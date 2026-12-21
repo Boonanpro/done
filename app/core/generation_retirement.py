@@ -84,6 +84,29 @@ def retire_once():
                 psutil.Process(release['owner']['pid']).terminate()
             release['retired'] = True
             G.write(path.stem, release)
+    stop_leftover_sandboxes()
+
+
+def stop_leftover_sandboxes():
+    """A retired release's Sandbox still running after its Core is gone (2026-12-21: the 13:17 release's Sandbox
+    outlived its Core for hours, held up by a paused video streamed through lan_media_server). Matched by its own
+    command line, port and release folder, so a newer release that reuses the port and detached jobs are never hit."""
+    import psutil
+    retired = set()   # (port, folder): ports are reused by later releases
+    for path in G.ROOT.glob('release-*.json'):
+        release = G.read(path.stem)
+        if release and release.get('retired') and not G.living(release.get('owner')) and release.get('root'):
+            retired.add((str(release['sandbox']), release['root']))
+    if not retired: return
+    for process in psutil.process_iter(['cmdline']):
+        try:
+            line = process.info['cmdline'] or []
+            if 'app.sandbox.main:app' not in line or '--port' not in line: continue
+            port = line[line.index('--port') + 1]
+            if (port, process.cwd()) in retired:
+                process.kill()
+        except (psutil.Error, IndexError, ValueError):
+            continue
 
 
 def start():
