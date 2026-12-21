@@ -472,12 +472,16 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
             text = '\n'.join(fresh) or s['task']
         except Exception as exc:
             log.warning('parallel job %s: resume failed: %s', job_id[:8], exc)
+    # The first turn can start after additional voice instructions have arrived.
+    # On a new thread those inputs must accompany the task before marking them applied.
+    if not thread and fresh:
+        text += '\n' + '\n'.join(fresh)
     if not thread and room_model(row['room_id']) == 'astra':
         room_thread = thread_id_from_session(_load_session(row['room_id']))
         if room_thread:
             try:
                 thread = (await owner.rpc('thread/fork', {'threadId': room_thread, 'ephemeral': False, **common}))['thread']['id']
-                text = '（ここから並行作業）\n' + s['task']
+                text = '（ここから並行作業）\n' + text
             except Exception as exc:
                 log.warning('parallel job %s: fork failed: %s', job_id[:8], exc)
     persistent = bool(thread)
@@ -485,7 +489,8 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
         context = await reseed if reseed is not None else \
             await asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000)
         thread = (await owner.rpc('thread/start', {**common, 'ephemeral': True}))['thread']['id']
-        text = f"{context}\n\n（ここから並行作業）\n{s['task']}" if context else s['task']
+        if context:
+            text = f"{context}\n\n（ここから並行作業）\n{text}"
     owner.thread_id = thread
     text = await asyncio.to_thread(_with_memory, text)
     owner.turn_id = (await owner.rpc('turn/start', {'threadId': thread, 'input': [{'type': 'text', 'text': text}]}))['turn']['id']

@@ -114,8 +114,11 @@ async def test_memory_on_new_and_resumed_worker_turn(monkeypatch,tmp_path):
     for n in range(2):
         if n:
             command_job_state.change(job,lambda x:x.update(persistent_thread=True))
+        command_job_state.control(job,'u','r','update',f'追加の条件{n}')
         index.write_text(f'着く時刻の確かめ方{n}')
         await command_job_runner._start_parallel_codex(owner,job,{'room_id':'r','user_id':'u'},{'id':'p'},'指示',{})
+    assert [t.count(f'追加の条件{i}') for i,t in enumerate(turns)] == [1,1]
+    assert '追加の条件0' not in turns[1]
     assert [t.count(f'着く時刻の確かめ方{i}') for i,t in enumerate(turns)] == [1,1]
 
 
