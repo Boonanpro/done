@@ -466,6 +466,8 @@ def main(argv):
             print('\n'.join(steps))
             if hints:
                 print('入れ替えが要るもの:\n  ' + '\n  '.join(hints))
+            print('入れ替えた後、本人に使われている物の版は `python ' + (LIVE / 'scripts' / 'drift.py').as_posix()
+                  + ' [--room <本人の部屋>]` で確かめる（入口・9000番・画面の本番は空いた時に自動で追いつく）')
         elif cmd == 'list':
             for name, day, ahead, behind, path, subject in listing():
                 print(f'{name:45} {day}  +{ahead:<3} -{behind:<4} {path or "(作業場所なし)":50} {subject}')

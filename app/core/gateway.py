@@ -20,6 +20,7 @@ from app.core import generation_retirement as retirement
 HOP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
        'te', 'trailer', 'transfer-encoding', 'upgrade', 'host'}
 SERVICE_PATHS = ('/internal/', '/api/v1/chat/internal/', '/api/v1/chat/feed')
+FEED_SOCKETS = ('api/v1/collab/ws/',)   # WebSockets a tab keeps open and opens again by itself (useCollab*)
 
 
 def upstream_client(**options):
@@ -34,13 +35,15 @@ def upstream_client(**options):
 async def lifespan(app):
     stop, changed = retirement.start()
     app.state.retire_changed = changed
+    from app.core import code_follow
+    stop_following = code_follow.start()
     # Notification feeds stay open for the lifetime of a tab. They must not
     # consume the slots needed to send messages, cancel work, or check health.
     async with upstream_client() as client, upstream_client() as feed_client:
         app.state.client = client
         app.state.feed_client = feed_client
         try: yield
-        finally: stop()
+        finally: stop(); stop_following()
 
 
 class ProxyResponse(StreamingResponse):
@@ -75,8 +78,9 @@ def destination(scope, path, payload=None):
     if '/stage/' in path:
         room = path.rsplit('/', 1)[-1]
     if session and not G.owner('call', session):
-        # Sessions established before the gateway still belong to legacy 8000.
-        return 8000
+        # A call no release holds any more (it ended, or its pin lapsed) is answered by the room's or the active
+        # release. It used to go to the legacy 8000, the oldest code running (2026-12-21).
+        session = None
     port = G.target(role, room, session)
     if role == 'sandbox' and not path.startswith('/api/v1/voicelog/'):
         release = G.read('active') or {}
@@ -143,9 +147,34 @@ async def proxy(request: Request, path: str):
             raise
         return JSONResponse({'detail': '接続先に応答がありません。操作の受付状況を確認してください。'}, status_code=502)
 
+    # A GET that streams events is a tab's feed: it stays open as long as the tab, and a release still serving it
+    # cannot retire. Such feeds are closed when their release has nothing else to do; the tab opens it again and
+    # reaches the active release (EventSource reconnects by itself).
+    feed_closed = asyncio.Event()
+    if request.method == 'GET' and 'text/event-stream' in response.headers.get('content-type', ''):
+        forget = retirement.feed(port, feed_closed.set)
+        previous_cleanup = cleanup
+        async def cleanup():
+            forget()
+            await previous_cleanup()
+
     async def contents():
-        async for chunk in response.aiter_raw():
-            yield chunk
+        chunks = response.aiter_raw().__aiter__()
+        closed = asyncio.create_task(feed_closed.wait())
+        try:
+            while True:
+                nxt = asyncio.ensure_future(chunks.__anext__())
+                done, _ = await asyncio.wait({nxt, closed}, return_when=asyncio.FIRST_COMPLETED)
+                if nxt not in done:
+                    nxt.cancel()
+                    return
+                try:
+                    chunk = nxt.result()
+                except StopAsyncIteration:
+                    return
+                yield chunk
+        finally:
+            closed.cancel()
 
     result = ProxyResponse(contents(), cleanup=cleanup, status_code=response.status_code)
     result.raw_headers = [(k, v) for k, v in response.headers.raw if k.decode().lower() not in HOP]
@@ -174,12 +203,18 @@ async def websocket_proxy(socket: WebSocket, path: str):
                 async for item in upstream:
                     if isinstance(item, bytes): await socket.send_bytes(item)
                     else: await socket.send_text(item)
-            tasks = [asyncio.create_task(to_upstream()), asyncio.create_task(to_client())]
+            closed = asyncio.Event()
+            # Only the tabs' notification sockets are feeds; a voice or meeting socket is a session and is never closed.
+            forget = retirement.feed(port, closed.set) if path.startswith(FEED_SOCKETS) else (lambda: None)
+            tasks = [asyncio.create_task(to_upstream()), asyncio.create_task(to_client()), asyncio.create_task(closed.wait())]
             try:
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             finally:
+                forget()
                 for task in tasks: task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+            if closed.is_set() and socket.application_state.name != 'DISCONNECTED':
+                await socket.close(code=1012)   # "service restart": the tab connects again, to the active release
     except Exception:
         if socket.application_state.name != 'DISCONNECTED':
             await socket.close(code=1011)

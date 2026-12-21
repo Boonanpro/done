@@ -108,7 +108,43 @@ _sessions = {}
 
 def get_session(session_id, user_id):
     state = _sessions.get(session_id)
-    return state if state is not None and state['user_id'] == user_id else None
+    if state is not None and state['user_id'] == user_id:
+        state['seen'] = time.monotonic()   # the app still talks to this call (going() below)
+        return state
+    return None
+
+
+# How long a call counts as going after the last sign of it. While the server's own connection to the call (the
+# sideband) is open the call is going; once that connection has been open and closed, OpenAI ended the call, and only
+# the app's trailing requests (its close, its playback log) are waited for. A call whose sideband never attached is
+# known only by the app's requests.
+AFTER_SIDEBAND = 60
+WITHOUT_SIDEBAND = 30 * 60
+
+
+def going(session_id):
+    """Whether the call is still going. Its routing pins (call-, voice-room-) are renewed only while this is true, so a
+    call that ended without the app's close no longer sends the room's next calls to this release (2026-12-21)."""
+    state = _sessions.get(session_id)
+    if state is None:
+        return False
+    from app.services import voice_sideband
+    if session_id in voice_sideband._tasks:
+        state['sideband_seen'] = True
+        return True
+    quiet = time.monotonic() - state.get('seen', state['at'])
+    return quiet < (AFTER_SIDEBAND if state.get('sideband_seen') else WITHOUT_SIDEBAND)
+
+
+def ended(session_id):
+    """OpenAI closed the call (the sideband ended): the room's next call is a new call and goes to the active release."""
+    state = _sessions.get(session_id)
+    if state is not None:
+        state['sideband_seen'] = True
+        from app.core.generations import read, key, track
+        owner = read(key('voice-room', state.get('room_id')))
+        if owner and owner.get('session_id') == session_id:
+            track('voice-room', state.get('room_id'), False)
 
 
 def register(session_id, user_id, room_id=None):
@@ -119,8 +155,9 @@ def register(session_id, user_id, room_id=None):
         _drop(session_id)
     _sessions[session_id] = {'user_id': user_id, 'room_id': room_id, 'at': time.monotonic()}
     from app.core.generations import track
-    track('call', session_id, room_id=room_id)
-    track('voice-room', room_id, session_id=session_id)
+    alive = lambda: going(session_id)
+    track('call', session_id, room_id=room_id, alive=alive)
+    track('voice-room', room_id, session_id=session_id, alive=alive)
 
 
 def _drop(session_id):
