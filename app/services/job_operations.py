@@ -124,7 +124,7 @@ def codex_item(job_id, turn, method, item):
     if kind not in ('commandExecution','webSearch','fileChange','imageView','dynamicToolCall','mcpToolCall') or not item.get('id'):
         return
     # dan_job records directly at the tool, even if the caller times out.
-    if kind=='mcpToolCall' and item.get('server')=='dan_job':
+    if kind=='mcpToolCall' and item.get('server')=='dan_job' and item.get('tool') not in ('browser_script','job_progress','job_confirmation'):
         return
     name = item.get('tool') or kind
     args = item.get('arguments') if 'tool' in item else item

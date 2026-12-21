@@ -213,14 +213,14 @@ async def _call_tool(name: str, arguments: dict):
     if job_id:
         from app.services import command_job_state as job_state
         import time
-        from app.services.job_operations import observe
+        from app.services.job_operations import observe as trace_operation
         import uuid
         operation = str(uuid.uuid4())
         outcome = 'failed'
         tool_started = time.perf_counter()
         touch = _touch_words(name, arguments)
         def starting(s):
-            observe(s, operation, name, arguments, source='mcp_server.py')
+            trace_operation(s, operation, name, arguments, source='mcp_server.py')
             s.update(current_tool={'name':name,
                 'action':arguments.get('action') if name=='browser' else None,'started_at':job_state.now(),
                 **({'touch':touch} if touch else {})})
@@ -264,7 +264,7 @@ async def _call_tool(name: str, arguments: dict):
                                 prompt='skill/' + skill if name == 'check_skill' and isinstance(skill, str) else None)
                 if s.get('from_call'):
                     s['events'][-1]['operation'] = operation
-                    observe(s, operation, name, arguments, source='mcp_server.py',
+                    trace_operation(s, operation, name, arguments, source='mcp_server.py',
                             status=outcome, ms=s['last_tool']['elapsed_ms'])
             job_state.change(job_id, observed)
 
