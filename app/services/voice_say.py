@@ -100,18 +100,22 @@ def pieces(text, size=SHORT):
         text = text[cut:].lstrip()
 
 
-async def say(send, kind, text, record=None, delegation_id=None, quiet=False):
+async def say(send, kind, text, record=None, delegation_id=None, quiet=False, *, verbatim=False):
     """Give the speech model one thing of a known kind. `quiet`: the answer to a delegation after Dan has already
     acknowledged it (the API asks him to by itself after voice_router.ACK_DELAY_MS) goes in as thinking, so he does not
     say 「調べるね」 and then 「調べ始めた」; it is still a sentence that may be said. Returns what was given."""
     if kind not in KINDS:
         raise ValueError(f'not a kind the call is given: {kind}')
-    try:
-        from app.services.voice_furigana import annotate
-        text = annotate(text)
-    except Exception:
-        pass
-    said = speakable(kind, text)
+    if verbatim:
+        # The typed owner turn may contain a URL, an exact timestamp or >300 characters.
+        said = text
+    else:
+        try:
+            from app.services.voice_furigana import annotate
+            text = annotate(text)
+        except Exception:
+            pass
+        said = speakable(kind, text)
     speaking = getattr(send, 'owner_speaking', None)
     if callable(speaking):
         held = time.monotonic()
@@ -120,7 +124,10 @@ async def say(send, kind, text, record=None, delegation_id=None, quiet=False):
         if record is not None and time.monotonic() - held > .15:
             record('call_given_held', kind=kind, ms=round((time.monotonic() - held) * 1000))
     channel = 'session.thinking.append' if quiet else 'session.commentary.append'
-    parts = list(pieces(said)) or ([''] if delegation_id else [])   # a delegation is answered even with nothing to say
+    if verbatim:
+        parts = [said[i:i+SHORT] for i in range(0, len(said), SHORT)]
+    else:
+        parts = list(pieces(said)) or ([''] if delegation_id else [])   # answer even an empty delegation
     token = GIVER.set({'kind': kind, 'by': sys._getframe(1).f_code.co_name})
     try:
         for part in parts:

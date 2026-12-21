@@ -53,7 +53,10 @@ PROMISE = re.compile(r'(?:するね|見るね|探すね|調べるね|確認す�
 # A sentence about what the work will do or is doing, not what it found: 「13号車3番C席の隣と後ろの空きを確認します」
 # (12/17 20:49, given alone, said as 「確認するから待っててね」).
 NEXT = re.compile(r'(?:確認|調べ|探|検索|見|比べ|選|照合|開|進)[^。]{0,8}(?:します|する|しています|している|中|ます|る)$')
-FOUND = re.compile(r'\d|満席|空き|空いて|見つか|分かっ|わかっ|なかった|あった|でした|だった|ました|完了|でき|無い|ない|ある|誤り|間違')
+# A finding can be the reason for a next step in the same sentence. Require an
+# assertion, not numbers, seat names or an open question like 「空きがないか」.
+ASSERTED = re.compile(r'(?:ない|無い|ある|あった|なかった|ありません|ました|だった|でした|です|満席|休業|完了|見つかった)'
+                      r'(?:ため|ので|から|けど|が|一方|で[、,]|[、,])')
 RUNNING = ('queued', 'running')
 # The owner asked Dan to be quiet (12/18 12:36:30 「うるさい」). Until he says something else, nothing about the work on
 # the way is given (facts wait; results are still said).
@@ -79,9 +82,12 @@ def fact_of(text):
     if not text.startswith(FINDING):
         return ''
     fact = (text[len(FINDING):].strip().splitlines() or [''])[0].strip()
-    if not fact or ACK_ONLY.match(fact + ' '):
+    if ACK_ONLY.match(fact + ' '):
+        fact = ACK_ONLY.sub('', fact, count=1).strip() if ASSERTED.search(fact) else ''
+    if not fact:
         return ''
-    if all(NEXT.search(s.rstrip('。')) or (PROMISE.search(s) and not FOUND.search(s)) for s in sentences(fact) or [fact]):
+    if all((NEXT.search(s.rstrip('。')) or PROMISE.search(s)) and not ASSERTED.search(s)
+           for s in sentences(fact) or [fact]):
         return ''
     return fact
 

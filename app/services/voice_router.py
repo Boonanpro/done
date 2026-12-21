@@ -36,7 +36,7 @@ SETTLE_S = .35            # the owner's last words may still be arriving when th
 SETTLE_MAX_S = 1.2
 CONFIDENT = .6            # below this, the request goes to Router.luna
 JEV_BYTES = 22000         # Jev takes 24,000 bytes a request (jev_decisions); ten long turns of a call are 18,000
-JEV_TIMEOUT_S = 1.5
+JEV_TIMEOUT_S = 2.5
 JEV_CALLS = 600           # a call's Jev questions: every settled turn of the owner is one (watch_heard)
 LUNA_ROUNDS = 8
 LUNA_SECONDS = 90
@@ -399,12 +399,16 @@ class Router:
         except RuntimeError:
             self.warming = self.watching = None
 
-    async def warm(self):
+    def route_judge(self):
         from app.services.jev_decisions import Decisions
         if self.judge is None:
-            self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=JEV_CALLS, retry_transient_after=10)
+            self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=JEV_CALLS,
+                                   retry_transient_after=10, independent_timeouts=True)
+        return self.judge
+
+    async def warm(self):
         try:
-            await self.judge._credential()
+            await self.route_judge()._credential()
             await self.targets_now()
         except Exception:
             pass
@@ -464,22 +468,14 @@ class Router:
         asked = next((t['text'] for t in reversed(history[:max(last, 0)]) if t['role'] == 'assistant' and t['text'].strip()), '')
         return not ASKING.search(asked.strip()[-60:])   # what Dan said before his words
 
-    async def worth_backup(self, words):
-        """When Jev gave no answer: do these words start something? What the ear judged of the same words while he spoke
-        (voice_prefetch: Jev's route, else the kind DeepSeek gave), else the kind asked now. 「ちょっと、静かにしてて」 started
-        a job named after it when this was the length of the words (test call of 12/21 21:34)."""
-        try: threshold = float(prompt_store.text('call/router-threshold'))
-        except Exception: threshold = CONFIDENT
-        latest = spoken_text(next((t['text'] for t in reversed(self.since_mark()) if t['role'] == 'user'), ''))
-        for e in reversed(list(getattr(self.dialogue, 'routing_events', ()))):
-            if e.get('preliminary') and spoken_text(e.get('words')) == latest and e.get('route'):
-                return starts(e) >= threshold
-        prefetch = getattr(self.dialogue, 'prefetch', None)
-        text, kind = getattr(prefetch, 'last_kind', None) or ('', '')
-        if prefetch is not None and (spoken_text(text) != latest or not kind):
-            try: kind = await asyncio.wait_for(prefetch._flash(latest), 3.5)
-            except Exception: kind = ''
-        return kind in ('work', 'search', 'read')
+    def quiet_only(self):
+        # A request for silence by itself controls progress (voice_progress.hushed).
+        # Never let a preliminary guess or a second classifier veto a correction.
+        from app.services.voice_progress import HUSH
+        said = ''.join(t['text'] for t in self.since_mark() if t['role'] == 'user')
+        compact = re.sub(r'[、。！？!?,.\s]', '', said)
+        return re.fullmatch(r'(?:ちょっと|もう|少し|一旦|今は|しばらく|ねえ|ダン)*'
+                            r'(?:' + HUSH.pattern + r')(?:て|おいて|いて|ください|ね|よ)*', compact)
 
     def delegated(self, delegation_id):
         """The speech model handed the owner's words on. It starts nothing: the same words reach Jev from watch_heard.
@@ -546,10 +542,7 @@ class Router:
             if wants_send(words):
                 window.branch('shortcut','message','送信の依頼を検出しました。送信の許可は別に確認します。')
                 return await window.run('message', '', '', delegation_id, created)
-            if self.judge is None:
-                from app.services.jev_decisions import Decisions
-                self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=JEV_CALLS, retry_transient_after=10)
-            window.judge = self.judge
+            window.judge = self.route_judge()
             if window.only_backchannel():
                 # 「うん」 while work runs: Jev read it as asking how the work goes (status 71-79%) and Dan told the status
                 # after each of them (test call of 12/21 21:28). The speech model hands no backchannel; now that every turn
@@ -574,11 +567,6 @@ class Router:
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
                 self.last_words = words
-            if route == 'other' and probability == 0 and not await window.worth_backup(words):
-                # Jev gave no answer, and nothing else says these words start something: every turn of the owner comes
-                # here now, and an outage must not turn 「うんうん」 into work
-                window.branch('reply', 'none', 'Jevの判断が無く、作業の頼みとも言えないので何も始めません。')
-                return await window.reply(delegation_id, created, '', spoken=False)
             if route == 'other' and probability == 0:
                 window.dialogue.request_words, window.dialogue.request_from = words, window.mark
                 window.last_words = words
@@ -675,9 +663,6 @@ class Router:
 
     async def route(self):
         """(route, target path or '', calendar span, probability of the route, Jev's ms). Without Jev: 'other'."""
-        from app.services.jev_decisions import Decisions
-        if self.judge is None:
-            self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=JEV_CALLS, retry_transient_after=10)
         words = self.request_words()
         turn = call_flow.turn_of(self.dialogue)
         threshold = float(prompt_store.text('call/router-threshold'))
@@ -711,11 +696,15 @@ class Router:
         asked = questions(running, {name: f'「{name}」' for name in targets}, self.dialogue)
         fit(state, asked)
         self.jev_given = state   # 「会話の流れ」 shows what Jev read (route_chosen)
-        got = await self.judge.choose(state, asked, model=model)
+        got = await self.route_judge().choose(state, asked, model=model)
         if not got.get('available'):
             # unknown: the earlier backend reads the screen he shares itself and the editor's moments as before
             self.look = True if LOOK_ASKED.search(words) else None
-            return observed(('other', '', '', 0.0, got.get('elapsed_ms')), unavailable_reason(got.get('reason')) + ' 作業に渡しました。', got.get('elapsed_ms'))
+            reason = unavailable_reason(got.get('reason'))
+            if self.quiet_only():
+                return observed(('none', '', '', 0.0, got.get('elapsed_ms')), reason + '静かにする指定です。', got.get('elapsed_ms'))
+            # The actual handoff is logged by change/to_chat_dan, after dispatch.
+            return observed(('other', '', '', 0.0, got.get('elapsed_ms')), reason, got.get('elapsed_ms'))
         self.look = looks(got['answers'], words, threshold)
         route, probability, key, answer = route_choice(got['answers'], running, threshold)
         if drawn and route not in HERE and not route.startswith(('stop:', 'change:')) and route != 'reply':
@@ -1060,6 +1049,7 @@ class Router:
         out = await execute({'action': 'control_job', 'job_id': work_id, 'operation': 'update',
                              'task': '本人が通話で言った訂正・追加（こちらを優先）: ' + words}, self.room_id, self.user_id)
         ok = isinstance(out, dict) and isinstance(out.get('job'), dict)
+        self.record('route_job_updated' if ok else 'route_job_update_failed', job_id=work_id, delegation_id=delegation_id[:40])
         await self.reply(delegation_id, created, '今の条件を作業に伝えた（反映はまだ確かめていない）。' if ok else '今の条件を作業に届けられなかった。', spoken=not ok)
 
     async def replied(self, words, delegation_id, created):
@@ -1083,14 +1073,18 @@ class Router:
         return await self.reply(delegation_id, created, '', spoken=False)
 
     async def backup(self, words, delegation_id, created):
-        """Where a request goes when Jev gave no answer.
-        Until 12/17 it was Luna, which read the whole call and then mostly passed the words on to the running work and
-        said so: in the salon call of 12/17 11:17 the speech model got the same news three times in 18 s (twice from the
-        work, once from Luna). The words go to the work themselves: to the one running job of the call, without a word
-        on the call, or else as new work. Jev not answering is an outage, not a judgement: the request is not dropped."""
-        running = [w for w in self.running() if w['kind'] == 'job']
-        if len(running) == 1:
-            return await self.change(f'change:job:{running[0]["id"]}', words, delegation_id, created)
+        """A failed decision is not a refusal. Never broadcast a correction to unrelated jobs."""
+        active = self.running()
+        if len(active) > 1:
+            named = [w for w in active if w.get('label') and w['label'] in words]
+            if len(named) != 1:
+                self.branch('reply', 'clarify', '動いている作業が複数あり、どれへの追加か確認します。')
+                names = '、'.join(w['label'] for w in active)
+                return await self.reply(delegation_id, created, f'今は{names}が動いている。どの作業への追加か教えてほしい。')
+            active = named
+        if active:
+            work = active[0]
+            return await self.change(f'change:{work["kind"]}:{work["id"]}', words, delegation_id, created)
         await self.look_at_screen('work', '', '', words)   # Jev unheard (look None): a shared screen goes to the work as files
         return await self.to_chat_dan(words, 'work', delegation_id, created)
 
