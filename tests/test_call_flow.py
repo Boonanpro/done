@@ -106,7 +106,7 @@ async def test_immediate_display_without_delegation(call):
     try:
         await asyncio.sleep(0.9)
         assert call.stage.direct["kind"] == "flow" and call.reply.await_count == 1
-        assert [e["node"] for e in call.dialogue.routing_events] == ["shortcut", "stage"]
+        assert [e["node"] for e in call.dialogue.routing_events] == ["heard", "shortcut", "stage"]
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
@@ -134,6 +134,7 @@ def test_map_covers_every_emitted_node():
         assert f"id: '{node}'" in src
     for source in ["heard", "promise"]:   # promise: records from before 12/18, when Dan's own promise started work
         assert call_flow.history_event(dict(phase="promise_unrouted", why=source))[0] == "heard"
+    assert call_flow.history_event(dict(phase="heard_handed", why="heard"))[0] == "heard"
 
 
 def test_map_button_follows_session_and_does_not_restore_over_new_work(call, monkeypatch):

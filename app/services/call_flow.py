@@ -5,12 +5,12 @@ import uuid
 from app.services import prompt_store
 
 NODES = {
-    "voice": ("通話のダン", "声で受け答えし、操作が必要な頼みを渡します。"),
+    "voice": ("通話のダン", "声で受け答えします。作業は始めません。"),
     "prefetch": (
         "話し途中の聞き取り",
         "話している間に行き先の候補を選びます。候補だけでは作業は始まりません。",
     ),
-    "heard": ("話し終えた頼み", "通話のダンが任せなかった言葉を、話し終えてから振り分けに渡します。始めるかは振り分けが決めます。"),
+    "heard": ("話し終えた言葉", "本人が話し終えた言葉を、1回だけ振り分けに渡します。作業を始める入口はここだけです。"),
     "shortcut": ("言葉の近道", "はっきりした表示や操作の頼みを直接渡します。"),
     "router": ("振り分け", "会話と進行中の仕事から行き先を選びます。"),
     "stage": ("通話画面", "頼まれた資料や画面を開きます。"),
@@ -241,6 +241,8 @@ def tool_event(dialogue, name, output):
 
 def history_event(row):
     phase = row["phase"]
+    if phase == "heard_handed":
+        return "heard", NODES["heard"][0]
     if phase == "promise_unrouted":
         node = {"editor": "shortcut", "flow": "shortcut", "promise": "heard", "heard": "heard"}.get(
             row.get("why")

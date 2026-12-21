@@ -182,6 +182,9 @@ async def test_when_jev_does_not_answer_the_work_gets_the_shared_screen(tmp_path
         async def choose(self, state, questions, *, model="jev-latest"): return {'available': False, 'reason': 'unavailable', 'elapsed_ms': 1}
     r, sent, model = luna_router(monkeypatch, dialogue, Down({}))
     monkeypatch.setattr(r, 'running', lambda: [])
+    async def flash(text): return 'search'   # the ear's own kind of the words (Router.worth_backup, 12/21)
+    from types import SimpleNamespace
+    dialogue.prefetch = SimpleNamespace(last_kind=None, _flash=flash)
     handed = []
     async def to_chat_dan(self, words, route, delegation_id, created, carried=''): handed.append(self.dialogue.screen_seen)
     monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
