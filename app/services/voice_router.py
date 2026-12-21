@@ -308,13 +308,18 @@ def route_choice(answers, running, threshold, chosen_places=None):
     # the owner's 「冷凍の鯖とか鮭で…」 went on from the ふるさと納税 work running, Jev did not put 「change」 at 60%, and a
     # second job did the same thing). Where the words start something and a running job is more likely changed than left
     # alone, they go to it.
-    if route and destination(route, chosen_places) in ('parallel', 'seek') and running:
+    # Jev undecided between options (it would go to new work as 「決めきれず」) is decided the same way: in the rerun of
+    # that call 「どんな感じ？金額含めて教えて」 split status 49% / work and started a second job.
+    undecided = not (route and probability >= threshold)
+    if running and (undecided or destination(route, chosen_places) in ('parallel', 'seek')):
         best = None
         for i, work in enumerate(running):
             probabilities = ((answers or {}).get(f'work_{i}') or {}).get('probabilities') or {}
-            changed, new = float(probabilities.get('change') or 0), float(probabilities.get('new') or 0)
-            if changed > new and (best is None or changed > best[1]):
-                best = (f'change:{work["kind"]}:{work["id"]}', changed, f'work_{i}', 'change')
+            new = float(probabilities.get('new') or 0)
+            for what in (('change', 'status') if undecided else ('change',)):
+                p = float(probabilities.get(what) or 0)
+                if p > new and (best is None or p > best[1]):
+                    best = (f'change:{work["kind"]}:{work["id"]}' if what == 'change' else 'status', p, f'work_{i}', what)
         if best is not None:
             return best
     # 'other' here is no option of Jev's: Jev could not decide, and chat Dan reads the whole call itself

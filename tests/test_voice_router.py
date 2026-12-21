@@ -899,3 +899,14 @@ async def test_without_jev_words_that_ask_for_nothing_start_nothing(monkeypatch)
     monkeypatch.setattr(r, 'change', change)
     await r.answer('auto-3', time.monotonic())
     assert started == []
+
+
+def test_undecided_words_about_running_work_ask_its_status_or_go_to_it():
+    running = [{'kind': 'job', 'id': 'j1', 'label': 'ふるさと納税'}]
+    split = {'choice': 'status', 'probabilities': {'status': .49, 'work': .45}}
+    answers = {'route': split, 'work_0': {'choice': 'status', 'probabilities': {'status': .7, 'change': .2, 'new': .1}}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'status'
+    answers['work_0'] = {'choice': 'change', 'probabilities': {'status': .2, 'change': .5, 'new': .3}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'change:job:j1'
+    answers['work_0'] = {'choice': 'new', 'probabilities': {'status': .1, 'change': .2, 'new': .7}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'other'   # about something else: Jev undecided as before
