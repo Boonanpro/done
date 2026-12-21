@@ -52,3 +52,10 @@
 - 裏の判断役（luna）は、本人が話の中で言った場所・日時・相手を保存した情報で置き換えない（`LUNA_RULES`。11/6 は南青山を尼崎の家に置き換えた）。
 
 確かめ方：`tests/voice_routes/reply_clock.json` を `scripts/voice_route_eval.py` で（11/7: 12/12、real 98/100・held_out 30/30 は直す前と同じ）。12:22 の通話の作業2本と呼び出しを流し直すと、声のモデルに渡った物は直す前の8件（黙ってが5件、時刻つき・URLつきを含む）から3件（呼び出しの用件・途中の一文・結果）になり、どれもそのまま話されて困らない文だった。
+
+## 12/21 の直し：作業を始める入口を1つに（本人「取りこぼし防ぎは仕組みごと消さないとバグの温床」→「進めて」）
+
+- 入口は `Router.watch_heard` だけ。本人が話し終えて `TURN_QUIET_S`（1.6秒）たった言葉、打った文はすぐ、を1回だけ Jev に渡す（記録 `heard_handed`）。声のモデルの委譲（`session.delegation.created`）は何も始めない（`Router.delegated` は記録 `delegation_left` だけ）。`unrouted_request`・`unrouted_display`・`start_promised`・`route_already_handed` は消した。
+- 動いている作業があって頼みが作業を始める場所へ回る時は、作業ごとの「足す（change）」と「新しい（new）」の確かさを比べ、足す方が高い作業に渡す（`route_choice`）。前は change が60%に届かないと新しい作業が立った（12/21 15:44 ふるさと納税で同じ頼みに3本）。
+- Jev に見せる作業の名前は分けた時の題（1つの頼みでも題を付ける `split_request`）と、始めた本人の言葉（`about`、80字）。文字起こしの切れ目で崩れた名前（「?」「…してなかったん で、し」）にしない（`spoken_text`）。
+- Jev が答えない時に作業にするのは、話し途中の判断が始める側だった時か、相づちを除いて6字以上の時だけ（`worth_backup`）。

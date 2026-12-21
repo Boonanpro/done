@@ -448,16 +448,33 @@ class Router:
         task = asyncio.ensure_future(self.answer('auto-' + str(time.time_ns()), created, entry=why))
         self.tasks.add(task); task.add_done_callback(self.tasks.discard)
 
-    def worth_backup(self, words):
-        """When Jev gave no answer: do these words start something? The ear's judgement of the same words while he spoke
-        (voice_prefetch) when there is one, else words that are more than a backchannel (6 characters or more)."""
+    def only_backchannel(self):
+        """The owner's words since the mark are only 「うん」「はい」 and the like, and Dan asked him nothing before them."""
+        turns = self.since_mark()
+        said = ''.join(t['text'] for t in turns if t['role'] == 'user')
+        if BACKCHANNEL.sub('', spoken_text(said)):
+            return False
+        history = self.dialogue.history
+        last = max((i for i, t in enumerate(history) if t['role'] == 'user'), default=-1)
+        asked = next((t['text'] for t in reversed(history[:max(last, 0)]) if t['role'] == 'assistant' and t['text'].strip()), '')
+        return not ASKING.search(asked.strip()[-60:])   # what Dan said before his words
+
+    async def worth_backup(self, words):
+        """When Jev gave no answer: do these words start something? What the ear judged of the same words while he spoke
+        (voice_prefetch: Jev's route, else the kind DeepSeek gave), else the kind asked now. 「ちょっと、静かにしてて」 started
+        a job named after it when this was the length of the words (test call of 12/21 21:34)."""
         try: threshold = float(prompt_store.text('call/router-threshold'))
         except Exception: threshold = CONFIDENT
         latest = spoken_text(next((t['text'] for t in reversed(self.since_mark()) if t['role'] == 'user'), ''))
         for e in reversed(list(getattr(self.dialogue, 'routing_events', ()))):
             if e.get('preliminary') and spoken_text(e.get('words')) == latest and e.get('route'):
                 return starts(e) >= threshold
-        return len(BACKCHANNEL.sub('', spoken_text(words))) >= 6
+        prefetch = getattr(self.dialogue, 'prefetch', None)
+        text, kind = getattr(prefetch, 'last_kind', None) or ('', '')
+        if prefetch is not None and (spoken_text(text) != latest or not kind):
+            try: kind = await asyncio.wait_for(prefetch._flash(latest), 3.5)
+            except Exception: kind = ''
+        return kind in ('work', 'search', 'read')
 
     def delegated(self, delegation_id):
         """The speech model handed the owner's words on. It starts nothing: the same words reach Jev from watch_heard.
@@ -528,6 +545,15 @@ class Router:
                 from app.services.jev_decisions import Decisions
                 self.judge = Decisions(self.user_id, timeout=JEV_TIMEOUT_S, max_calls=JEV_CALLS, retry_transient_after=10)
             window.judge = self.judge
+            if window.only_backchannel():
+                # 「うん」 while work runs: Jev read it as asking how the work goes (status 71-79%) and Dan told the status
+                # after each of them (test call of 12/21 21:28). The speech model hands no backchannel; now that every turn
+                # comes here, one that answers no question of Dan's starts and says nothing.
+                self.record('route_chosen', delegation_id=delegation_id[:40], route='none', probability=1.0, ms=0, look=False,
+                            reason='相づちだけで、ダンの問いへの答えでもないため、Jevに聞かずに何もしません。', text=words[:200],
+                            after_ms=round((time.monotonic() - created) * 1000), auto=True, entry=entry)
+                window.branch('reply', 'none', '相づちだけなので、裏では何も始めません。')
+                return await window.reply(delegation_id, created, '', spoken=False)
             with prompt_store.observed_reads() as reads:
                 route, target, span, probability, elapsed = await window.route()
             given = getattr(window, 'jev_given', None)
@@ -543,7 +569,7 @@ class Router:
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
                 self.last_words = words
-            if route == 'other' and probability == 0 and not window.worth_backup(words):
+            if route == 'other' and probability == 0 and not await window.worth_backup(words):
                 # Jev gave no answer, and nothing else says these words start something: every turn of the owner comes
                 # here now, and an outage must not turn 「うんうん」 into work
                 window.branch('reply', 'none', 'Jevの判断が無く、作業の頼みとも言えないので何も始めません。')

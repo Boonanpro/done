@@ -161,6 +161,7 @@ async def test_without_jev_the_words_go_to_the_work_not_to_luna(monkeypatch):
     monkeypatch.setattr(voice_lookup, '_client', lambda model=None: Client())
     backend = {'model': 'gpt-6-luna', 'instructions': 'i', 'tools': [], 'tool_choice': 'auto', 'parallel_tool_calls': True, 'reasoning': {'effort': 'low'}}
     r, sent, log = router(monkeypatch, Judge(available=False), backend=backend, said=['郵便番号なんだっけ'])
+    r.dialogue.prefetch = SimpleNamespace(last_kind=('郵便番号なんだっけ', 'read'))   # what the ear judged while he spoke
     monkeypatch.setattr(r, 'running', lambda: [])
     async def to_chat_dan(words, route, delegation_id, created, carried=''): handed.append(words)
     monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
@@ -173,6 +174,8 @@ async def test_without_jev_the_words_go_to_the_work_not_to_luna(monkeypatch):
 async def test_without_jev_while_one_work_runs_the_words_join_it_silently(monkeypatch):
     changed = []
     r, sent, log = router(monkeypatch, Judge(available=False), said=['明日は名古屋だからその前後は無理'])
+    async def flash(text): return 'work'   # no judgement while he spoke: the kind is asked now
+    r.dialogue.prefetch = SimpleNamespace(last_kind=None, _flash=flash)
     monkeypatch.setattr(r, 'running', lambda: [{'kind': 'job', 'id': 'job-7', 'label': '美容院'}])
     async def change(route, words, delegation_id, created): changed.append((route, words))
     monkeypatch.setattr(r, 'change', change)
@@ -861,3 +864,38 @@ def test_the_running_work_is_named_by_whole_words_not_transcript_pieces():
     assert voice_router.label_of('あのふるさと納税してなかったん\nで、し\nないといけないんですけど') .startswith('ふるさと納税してなかったんで、しないと')
     assert voice_router.label_of('?、どーんな感じですかね?') == 'どーんな感じですかね?'
     assert voice_router.spoken_text('GPT\nLive 1.2') == 'GPT Live 1.2'
+
+
+@pytest.mark.asyncio
+async def test_a_backchannel_while_work_runs_says_and_starts_nothing(monkeypatch):
+    """12/21 test call: every 「うん」 of the owner reached Jev, which read status at 71-79%, and Dan told the status each time."""
+    judge = Judge({'route': answer('status', .79)})
+    r, sent, log = router(monkeypatch, judge, said=['うん'])
+    r.dialogue.history.insert(0, {'role': 'assistant', 'text': '今、食べログで空きを見てるところだよ。'})
+    monkeypatch.setattr(r, 'running', lambda: [{'kind': 'job', 'id': 'j', 'label': '焼肉屋'}])
+    await r.answer('auto-1', time.monotonic())
+    assert not judge.asked and not sent
+    r2, sent2, _ = router(monkeypatch, Judge({'route': answer('work', .9)}), said=['うん'])
+    r2.dialogue.history.insert(0, {'role': 'assistant', 'text': 'じゃあ尼崎の焼肉屋、探してみようか？'})
+    started = []
+    async def to_chat_dan(*a, **k): started.append(a)
+    monkeypatch.setattr(r2, 'to_chat_dan', to_chat_dan)
+    monkeypatch.setattr(r2, 'running', lambda: [])
+    await r2.answer('auto-2', time.monotonic())
+    assert started   # an answer to Dan's question goes to Jev as before
+
+
+@pytest.mark.asyncio
+async def test_without_jev_words_that_ask_for_nothing_start_nothing(monkeypatch):
+    """12/21 test call: Jev did not answer 「ちょっと、静かにしてて」 and a job named after it started."""
+    started = []
+    r, sent, log = router(monkeypatch, Judge(available=False), said=['ちょっと、静かにしてて'])
+    async def flash(text): return 'talk'
+    r.dialogue.prefetch = SimpleNamespace(last_kind=None, _flash=flash)
+    monkeypatch.setattr(r, 'running', lambda: [{'kind': 'job', 'id': 'job-7', 'label': '焼肉屋'}])
+    async def to_chat_dan(*a, **k): started.append(a)
+    async def change(*a, **k): started.append(a)
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
+    monkeypatch.setattr(r, 'change', change)
+    await r.answer('auto-3', time.monotonic())
+    assert started == []

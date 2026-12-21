@@ -345,6 +345,7 @@ class Prefetch:
         except Exception:
             kind = ''
         self.counts['judged'] += 1
+        self.last_kind = (text, kind)   # what the words were, when Jev gave no route for them (Router.worth_backup)
         # The words themselves and who judged them (12/16 the owner: 抽象的に書かずに、具体的に何が通ってるのか)
         seen = {}
         route_answer = getattr(self, 'route_answer', None)
