@@ -48,7 +48,7 @@ async def create(provider, sdp):
     if not settings.OPENAI_API_KEY:
         raise HTTPException(503, 'Live の接続設定がありません')
     speech = snapshot()
-    config = {'model': 'gpt-live-1.1', 'instructions': instructions,
+    config = {'model': 'gpt-live-1.2', 'instructions': instructions,
               'audio': {'output': {'voice': speech['voice']}},
               'delegation': {'type': 'responses', 'responses': {
                   'model': speech['backend_model'], 'reasoning': {'effort': speech['reasoning']},
