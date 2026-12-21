@@ -14,6 +14,22 @@ connections = {}
 UPKEEP_LOOPS = {'app.services.run_reconciler.loop', 'app.services.voice_tools.Host._read'}
 
 
+# Per target port, the tabs' feeds among those streams (event streams and WebSockets that stay open as long as a tab):
+# a close() for each. They are not work, and they are closed when their release has nothing else to do, so the tabs
+# reconnect to the active release (2026-12-21: owner tabs kept the 12/18 release's sandbox up for three days).
+feeds = {}
+
+
+def feed(port, close):
+    feeds.setdefault(port, set()).add(close)
+    return lambda: feeds.get(port, set()).discard(close)
+
+
+def working(port):
+    """The streams to port that are not a tab's feed."""
+    return connections.get(port, 0) - len(feeds.get(port, ()))
+
+
 def enter(port): connections[port] = connections.get(port, 0) + 1
 
 def leave(port): connections[port] = max(0, connections.get(port, 0) - 1)
@@ -55,8 +71,13 @@ def retire_once():
             # A release prepared before the active one and never activated is a superseded candidate (a restart
             # that prepared again). Nothing routes to it; it held a Core, a Sandbox and ports for good (2026-11-28).
             if not release.get('draining') and not superseded(release, active_release): continue
-            if any(connections.get(release[k], 0) for k in ('core', 'sandbox')) or any(G.refs(release['id'])): continue
+            if any(working(release[k]) > 0 for k in ('core', 'sandbox')) or any(G.refs(release['id'])): continue
             if G.living(release.get('owner')) and not quiescent(release): continue
+            open_feeds = [close for k in ('core', 'sandbox') for close in list(feeds.get(release[k], ()))]
+            if open_feeds:
+                # Nothing but tabs' feeds: close them (the tabs reconnect to the active release); retired on the next pass.
+                for close in open_feeds: close()
+                continue
             if G.living(release.get('owner')):
                 # Core gracefully stops only its own Sandbox. Jobs are detached
                 # and browsers belong to the stable services, not this process.
@@ -87,5 +108,13 @@ def start():
     G.ROOT.mkdir(parents=True, exist_ok=True)
     observer = Observer(); observer.schedule(Changed(), str(G.ROOT), recursive=False); observer.start()
     changed()
-    def stop(): observer.stop(); observer.join(timeout=3)
+    async def every():
+        # Pins lapse by time, without any file event: look again regularly, and delete the lapsed ones.
+        while True:
+            await asyncio.sleep(G.LEASE)
+            try: G.sweep()
+            except Exception: pass
+            changed()
+    periodic = asyncio.create_task(every())
+    def stop(): periodic.cancel(); observer.stop(); observer.join(timeout=3)
     return stop, changed

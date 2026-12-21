@@ -105,3 +105,39 @@ def test_pool_wait_is_bounded_but_model_streams_can_stay_open():
     client=gateway.upstream_client()
     assert client.timeout.pool is not None and client.timeout.pool<=10
     assert client.timeout.read is None
+
+
+@pytest.mark.asyncio
+async def test_a_tabs_event_feed_ends_when_its_old_release_closes_it(monkeypatch):
+    """A tab's feed kept the 12/18 release up for days (2026-12-21); closing it ends the stream so the tab reconnects."""
+    class Stream(httpx.AsyncByteStream):
+        closed = False
+        async def __aiter__(self):
+            yield b'data: ready\n\n'
+            await asyncio.Event().wait()
+        async def aclose(self):
+            self.closed = True
+    stream = Stream()
+    monkeypatch.setattr(gateway, 'destination', lambda *a: 8201)
+    monkeypatch.setattr(gateway.retirement, 'connections', {})
+    monkeypatch.setattr(gateway.retirement, 'feeds', {})
+    async def handler(request):
+        return httpx.Response(200, stream=stream, headers={'content-type': 'text/event-stream'})
+    async with gateway.upstream_client(transport=httpx.MockTransport(handler)) as upstream:
+        app = SimpleNamespace(state=SimpleNamespace(client=upstream))
+        scope = {'type':'http','method':'GET','path':'/api/v1/projects/p/board/stream','query_string':b'',
+                 'headers':[], 'server':('localhost',8100),'app':app,'asgi':{'spec_version':'2.0'}}
+        async def empty_body():
+            return {'type':'http.request','body':b'','more_body':False}
+        response = await gateway.proxy(Request(scope, empty_body), 'api/v1/projects/p/board/stream')
+        assert gateway.retirement.working(8201) == 0 and len(gateway.retirement.feeds[8201]) == 1
+        sent = []
+        async def receive():
+            await asyncio.Event().wait()
+        async def send(message):
+            sent.append(message)
+            if message.get('body') == b'data: ready\n\n':
+                for close in list(gateway.retirement.feeds[8201]): close()
+        await asyncio.wait_for(response(scope, receive, send), 2)
+        assert stream.closed
+        assert gateway.retirement.connections[8201] == 0 and not gateway.retirement.feeds[8201]

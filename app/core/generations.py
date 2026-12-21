@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 
 import psutil
 
@@ -88,22 +90,106 @@ def key(kind, value):
     return kind + '-' + hashlib.sha256(str(value).encode()).hexdigest()
 
 
-def track(kind, value, active=True, **extra):
+# A pin (room-, call-, voice-room-, call-work-, after-call-) routes requests to one release and keeps that release
+# from retiring. It used to count for as long as the process that wrote it lived, so a pin whose call or turn had ended
+# without its release (a call closed by the phone, not by the app) held both: the release stayed up because of the pin
+# and the pin stayed valid because the release was up. On 2026-12-21 the owner's room was still pinned to the 12/18
+# release by its call of 12/18 12:28, and three days of fixes and GPT-Live 1.2 never reached the owner's calls while
+# Dan's test calls (another room) used the current release. A pin now counts only while its holder renews it: every
+# RENEW seconds the writing process asks the pin's alive() and rewrites `renewed`; a pin not renewed for LEASE seconds
+# is gone, whoever forgot to release it.
+LEASE = 90.0
+RENEW = 20.0
+OLD_PIN_LIMIT = 3 * 3600   # pins written before leases (no `renewed`) count from their file time for at most this long
+_held = {}                 # pin file name -> alive() or None (held until released)
+_renewer = None
+_lock = threading.Lock()
+
+
+def track(kind, value, active=True, alive=None, **extra):
+    """Pin `value` of `kind` to this process's release while active. alive(): whether what the pin stands for (the call,
+    the turn) is still going; asked every RENEW seconds, and the pin is dropped the first time it says no."""
     generation = os.environ.get('DAN_GENERATION')
     if not generation or not value:
         return
     name = key(kind, value)
     if active:
-        write(name, dict(generation=generation, owner=identity(), **extra))
+        write(name, dict(generation=generation, owner=identity(), renewed=time.time(), **extra))
+        with _lock:
+            _held[name] = alive
+        _start_renewer()
     else:
+        with _lock:
+            _held.pop(name, None)
         saved = read(name)
         if saved and saved.get('generation') == generation:
             (ROOT / (name + '.json')).unlink(missing_ok=True)
 
 
+def current(saved, name=None):
+    """Whether a pin still counts: its writer lives and renewed it within LEASE."""
+    if not saved or not living(saved.get('owner')):
+        return False
+    renewed = saved.get('renewed')
+    if renewed is None:
+        try:
+            renewed = (ROOT / (name + '.json')).stat().st_mtime - LEASE + OLD_PIN_LIMIT if name else None
+        except OSError:
+            return False
+        if renewed is None:
+            return False
+    return time.time() - float(renewed) < LEASE
+
+
+def renew_once():
+    """Renew this process's pins that are still alive; drop the ones whose call or turn has ended."""
+    me = identity()
+    with _lock:
+        held = list(_held.items())
+    for name, alive in held:
+        saved = read(name)
+        if not saved or saved.get('owner') != me:
+            with _lock:   # another release took the room over, or the pin was released
+                if _held.get(name) is alive: _held.pop(name, None)
+            continue
+        try:
+            going = True if alive is None else bool(alive())
+        except Exception:
+            going = True   # a failed check must not drop a live call's or turn's routing
+        with _lock:
+            if _held.get(name) is not alive:
+                continue   # re-tracked meanwhile
+            if not going:
+                _held.pop(name, None)
+        if going:
+            saved['renewed'] = time.time()
+            write(name, saved)
+        else:
+            (ROOT / (name + '.json')).unlink(missing_ok=True)
+
+
+def _start_renewer():
+    global _renewer
+    with _lock:
+        if _renewer is not None and _renewer.is_alive():
+            return
+        def loop():
+            while True:
+                time.sleep(RENEW)
+                try:
+                    renew_once()
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception('generation pins not renewed')
+        # A thread, not an asyncio task: /internal/generation/activity counts tasks as work.
+        _renewer = threading.Thread(target=loop, name='upkeep:generation-pins', daemon=True)
+        _renewer.start()
+
+
 def owner(kind, value):
-    saved = read(key(kind, value)) if value else None
-    if saved and living(saved.get('owner')):
+    name = key(kind, value) if value else None
+    saved = read(name) if name else None
+    if current(saved, name):
         return read('release-' + saved['generation'])
     return None
 
@@ -121,7 +207,17 @@ def run_changed(row):
         saved = read(key('room', row.get('room_id')))
         if not saved or saved.get('run_id') != row.get('id'):
             return
-    track('room', row.get('room_id'), row.get('state') in ACTIVE_RUN_STATES, run_id=row.get('id'))
+    run_id = row.get('id')
+    track('room', row.get('room_id'), row.get('state') in ACTIVE_RUN_STATES, alive=lambda: run_active(run_id), run_id=run_id)
+
+
+def run_active(run_id):
+    """Whether the turn a room pin stands for is still running (a turn that died without its last state change used to
+    keep its room on its release)."""
+    from app.services.supabase_client import get_supabase_client
+    from app.services.run_service import ACTIVE_RUN_STATES
+    rows = get_supabase_client().client.table('agent_runs').select('state').eq('id', run_id).limit(1).execute().data
+    return bool(rows) and rows[0].get('state') in ACTIVE_RUN_STATES
 
 
 def target(kind, room_id=None, session_id=None):
@@ -145,7 +241,7 @@ def reserve_room(room_id):
                 if not owner('room', room_id):
                     import uuid
                     token = uuid.uuid4().hex
-                    write(name, {'generation': chosen['id'], 'owner': chosen['owner'], 'reservation': token})
+                    write(name, {'generation': chosen['id'], 'owner': chosen['owner'], 'reservation': token, 'renewed': time.time()})
                     return chosen, token
                 return chosen, None
         if time.monotonic() >= deadline: raise TimeoutError('Room routing is busy')
@@ -181,5 +277,17 @@ def refs(generation):
     for prefix in ('room-', 'call-', 'voice-room-', 'call-work-', 'after-call-'):
         for path in ROOT.glob(prefix + '*.json'):
             saved = read(path.stem)
-            if saved and saved.get('generation') == generation and living(saved.get('owner')):
+            if saved and saved.get('generation') == generation and current(saved, path.stem):
                 yield path.name
+
+
+def sweep():
+    """Delete pins that no longer count (their writer died, or it stopped renewing them)."""
+    gone = []
+    for prefix in ('room-', 'call-', 'voice-room-', 'call-work-', 'after-call-'):
+        for path in ROOT.glob(prefix + '*.json'):
+            saved = read(path.stem)
+            if saved is not None and not current(saved, path.stem):
+                path.unlink(missing_ok=True)
+                gone.append(path.name)
+    return gone

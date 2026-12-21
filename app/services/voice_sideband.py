@@ -83,6 +83,8 @@ def attach(session_id, user_id, room_id, api_key, own=False, backend=None, conne
     def finished(_):
         _tasks.pop(session_id, None)
         track('call-work', session_id, False)
+        from app.services import voice_live
+        voice_live.ended(session_id)
     task.add_done_callback(finished)
     return bool(own)
 

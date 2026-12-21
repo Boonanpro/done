@@ -7,6 +7,8 @@ pushed and not only what happens to be in the folder. A folder that cannot follo
 
   (no option)    stop now; refuses while a call, a turn or parallel work is running, or when the code does not load
   --force        stop even then (only when the owner agreed)
+  --quiet        with --when-idle --outside: a restart that went well is only logged (the gateway starts one by itself
+                 whenever 9000 runs older code than the folder: app/core/code_follow.py)
   --when-idle --then "<what to check afterwards>"    for Dan itself (2026-10-13). Dan's turn runs inside the core, so
       stopping the core ends the turn that asked. This hands the whole restart to a process outside the core: it waits
       until nothing is running (the asking turn included; up to a day, new automatic work held for the first 5 min), brings the folder up to GitHub main, checks that the code on
@@ -317,6 +319,14 @@ def _restart_when_idle(room, then, asked):
                 if not start():
                     return wake(room, f'本体を {at} に止めたが、{BACK_UP // 60}分たっても起き上がらなかった。dan_core.log の末尾を見る。')
                 note = f'本体を {at} に再起動した。'
+                # The gateway is not part of the core: it kept the code of 11/23 until 12/21. It is restarted here, at
+                # the same quiet moment, when it runs older code than the folder (app/core/code_follow.py).
+                try:
+                    from app.core import code_follow
+                    if code_follow.gateway_behind():
+                        note += ' 入口も入れ替えた。' if code_follow.restart_gateway_now() else ' 入口を入れ替えたが60秒たっても応答しない。'
+                except Exception as exc:
+                    note += f' 入口が古いかを確かめられなかった（{type(exc).__name__}）。'
                 break
             prepared = False   # the folder is brought up to GitHub again for the moment that is idle
             remaining = deadline - time.monotonic()
@@ -327,7 +337,14 @@ def _restart_when_idle(room, then, asked):
                 hold(signal, False)
                 held = False
             wait(signal, min(POLL, remaining))
-    wake(room, note + '動作確認: ' + verify() + '。' + after + folder)
+    outcome = note + '動作確認: ' + verify() + '。' + after + folder
+    if '--quiet' in sys.argv and '動作確認: PASSED' in outcome and '入口を入れ替えたが' not in outcome and '入口が古いか' not in outcome:
+        # Started by the gateway because 9000 ran older code (app/core/code_follow.py): nobody asked, so a restart that
+        # went well is only written down. Anything else still wakes the room.
+        with open(ROOT / 'logs' / 'restart_dan_core.log', 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'quiet ' + outcome.split(chr(10))[0] + chr(10))
+        return
+    wake(room, outcome)
 
 
 def hand_over(room, then):
@@ -363,7 +380,7 @@ def option(name, default=''):
 def main():
     valued = ('--room', '--then', '--asked')
     unknown = [a for i, a in enumerate(sys.argv) if i and a.startswith('-') and sys.argv[i - 1] not in valued
-               and a not in ('--force', '--when-idle', '--outside', '--verify-health-only') + valued]
+               and a not in ('--force', '--when-idle', '--outside', '--verify-health-only', '--quiet') + valued]
     if unknown:   # `--help` used to fall through to a restart (Dan tried it first, 2026-10-13)
         print(__doc__)
         sys.exit(2)
