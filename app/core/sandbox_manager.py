@@ -134,9 +134,29 @@ class SandboxManager:
         Python の spawn 子も追跡して個別に kill する。
         """
         if sys.platform != "win32":
+            # uvicorn waits on SIGTERM until every open response ends. A video the owner paused, streamed through the
+            # home direct route (lan_media_server, which does not pass the gateway), never ends: on 2026-12-21 the
+            # 13:17 release's Sandbox outlived its Core for hours this way. Escalate to SIGKILL after `timeout`.
             import signal
             try:
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
+                group = os.getpgid(pid)
+                os.killpg(group, signal.SIGTERM)
+            except ProcessLookupError:
+                return
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                try:
+                    os.waitpid(pid, os.WNOHANG)   # reap our own child, or its zombie keeps the group "alive"
+                except ChildProcessError:
+                    pass
+                try:
+                    os.killpg(group, 0)
+                except (ProcessLookupError, PermissionError):   # PermissionError: only zombies left (macOS)
+                    return
+                time.sleep(0.2)
+            try:
+                os.killpg(group, signal.SIGKILL)
+                logger.warning("sandbox group %s did not stop on SIGTERM in %ss; killed", group, timeout)
             except ProcessLookupError:
                 pass
             return
