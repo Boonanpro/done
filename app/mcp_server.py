@@ -222,7 +222,7 @@ async def _call_tool(name: str, arguments: dict):
         def starting(s):
             observe(s, operation, name, arguments, source='mcp_server.py')
             s.update(current_tool={'name':name,
-            'action':arguments.get('action') if name=='browser' else None,'started_at':job_state.now(),
+                'action':arguments.get('action') if name=='browser' else None,'started_at':job_state.now(),
                 **({'touch':touch} if touch else {})})
         job_state.change(job_id, starting)
     limit = tool_time_limit(name)

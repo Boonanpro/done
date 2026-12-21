@@ -374,7 +374,7 @@ def snapshot(db, room, user, selected=''):
 
 # 「会話の流れ」の④を通話中に光らせるための、1つの通話の生の記録（2026-12-14）。
 # 声や本人の言葉は記録に無い。裏から GPT-Live に渡した文だけは given_text に中身ごと残る（2026-12-15）。
-FLOW_FIELDS = ('route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'entry', 'side', 'delegation_id',
+FLOW_FIELDS = ('split', 'route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'entry', 'side', 'delegation_id',
                'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms',
                'channel', 'kind', 'by', 'delegation', 'text', 'chars',   # given_text: what the speech model was given (12/15)
                'given', 'question', 'prompts', 'lookup_id', 'calls')   # what Jev / Luna / the lookup read and answered (12/16)

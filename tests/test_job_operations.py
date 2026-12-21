@@ -27,6 +27,7 @@ def test_codex_call_operations(call):
     assert run['programs']==['cat','python dan_calendar.py']
     assert run['skills']==['.claude/skills/calendar/SKILL.md']
     assert run['ms']==121 and run['status']=='finished' and run['end']>=run['at']
+    assert web['end_only'] and 'ms' not in web
     assert web['targets']==['大阪 天気']
     assert 'password123' not in json.dumps(job) and 'secret body' not in json.dumps(job)
     assert job['events']==[]
@@ -50,4 +51,4 @@ def test_tools_and_old_records(call):
     assert not ops.describe('get_credentials',dict(name='not_visible'))
     assert not ops.describe('webSearch',dict(query='token=secret'))
     assert not ops.describe('bash',dict(command='echo calendar/SKILL.md'))
-    assert ops.describe('read_file',dict(path='/a/b/goal-test/SKILL.md'))['skills']==['/a/b/goal-test/SKILL.md']
+    assert ops.describe('read_file',dict(path='/a/b/goal-test/SKILL.md'))['skills']==['b/goal-test/SKILL.md']

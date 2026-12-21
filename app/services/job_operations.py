@@ -59,7 +59,7 @@ def describe(name, args):
                 if exe in ('cat','head','tail','sed','less','more','rg','grep','awk','bat','wc'):
                     for arg in part[1:]:
                         if SKILL.search(arg):
-                            skills.append(arg[-200:])
+                            skills.append('/'.join(arg.split('/')[-3:]))
                         elif arg.endswith(('.py','.ts','.tsx','.md','.js')):
                             targets.append(_file(arg))
         except ValueError:
@@ -67,7 +67,7 @@ def describe(name, args):
     elif name in ('read_file','edit_file','write_file','imageView'):
         path = str(args.get('path') or args.get('file_path') or '')
         if name=='read_file' and SKILL.search(path):
-            skills.append(path[-200:])
+            skills.append('/'.join(path.split('/')[-3:]))
         else:
             targets.append(_file(path))
     elif name == 'check_skill':
@@ -98,6 +98,7 @@ def observe(s, key, name, args, *, source, status='running', ms=None):
         entry = next((o for o in reversed(ops) if o['id']==key), None)
         now = state.now()
         details = describe(name,args)
+        started = entry is not None
         if entry is None:
             entry = dict(id=key, name=name, source=source, at=now)
             ops.append(entry)
@@ -107,7 +108,11 @@ def observe(s, key, name, args, *, source, status='running', ms=None):
         entry.update(details)
         if status != 'running':
             elapsed = (datetime.fromisoformat(now)-datetime.fromisoformat(entry['at'])).total_seconds()
-            entry.update(end=now, status=status, ms=max(0,round(ms if isinstance(ms,(float,int)) else elapsed*1000)))
+            entry.update(end=now, status=status)
+            if started or isinstance(ms,(int,float)):
+                entry['ms'] = max(0,round(ms if isinstance(ms,(float,int)) else elapsed*1000))
+            if not started:
+                entry['end_only'] = True
         else:
             entry.setdefault('status','running')
     except Exception:
