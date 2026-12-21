@@ -221,6 +221,7 @@ async def run(row):
                     'gpt-6-astra', sandbox='danger-full-access',   # the same reach as chat Dan; the owner's decision 2026-09-22
                     config_overrides={'mcp_servers':mcp})
                 state.change(job_id, lambda s:s.update(thread_id=owner.thread_id))
+            trace_call = parallel and s.get('from_call')
             pending = {}
             turn_active = True
             async def controls():
@@ -250,6 +251,9 @@ async def run(row):
             while True:
                 event = await owner.receive()
                 method, params = event.get('method'), event.get('params',{})
+                if trace_call and method in ('item/started','item/completed'):
+                    from app.services.job_operations import codex_item
+                    codex_item(job_id, owner.turn_id, method, params.get('item') or {})
                 if method and 'id' in event:
                     state.publish(job_id,'diagnostic','実行接続からの要求: '+method)
                 if method is None and event.get('id') in pending:

@@ -374,7 +374,7 @@ def snapshot(db, room, user, selected=''):
 
 # 「会話の流れ」の④を通話中に光らせるための、1つの通話の生の記録（2026-12-14）。
 # 声や本人の言葉は記録に無い。裏から GPT-Live に渡した文だけは given_text に中身ごと残る（2026-12-15）。
-FLOW_FIELDS = ('route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'entry', 'side', 'delegation_id',
+FLOW_FIELDS = ('split', 'route', 'probability', 'why', 'node', 'event', 'target', 'auto', 'entry', 'side', 'delegation_id',
                'job_id', 'seconds', 'ms', 'result', 'left', 'reason', 'spoken', 'after_ms',
                'channel', 'kind', 'by', 'delegation', 'text', 'chars',   # given_text: what the speech model was given (12/15)
                'given', 'question', 'prompts', 'lookup_id', 'calls')   # what Jev / Luna / the lookup read and answered (12/16)
@@ -437,9 +437,11 @@ def call_jobs(rows):
             continue
         out[job_id[:8]] = {
             'id': job['id'], 'model': job.get('model') or '', 'state': job.get('state') or '', 'task': job.get('task') or '',
+            'title': job.get('title') or '', 'operations': job.get('operations') or [],
+            'operations_truncated': bool(job.get('operations_truncated')),
             'created_at': job.get('created_at') or '', 'result': job.get('result') or '',
             'events': [{'kind': e.get('kind'), 'at': e.get('at'), 'text': str(e.get('text') or '')[:3000],
-                        **({'activity': e['activity']} if e.get('activity') else {})}
+                        **{k:e[k] for k in ('activity','ms','prompt','operation') if k in e}}
                        for e in job.get('events') or [] if e.get('kind') in ('progress', 'tool', 'result', 'error', 'confirmation', 'control')],
         }
     return out

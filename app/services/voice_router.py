@@ -991,7 +991,7 @@ class Router:
             return await self.reply(delegation_id, created, f'「{label}」を始められなかった。{out.get("error") or ""}')
         job_id = (out.get('receipt') or {}).get('id')
         if job_id: self.jobs[job_id], self.abouts[job_id] = label, spoken_text(words)[:LABEL_ABOUT]
-        self.record('route_job_started', route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id, text=words[:600])
+        self.record('route_job_started', delegation_id=delegation_id[:40], route=route, job_id=str(job_id), prompts=list(reads), other_room=target != self.room_id, text=words[:600])
         await self.reply(delegation_id, created, '', spoken=False)   # Dan acknowledges it in his own words (call/router-job-started is no longer given, 12/17)
 
     async def start_parts(self, parts, draft, reads, delegation_id, created):
@@ -1011,7 +1011,7 @@ class Router:
                 self.record('route_job_refused', route='work')
                 continue
             self.jobs[job_id], self.abouts[job_id] = label_of(p['title'] or p['words']), spoken_text(p['words'])[:LABEL_ABOUT]
-            self.record('route_job_started', route='work', job_id=str(job_id), prompts=list(reads), split=True, text=p['words'][:600])
+            self.record('route_job_started', delegation_id=delegation_id[:40], route='work', job_id=str(job_id), prompts=list(reads), split=True, text=p['words'][:600])
         if refused:
             return await self.reply(delegation_id, created, '「' + '」「'.join(refused) + '」を始められなかった。')
         await self.reply(delegation_id, created, '', spoken=False)
