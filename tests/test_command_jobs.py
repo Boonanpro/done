@@ -198,7 +198,7 @@ def test_a_parallel_job_builds_its_instructions_and_room_record_while_codex_star
     assert took < .6   # the three .3 s steps overlap
     thread = dict(owner.calls)['thread/start']
     assert thread['developerInstructions'] == '決まり文'
-    assert dict(owner.calls)['turn/start']['input'][0]['text'].startswith('部屋の記録')
+    assert dict(owner.calls)['turn/start']['input'][0]['text'].endswith('部屋の記録\n\n（ここから並行作業）\n頼み')
 
     async def refused_login():
         owner = Owner('apiKey')

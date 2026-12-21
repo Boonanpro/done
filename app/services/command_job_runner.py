@@ -174,6 +174,10 @@ async def run(row):
                     project.get('description') or '', project.get('status') or 'in_progress',
                     latest_user_message=spec['task'], room_id=row['room_id'], user_id=row['user_id'], include_room_role=False,
                     answer_shapes=False)
+                from app.agent.backend_parity import parity_static
+                static = await asyncio.to_thread(parity_static, 'codex')
+                if static:
+                    text += '\n\n---\n\n' + static
                 if parallel:
                     from app.services.parallel_job_runner import JOB_RULES
                     text += '\n' + JOB_RULES + (s.get('origin_note') or '') + \
@@ -213,7 +217,7 @@ async def run(row):
                 recent = await chat.get_messages(row['room_id'],row['user_id'],limit=8)
                 history = [{'role':'user','content':'部屋の記録（過去の発言）: '+str(m.get('content',''))[:6000]}
                     for m in sorted(recent,key=lambda m:m.get('created_at') or '') if not message or m.get('id')!=message['id']]
-                await owner.start([*history,{'role':'user','content':spec['task']}], [{'type':'web_search'}], await instructions,
+                await owner.start([*history,{'role':'user','content':await asyncio.to_thread(_with_memory,spec['task'])}], [{'type':'web_search'}], await instructions,
                     'gpt-6-astra', sandbox='danger-full-access',   # the same reach as chat Dan; the owner's decision 2026-09-22
                     config_overrides={'mcp_servers':mcp})
                 state.change(job_id, lambda s:s.update(thread_id=owner.thread_id))
@@ -286,7 +290,7 @@ async def run(row):
                         continuation={'state':s['state'],'confirmation':s.get('confirmation'),
                             'approved':bool(s.get('approved')),'new_inputs':[i for i in s['inputs'] if i['revision']>s['applied_revision']]}
                         resumed=await owner.rpc('turn/start',{'threadId':owner.thread_id,'input':[{'type':'text','text':
-                            '本人の返事を受け付けた現在の作業状態です。確定操作はまだ実行していません。画面を読み取り、承認済みの具体的な操作だけを再開してください。条件変更があれば以前の承認は無効です。\n'+json.dumps(continuation,ensure_ascii=False)}]})
+                            _with_memory('本人の返事を受け付けた現在の作業状態です。確定操作はまだ実行していません。画面を読み取り、承認済みの具体的な操作だけを再開してください。条件変更があれば以前の承認は無効です。\n'+json.dumps(continuation,ensure_ascii=False))}]})
                         owner.turn_id=resumed['turn']['id']
                         revision=s['revision']
                         sent=max(sent,revision)
@@ -427,6 +431,13 @@ def take_warm(room_id):
     return owner
 
 
+def _with_memory(text):
+    # As in codex_runner, keep the live index in turn input, even on fork/resume.
+    from app.agent.backend_parity import parity_dynamic
+    index = parity_dynamic('codex')
+    return f'{index}\n\n---\n\n{text}' if index else text
+
+
 async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
     """GPT-6 parallel job: continue the room's own Codex thread as a fork when the room is on GPT-6 (it knows everything
     the room knows), continue the job's own thread when a finished job gets new words, otherwise start from the room's
@@ -465,12 +476,16 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
             text = '\n'.join(fresh) or s['task']
         except Exception as exc:
             log.warning('parallel job %s: resume failed: %s', job_id[:8], exc)
+    # The first turn can start after additional voice instructions have arrived.
+    # On a new thread those inputs must accompany the task before marking them applied.
+    if not thread and fresh:
+        text += '\n' + '\n'.join(fresh)
     if not thread and room_model(row['room_id']) == 'astra':
         room_thread = thread_id_from_session(_load_session(row['room_id']))
         if room_thread:
             try:
                 thread = (await owner.rpc('thread/fork', {'threadId': room_thread, 'ephemeral': False, **common}))['thread']['id']
-                text = '（ここから並行作業）\n' + s['task']
+                text = '（ここから並行作業）\n' + text
             except Exception as exc:
                 log.warning('parallel job %s: fork failed: %s', job_id[:8], exc)
     persistent = bool(thread)
@@ -478,8 +493,10 @@ async def _start_parallel_codex(owner, job_id, row, project, instructions, mcp):
         context = await reseed if reseed is not None else \
             await asyncio.to_thread(_build_reseed_context, row['room_id'], project_id=project.get('id'), max_chars=12000)
         thread = (await owner.rpc('thread/start', {**common, 'ephemeral': True}))['thread']['id']
-        text = f"{context}\n\n（ここから並行作業）\n{s['task']}" if context else s['task']
+        if context:
+            text = f"{context}\n\n（ここから並行作業）\n{text}"
     owner.thread_id = thread
+    text = await asyncio.to_thread(_with_memory, text)
     owner.turn_id = (await owner.rpc('turn/start', {'threadId': thread, 'input': [{'type': 'text', 'text': text}]}))['turn']['id']
     revision = s['revision']
     state.change(job_id, lambda x: x.update(thread_id=thread, persistent_thread=persistent,

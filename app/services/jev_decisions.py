@@ -70,7 +70,7 @@ class Decisions:
     The existing credential service owns secrets. Use the evaluation credential
     name first, then the older editor name; do not copy or log either value.
     """
-    def __init__(self, user_id, *, timeout=1.2, max_calls=12, enabled=None, retry_transient_after=None):
+    def __init__(self, user_id, *, timeout=1.2, max_calls=12, enabled=None, retry_transient_after=None, independent_timeouts=False):
         self.user_id = user_id
         self.timeout = timeout
         self.max_calls = max_calls
@@ -79,6 +79,7 @@ class Decisions:
         self._client = None
         self.unavailable = False
         self.retry_transient_after = retry_transient_after
+        self.independent_timeouts = independent_timeouts
         self.retry_at = None
         self.recoveries = 0
         self.enabled = budget.enabled() if enabled is None else enabled
@@ -153,15 +154,18 @@ class Decisions:
             data = response.json()
             answers = choice_answers(data, questions)
             return {'available': True, 'answers': answers, 'model': data.get('model'), 'usage': data.get('usage', {})}
-        transient = False
+        transient = timed_out = False
         try:
             result = await asyncio.wait_for(request(), timeout=self.timeout)
         except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as exc:
             # Error bodies can echo inputs. Only the category leaves this layer.
             result = {'available': False, 'reason': 'unavailable'}
+            timed_out = isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException))
             transient = isinstance(exc, (asyncio.TimeoutError, httpx.TransportError)) or (
                 isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500)
-        if not result['available']:
+        # A timeout on one utterance cannot veto a different utterance. Never repeat the
+        # failed request. Authentication, budget and transport errors keep their guards.
+        if not result['available'] and not (timed_out and self.independent_timeouts):
             self.unavailable = True
             # Opt-in for a long call: the next utterance may probe once after a cooldown.
             # Never retry the same request, authentication, budget denial, or indefinitely.

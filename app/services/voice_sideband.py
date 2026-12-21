@@ -669,19 +669,14 @@ async def chat_feed(send, room_id, dialogue, record):
                 record('touch_in_call', chars=len(text))
                 continue
             if item['kind'] == 'typed':
-                # typed into the call instead of said (2026-12-17): the owner's own words, as written. Given the way a
-                # whisper the server heard is (voice_whisper): what he said now, then commentary, after which Dan speaks.
-                from app.services.voice_whisper import as_heard
+                # One user turn locally for routing, one transient message for Live.
+                # An instructions append would persist across later turns.
                 dialogue.add('user', text + chr(10))
                 dialogue.typed_at = dialogue.heard_at
-                # the ear judges it as it judges what was said, so a typed request starts its work as soon (run2 of 12/17: it
-                # waited ~10 s for Dan's promise, the router's last catch, because no judgement of the words existed)
                 if dialogue.prefetch is not None:
                     try: dialogue.prefetch.heard(dialogue)
                     except Exception as exc: record('prefetch_failed', error_type=type(exc).__name__)
-                await send({'type': 'session.instructions.append', 'event_id': f'dan-typed-{time.time_ns()}', 'delegation_id': None,
-                            'content': as_heard(text)})
-                await say(send, 'heard', f'本人：「{text}」', record)
+                await say(send, 'heard', f'本人：「{text}」', record, verbatim=True)
                 record('typed_in_call', chars=len(text))
                 continue
             dialogue.add('user', '（チャットに送った）' + text + chr(10))   # the whole of it, addresses too, is in the call's transcript the work reads
@@ -972,13 +967,15 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
             if own and plain and voice_hangup.enabled():
                 hangup = voice_hangup.HangUp(user_id, dialogue, record, end_by_words)
             if own:
-                from app.services import voice_prefetch
-                if voice_prefetch.enabled(): dialogue.prefetch = voice_prefetch.Prefetch(user_id, record, room_id=room_id)
+                from app.services import voice_prefetch, voice_router
+                routed = voice_router.enabled() and bool(backend)
+                # Partial decisions spend the same budget as final decisions (69 guesses, no hits on 12/21).
+                if not routed and voice_prefetch.enabled():
+                    dialogue.prefetch = voice_prefetch.Prefetch(user_id, record, room_id=room_id)
                 from app.services import voice_responses, voice_lookup
                 if voice_responses.background():   # lookups run beside the conversation and speak their facts (voice_lookup)
                     background = voice_lookup.open_call(session_id, user_id, room_id, dialogue, send, record)
-                from app.services import voice_router
-                if voice_router.enabled() and backend:   # Jev routes each delegation; this server answers it (client delegation)
+                if routed:
                     async def end_routed():
                         await end_by_words('route_end')
                     router = voice_router.Router(session_id, user_id, room_id, dialogue, send, record, spoke, backend=backend, end_call=end_routed)
