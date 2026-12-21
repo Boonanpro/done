@@ -213,11 +213,18 @@ async def _call_tool(name: str, arguments: dict):
     if job_id:
         from app.services import command_job_state as job_state
         import time
+        from app.services.job_operations import observe
+        import uuid
+        operation = str(uuid.uuid4())
+        outcome = 'failed'
         tool_started = time.perf_counter()
         touch = _touch_words(name, arguments)
-        job_state.change(job_id, lambda s:s.update(current_tool={'name':name,
+        def starting(s):
+            observe(s, operation, name, arguments, source='mcp_server.py')
+            s.update(current_tool={'name':name,
             'action':arguments.get('action') if name=='browser' else None,'started_at':job_state.now(),
-            **({'touch':touch} if touch else {})}))
+                **({'touch':touch} if touch else {})})
+        job_state.change(job_id, starting)
     limit = tool_time_limit(name)
     try:
         try:
@@ -227,7 +234,9 @@ async def _call_tool(name: str, arguments: dict):
                 credentials=CREDENTIALS,
                 session_id=SESSION_ID,
             ), timeout=limit)
+            outcome = 'finished'
         except asyncio.TimeoutError:
+            outcome = 'timeout'
             if name.startswith('browser'):
                 try:
                     from app.tools.browser import abort_executor_session
@@ -253,6 +262,10 @@ async def _call_tool(name: str, arguments: dict):
                 skill = arguments.get('skill_name') or arguments.get('name')
                 job_state.event(s, 'tool', name, activity=activity, ms=s['last_tool']['elapsed_ms'],
                                 prompt='skill/' + skill if name == 'check_skill' and isinstance(skill, str) else None)
+                if s.get('from_call'):
+                    s['events'][-1]['operation'] = operation
+                    observe(s, operation, name, arguments, source='mcp_server.py',
+                            status=outcome, ms=s['last_tool']['elapsed_ms'])
             job_state.change(job_id, observed)
 
     # format_tool_result で整形（Progressive Disclosure 対応）

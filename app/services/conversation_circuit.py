@@ -437,9 +437,11 @@ def call_jobs(rows):
             continue
         out[job_id[:8]] = {
             'id': job['id'], 'model': job.get('model') or '', 'state': job.get('state') or '', 'task': job.get('task') or '',
+            'title': job.get('title') or '', 'operations': job.get('operations') or [],
+            'operations_truncated': bool(job.get('operations_truncated')),
             'created_at': job.get('created_at') or '', 'result': job.get('result') or '',
             'events': [{'kind': e.get('kind'), 'at': e.get('at'), 'text': str(e.get('text') or '')[:3000],
-                        **({'activity': e['activity']} if e.get('activity') else {})}
+                        **{k:e[k] for k in ('activity','ms','prompt','operation') if k in e}}
                        for e in job.get('events') or [] if e.get('kind') in ('progress', 'tool', 'result', 'error', 'confirmation', 'control')],
         }
     return out
