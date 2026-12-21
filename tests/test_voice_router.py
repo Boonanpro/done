@@ -190,7 +190,7 @@ async def test_jev_alone_decides_that_nothing_starts_whoever_asked(monkeypatch, 
     monkeypatch.setattr(r, 'running', lambda: [])
     async def to_chat_dan(*a, **k): started.append(a)
     monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
-    await r.answer(delegation_id, time.monotonic(), auto=delegation_id.startswith('auto-'))
+    await r.answer(delegation_id, time.monotonic())
     assert started == []
     assert not [e for e in sent if e.get('type') in ('session.commentary.append', 'conversation.item.create')]
 
@@ -456,19 +456,24 @@ async def test_a_client_delegation_on_the_real_sideband_is_answered_with_its_id(
                 return json.dumps({'type': 'session.closed'})  # end the simulated observation
             if self.count == 1: return json.dumps({'type': 'session.input_transcript.delta', 'delta': '今どうなってる？'})
             if self.count == 2: return json.dumps({'type': 'session.delegation.created', 'delegation': {'id': 'item_x', 'type': 'delegation', 'target': 'client'}})
-            for _ in range(40):
+            for _ in range(60):
                 if out: break
                 await asyncio.sleep(.05)
             return json.dumps({'type': 'session.closed'})
     monkeypatch.setattr(websockets, 'connect', lambda *a, **kw: Socket())
+    if not request_parts:
+        monkeypatch.setattr(voice_router, 'TURN_QUIET_S', .3)
     began = time.monotonic()
     await S._run('call-1', 'u', 'r', 'key', True, backend={'model': 'gpt-6-luna', 'instructions': 'i', 'tools': []})
     if request_parts:
         command = ''.join(request_parts).endswith(('電話切って', '通話を切ってください。'))
         assert [e['type'] for e in out] == (['session.close'] if command else [])
         return
-    answers = [e for e in out if e.get('delegation_id') == 'item_x']
-    assert answers and answers[0]['type'] == 'session.commentary.append' and '動いている作業や調べものは無い' in answers[0]['content']
+    # 12/21: the delegation starts nothing and is not answered; the owner's settled words reach Jev from the ear, and
+    # the answer is said on the call
+    assert not [e for e in out if e.get('delegation_id') == 'item_x']
+    answers = [e for e in out if e['type'] == 'session.commentary.append']
+    assert answers and '動いている作業や調べものは無い' in answers[0]['content']
 
 
 @pytest.mark.asyncio
@@ -606,7 +611,7 @@ async def test_call_accepts_a_second_question_before_slow_answer(monkeypatch, ro
 @pytest.mark.parametrize('route', ['message','lookup','document','make','other'])
 async def test_room_receives_spoken_request_with_card_context(monkeypatch, route):
     requests = []
-    async def submit(user, room, conversation, words, carried='', *, draft_context):
+    async def submit(user, room, conversation, words, carried='', *, draft_context, title=''):
         requests.append((room, words, draft_context['proposal']))
         return {'accepted':True,'receipt':{'id':'job'}}
     monkeypatch.setattr(voice_router, 'start_chat_dan', submit)
@@ -783,7 +788,7 @@ async def test_not_a_request_picked_up_by_the_router_starts_nothing(monkeypatch)
     r, sent, log = router(monkeypatch, Judge({'route': answer('none', .99)}), said=['もしもし、聞こえてる？'])
     async def to_chat_dan(*a, **k): started.append(a)
     monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
-    await r.answer('auto-1', time.monotonic(), auto=True)
+    await r.answer('auto-1', time.monotonic())
     assert started == []
 
 
@@ -793,7 +798,7 @@ async def test_an_answer_picked_up_by_the_router_with_nothing_to_answer_starts_n
     r, sent, log = router(monkeypatch, Judge({'route': answer('reply', .9)}), said=['うん'])
     async def to_chat_dan(*a, **k): started.append(a)
     monkeypatch.setattr(voice_router.Router, 'to_chat_dan', to_chat_dan)
-    await r.answer('auto-2', time.monotonic(), auto=True)
+    await r.answer('auto-2', time.monotonic())
     assert started == []
 
 
@@ -831,8 +836,28 @@ def test_one_thing_or_no_answer_from_the_splitter_is_one_job(monkeypatch):
         return lambda model=None: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     monkeypatch.setattr(voice_router, '_PROMPTS', {**voice_router._PROMPTS, 'SPLIT': lambda: '分ける'})
     monkeypatch.setattr(voice_lookup, '_client', client('{"jobs":[{"title":"焼肉","words":"焼肉屋を2軒探して"}]}'))
-    assert asyncio.run(voice_router.split_request('焼肉屋を2軒探して')) == []
+    assert asyncio.run(voice_router.split_request('焼肉屋を2軒探して')) == [{'title': '焼肉', 'words': '焼肉屋を2軒探して'}]
     monkeypatch.setattr(voice_lookup, '_client', client(TimeoutError()))
     assert asyncio.run(voice_router.split_request('焼肉屋を2軒探して')) == []
     monkeypatch.setattr(voice_lookup, '_client', client('{"jobs":[{"title":"a","words":"x"},{"title":"b","words":"y"}]}'))
     assert len(asyncio.run(voice_router.split_request('xとy'))) == 2
+
+
+def test_words_more_likely_about_running_work_go_to_it_not_to_new_work():
+    """12/21 15:44: 「冷凍の鯖とか鮭で…」 went on from the ふるさと納税 work running; Jev did not put 「change」 at 60% and a
+    second job did the same thing. New work or more for the running one is chosen between the two."""
+    running = [{'kind': 'job', 'id': 'j1', 'label': 'ふるさと納税の寄付先', 'about': 'ふるさと納税してなかったんで何円できるんでしたっけ'}]
+    answers = {'route': answer('work', .82), 'work_0': {'choice': 'change', 'probabilities': {'change': .5, 'new': .3, 'status': .2}}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'change:job:j1'
+    answers['work_0'] = {'choice': 'new', 'probabilities': {'change': .2, 'new': .8}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'work'   # about something else: new work
+    answers = {'route': answer('none', .9), 'work_0': {'choice': 'change', 'probabilities': {'change': .55, 'new': .45}}}
+    assert voice_router.route_choice(answers, running, .6)[0] == 'none'   # no request: nothing, not a change
+    asked = voice_router.questions(running, {})
+    assert 'ふるさと納税してなかったんで' in asked['work_0']['instructions']
+
+
+def test_the_running_work_is_named_by_whole_words_not_transcript_pieces():
+    assert voice_router.label_of('あのふるさと納税してなかったん\nで、し\nないといけないんですけど') .startswith('ふるさと納税してなかったんで、しないと')
+    assert voice_router.label_of('?、どーんな感じですかね?') == 'どーんな感じですかね?'
+    assert voice_router.spoken_text('GPT\nLive 1.2') == 'GPT Live 1.2'

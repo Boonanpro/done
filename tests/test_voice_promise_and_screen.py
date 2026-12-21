@@ -49,41 +49,41 @@ def heard(r, starts):
 
 
 @pytest.mark.asyncio
-async def test_the_owners_words_no_delegation_took_reach_jev_and_carry_the_whole_request(monkeypatch):
-    """12/18: the catch is no longer Dan's promise (「作り直すね」) but Jev, which read the conversation, on the owner's words."""
+async def test_the_owners_settled_words_reach_jev_and_carry_the_whole_request(monkeypatch):
+    """12/21: the ear is the one door; the whole request (both turns of the owner) goes to the work."""
     r, sent, log = make(MAIL_CALL)
     try:
-        heard(r, .9)
-        assert r.unrouted_request()
+        assert r.settled() == 'heard'
         requests = []
         async def route(): return 'work', '', '', .95, 150
         async def accept(params, room, user, **kwargs):
             requests.append(params['task'].split(voice_router.TRANSCRIPT)[0])
             return {'accepted': True, 'receipt': {'id': 'draft'}}
+        async def no_split(words): return []
         monkeypatch.setattr('app.services.command_center.execute', accept)
         monkeypatch.setattr('app.services.draft_voice_work.room_context', lambda *args: None)
         monkeypatch.setattr('app.services.voice_editor.call_editor', lambda room: None)
+        monkeypatch.setattr(voice_router, 'split_request', no_split)
         r.route = route
         r.heard_handed = r.dialogue.heard_at
-        r.start_promised('heard')
+        r.hand('heard')
         await asyncio.wait_for(asyncio.gather(*r.tasks), timeout=2)
         request, = requests
         assert 'まろっぴゃくさんじゅう' in request and 'あるろっぴゃくさんじゅう' in request
         assert 'まだ送るなよ' in request
-        assert ('promise_unrouted', {'why': 'heard'}) in log
-        assert not r.unrouted_request()   # once
+        assert ('heard_handed', {'why': 'heard'}) in log
+        assert not r.settled()   # once
     finally:
         await r.close()
 
 
 @pytest.mark.asyncio
-async def test_dans_promise_alone_starts_nothing():
-    """Dan said 「作り直すね」 but Jev put the owner's words below the threshold: nothing starts (Jev alone decides)."""
-    r, _, _ = make(MAIL_CALL)
+async def test_dans_promise_and_the_delegation_alone_start_nothing():
+    """Dan said 「作り直すね」 and the speech model delegated: neither starts anything (Jev alone decides, from the ear)."""
+    r, _, log = make(MAIL_CALL)
     try:
-        heard(r, .3)
-        assert not r.unrouted_request()
-        assert not hasattr(r, 'unrouted_promise')
+        r.delegated('del_1')
+        assert not r.tasks and not hasattr(r, 'unrouted_promise') and not hasattr(r, 'unrouted_request')
     finally:
         await r.close()
 

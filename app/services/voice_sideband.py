@@ -113,7 +113,7 @@ class Dialogue:
     def __init__(self):
         self.turns = []
         self.heard_at = 0.0
-        self.typed_at = None      # heard_at of words typed into the call: whole when they arrive (voice_router.unrouted_request)
+        self.typed_at = None      # heard_at of words typed into the call: whole when they arrive (voice_router.Router.settled)
         self.intake = None
         self.call_results = {}
         self.actions = None

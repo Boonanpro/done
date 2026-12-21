@@ -121,66 +121,43 @@ def heard(d, route='make', probability=.9, at=None):
 
 
 @pytest.mark.asyncio
-async def test_words_the_ear_heard_as_work_are_handed_when_dan_hands_nothing():
+async def test_the_owners_settled_words_reach_jev_once_and_the_delegation_starts_nothing():
+    """12/21: one door. The owner's settled words go to Jev from the ear, once; the speech model's delegation of the same
+    words starts nothing (12/21 15:44 a third job started on words both doors handed)."""
     d = Dialogue()
     for role, text in HEARD_CALL:
         d.add(role, text)
     r, _, log = router(d)
-    heard(d)
-    assert r.unrouted_request()
+    assert r.settled() == 'heard'
     routed = []
     async def route(): return 'make', '', '', .9, 120
     async def to_chat_dan(words, route, delegation_id, created, carried=''): routed.append((delegation_id, words))
     r.route, r.to_chat_dan = route, to_chat_dan
+    r.delegated('del_1')   # the speech model hands it: nothing starts from that
     r.watching = asyncio.ensure_future(r.watch_heard())
     try:
         await asyncio.sleep(1.0)
         assert len(routed) == 1 and routed[0][0].startswith('auto-')
         assert '企画名' in routed[0][1] and '小塚ゴシック' in routed[0][1]   # both of his turns
-        assert ('promise_unrouted', {'why': 'heard'}) in log
-        assert not r.unrouted_request()   # once
-        r.delegated('del_late')   # the speech model hands the same words late: not a second job
-        await asyncio.sleep(.2)
-        assert len(routed) == 1 and any(p == 'route_already_handed' for p, _ in log)
+        assert ('heard_handed', {'why': 'heard'}) in log and ('delegation_left', {'delegation_id': 'del_1'}) in log
+        assert not r.settled()   # once
+        r.delegated('del_late')
+        await asyncio.sleep(.5)
+        assert len(routed) == 1
     finally:
         await r.close()
 
 
 @pytest.mark.asyncio
-async def test_nothing_is_handed_when_it_was_not_work_or_was_handed_or_he_is_still_talking():
-    cases = [dict(route='status'), dict(route='none'), dict(probability=.3), dict(at=time.monotonic() - 300)]
-    for kw in cases:
-        d = Dialogue()
-        for role, text in HEARD_CALL:
-            d.add(role, text)
-        r, _, _ = router(d)
-        r.marked_at = time.monotonic() - 60   # the last delegation came after the judgment of at=-300
-        heard(d, **kw)
-        try: assert not r.unrouted_request(), kw
-        finally: await r.close()
+async def test_said_words_wait_for_him_to_finish_and_typed_words_go_at_once():
     d = Dialogue()
     for role, text in HEARD_CALL:
         d.add(role, text)
-    r, _, _ = router(d, quiet=1.0)   # he paused only a second
-    heard(d)
-    assert not r.unrouted_request()
-    r, _, _ = router(d)
-    d.delegated_at = d.heard_at + .1   # Dan handed it
-    heard(d)
-    assert not r.unrouted_request()
-    await r.close()
-
-
-@pytest.mark.asyncio
-async def test_a_typed_request_the_ear_heard_as_work_is_handed_without_waiting():
-    """Typed into the call, the words are whole: handed at once, though he typed them just now and Dan is still talking."""
-    d = Dialogue()
-    for role, text in HEARD_CALL:
-        d.add(role, text)
-    r, _, _ = router(d, quiet=.2)
+    r, _, _ = router(d, quiet=.2)   # he paused only now: he may go on
     r.spoke['dan_words'] = time.monotonic()
-    heard(d)
-    assert not r.unrouted_request()   # said, not typed: he may go on, and Dan is talking
-    d.typed_at = d.heard_at
-    assert r.unrouted_request()
+    assert not r.settled()
+    d.typed_at = d.heard_at   # typed into the call: whole as it came, though Dan is talking
+    assert r.settled() == 'typed'
+    r.heard_handed = d.heard_at
+    assert not r.settled()   # handed already
     await r.close()
