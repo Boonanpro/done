@@ -127,7 +127,8 @@ def tools():
         if name in direct_names():
             direct.append({'type': 'function', 'name': name, 'description': description, 'parameters': schema or {'type': 'object', 'properties': {}}})
     if routed():   # the browser and the phone are chat Dan's: a lookup does not show them either
-        return [*(t for t in listed if t['name'] != 'show_external_screen'), *direct, HAND_OVER]
+        from app.services.jma_weather import TOOL
+        return [*(t for t in listed if t['name'] != 'show_external_screen'), *direct, TOOL, HAND_OVER]
     return [*listed, *direct, {'type': 'function', **dan_tools.HELP}, {'type': 'function', **dan_tools.USE}]
 
 
@@ -293,14 +294,21 @@ class Lookup:
         from app.services import voice_router
         carried = chr(10).join(x for x in (found, self.handover(), *self.progress) if x)
         out = await voice_router.start_chat_dan(self.call.user_id, self.call.room_id, self.call.dialogue,
-                                                self.task.removeprefix('この通話で本人が今頼んだこと（言葉のまま）: ') + chr(10) + '（調べもの担当から: ' + why + '）',
+                                                self.asked() + chr(10) + '（調べもの担当から: ' + why + '）',
                                                 carried=carried)
         job_id = (out.get('receipt') or {}).get('id') if out.get('accepted') else None
         self.call.record('lookup_handed_over', lookup_id=self.id, accepted=bool(out.get('accepted')), job_id=str(job_id)[:8])
         if job_id and self.call.router is not None:
+            # Jev reads the running work by its name and the words that started it: without them the owner's next words
+            # about this request would start a second job beside the one that took it over (12/22).
+            from app.services.voice_router import LABEL_ABOUT, spoken_text
             self.call.router.jobs[job_id] = self.label
+            self.call.router.abouts[job_id] = spoken_text(self.asked())[:LABEL_ABOUT]
         if not out.get('accepted'):
             await self.deliver('problem', 'サイトやアプリの中を見る必要があったが、その作業を始められなかった。')
+
+    def asked(self):
+        return self.task.removeprefix('この通話で本人が今頼んだこと（言葉のまま）: ')
 
     def wants_screen(self):
         owner = [t['text'] for t in self.call.dialogue.recent() if t['role'] == 'user'][-3:]
@@ -328,6 +336,8 @@ class Lookup:
             return json.dumps({'said': bool(fact)}, ensure_ascii=False)
         if name == 'web_search' and SEARCH == 'list':
             return await self._search(arguments)
+        if name == 'weather_forecast':
+            return await self._weather(arguments)
         if name in direct_names():   # Dan's own tool, given whole: run as dan_tool runs it
             try: args = json.loads(arguments)
             except ValueError: args = {}
@@ -349,6 +359,16 @@ class Lookup:
             except (ValueError, AttributeError): pass
         return out['output']
 
+    async def _weather(self, arguments):
+        from app.services import jma_weather
+        try: city = str(json.loads(arguments).get('city') or '')
+        except (ValueError, AttributeError): city = ''
+        started = time.monotonic()
+        out = json.dumps(await jma_weather.forecast(city), ensure_ascii=False)
+        self.call.record('function_done', delegation_id=self.id, name='weather_forecast', prefetched=False,
+                         elapsed_ms=round((time.monotonic() - started) * 1000), output_chars=len(out))
+        self.verified.append(('weather_forecast', out))
+        return out
 
     async def _search(self, arguments):
         from app.services import web_search
@@ -370,7 +390,7 @@ class Lookup:
         return out
 
 
-REPEATABLE = ('web_search', 'read_page', 'places', 'page_clip', 'search_records')   # what a stuck lookup asks again
+REPEATABLE = ('web_search', 'weather_forecast', 'read_page', 'places', 'page_clip', 'search_records')   # what a stuck lookup asks again
 
 
 def _norm(arguments):

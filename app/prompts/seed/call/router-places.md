@@ -6,4 +6,5 @@ end: here
 none: here
 contact: luna
 rooms: luna
+quick: seek
 work: astra

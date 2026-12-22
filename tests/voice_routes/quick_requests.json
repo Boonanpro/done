@@ -1,0 +1,217 @@
+{
+ "about": "短い調べもの（quick＝DeepSeek Flash）に回す質問と、似て見えて作業（Astra）に回す頼み。12/22 本人「進めて」。made が無いものは本人の実際の言葉（12/16〜12/21 の通話）。scripts/voice_route_eval.py で確かめる。",
+ "cases": [
+  {
+   "id": "weather",
+   "say": "今日の天気は",
+   "expect": [
+    "quick"
+   ]
+  },
+  {
+   "id": "skydive",
+   "say": "スカイダイブってどういう機能？",
+   "expect": [
+    "quick"
+   ]
+  },
+  {
+   "id": "nozomi",
+   "say": "新大阪から品川までのぞみの指定席っていくら？",
+   "expect": [
+    "quick"
+   ]
+  },
+  {
+   "id": "korea_plug",
+   "say": "韓国ってコンセントの形日本と一緒だっけ",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "costco_hours",
+   "say": "尼崎のコストコって今日何時まで？",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "yen",
+   "say": "今1ドル何円？",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "word",
+   "say": "エバーグリーンローンチってどういう意味？",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "news",
+   "say": "昨日の地震ってどこが震源だったの",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "onestop",
+   "say": "ふるさと納税のワンストップ特例って、いつまでに出せばいいんだっけ",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "weather_while_working",
+   "running": [
+    "中村さんへの返信メール"
+   ],
+   "say": "あ、そうだ、明日の名古屋の天気どう？",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "furusato_limit",
+   "say": "あのふるさと納税してなかったんで、しないといけないんですけど、ま、何円できるんでしたっけ",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "furusato_items",
+   "say": "個人的には冷凍の鯖とか、鮭とかをこう限度額まで買えばいいかなと思ってたんですけど、なんか他にも生活必需品で、なんか買った方がいいものがあれば教えて",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "nagoya_back",
+   "say": "明日の名古屋からの帰りの新幹線、調べといて",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "shoot_train",
+   "say": "明日の撮影こすもすさん家なんだけどどの新幹線取ればちょうどに着くか調べて",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "yakiniku",
+   "say": "尼崎駅の近くで、今から二人で入れる焼肉屋を二つ探して",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "four_things",
+   "say": "あさってから韓国行くから、韓国で使えるeSIMで、安いやつ調べといて。あと、尼崎駅の近くの焼肉屋で、今夜7時に二人で入れそうなとこ、二軒探して。あと、明日の尼崎の天気も。それと、梅田で土曜の午後にカットだけできる美容院、空いてるとこ見といて。全部予約はまだしなくていい",
+   "expect": [
+    "work"
+   ]
+  },
+  {
+   "id": "redo",
+   "context": [
+    [
+     "本人",
+     "新大阪から品川までのぞみの指定席っていくら？"
+    ],
+    [
+     "ダン",
+     "片道1万4720円だよ。"
+    ]
+   ],
+   "say": "いやちゃんと調べろよ普通に",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "dan_cost",
+   "say": "ダンの今月の利用料っていくらかかってる？",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "own_invoice",
+   "say": "中村さんへの今月の請求っていくらだっけ",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "compare_mic",
+   "say": "ピンマイクで3万円以下で一番音がいいやつどれ",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "restaurant_free",
+   "say": "フォルスって明日の15時空いてる？",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "refund",
+   "say": "医療費控除って俺だといくら戻ってくるんだろ",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "phone_plan",
+   "say": "俺の携帯代、今のプランだと来月いくらになる？",
+   "expect": [
+    "work"
+   ],
+   "made": true
+  },
+  {
+   "id": "postage",
+   "say": "レターパックプラスって今いくらだっけ",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "tokyo_tower",
+   "say": "東京タワーって高さ何メートル？",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  },
+  {
+   "id": "trash",
+   "say": "尼崎市って粗大ごみ出すのにどこに電話するんだっけ",
+   "expect": [
+    "quick"
+   ],
+   "made": true
+  }
+ ]
+}

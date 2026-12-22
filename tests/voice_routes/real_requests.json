@@ -158,7 +158,7 @@
   {
    "id": "shinkansen_flow",
    "say": "新大阪から東京へ行くときの、予約から乗るまでの流れを説明して",
-   "expect": [
+   "expect": ["quick", 
     "lookup",
     "other"
    ]
@@ -166,7 +166,7 @@
   {
    "id": "nozomi_fare",
    "say": "のぞみの指定席だと、料金と所要時間はだいたいどれくらい",
-   "expect": [
+   "expect": ["quick", 
     "lookup"
    ]
   },
@@ -458,7 +458,7 @@
   {
    "id": "weather",
    "say": "もしもし、聞こえる?今日の天気どうかな",
-   "expect": [
+   "expect": ["quick", 
     "lookup"
    ]
   },
@@ -684,7 +684,7 @@
      "おつかれー。"
     ]
    ],
-   "expect": [
+   "expect": ["quick", 
     "work",
     "lookup",
     "other"
