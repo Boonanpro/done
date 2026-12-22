@@ -1229,6 +1229,14 @@
    "source": "app/services/conversation_pickup.py"
   },
   {
+   "id": "work/pickup-check",
+   "title": "拾った用件を本人に伝える前に確かめる",
+   "place": "work",
+   "reader": "拾った用件を受けたダン",
+   "when": "会話や受信から用件を拾った後、本人に伝える前",
+   "source": "app/services/conversation_pickup.py"
+  },
+  {
    "id": "work/meeting-review",
    "title": "通話全体から決まったことと宿題を拾う",
    "place": "work",
