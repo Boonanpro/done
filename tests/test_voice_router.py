@@ -727,10 +727,10 @@ def test_every_option_jev_is_given_has_a_place_that_handles_it():
     """No option may be one the code no longer tells apart (the 12/16 fault) or one it does not handle at all."""
     from app.services import prompt_store
     options = set(prompt_store.parse_sections((prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8')))
-    handled = set(voice_router.TO_PARALLEL) | set(voice_router.TO_LUNA) | {'status', 'clock', 'calendar', 'show', 'end', 'none'}
+    handled = set(voice_router.TO_PARALLEL) | set(voice_router.TO_LUNA) | set(voice_router.TO_SEEK) | {'status', 'clock', 'calendar', 'show', 'end', 'none'}
     assert options <= handled
     places = [voice_router.destination(o) for o in options]
-    assert places.count('parallel') == 1 and places.count('luna') == 2
+    assert places.count('parallel') == 1 and places.count('luna') == 2 and places.count('seek') == 1
 
 
 def test_work_goes_to_chat_dan(monkeypatch):
@@ -772,7 +772,7 @@ def test_the_owner_moves_an_option_and_adds_one(monkeypatch):
     assert prompt_store.problems('call/router-places', 'end: astra')
     assert not prompt_store.problems('call/router-places', 'contact: astra\nquick: seek')
     routes = (prompt_store.SEED / 'call' / 'router-routes.md').read_text(encoding='utf-8')
-    assert not prompt_store.problems('call/router-routes', routes + '\n\n## quick\n短い事実の質問')
+    assert not prompt_store.problems('call/router-routes', routes + '\n\n## tiny\n短い事実の質問')
     assert prompt_store.problems('call/router-routes', routes + '\n\n## lookup\n名前が別の意味')
 
 
@@ -910,3 +910,24 @@ def test_undecided_words_about_running_work_ask_its_status_or_go_to_it():
     assert voice_router.route_choice(answers, running, .6)[0] == 'change:job:j1'
     answers['work_0'] = {'choice': 'new', 'probabilities': {'status': .1, 'change': .2, 'new': .7}}
     assert voice_router.route_choice(answers, running, .6)[0] == 'other'   # about something else: Jev undecided as before
+
+
+def test_a_short_question_goes_to_the_lookup_and_one_about_the_screen_to_astra(monkeypatch):
+    """12/22 the owner: 「進めて」. 「今日の天気は」 took Astra 29 s; the lookup settles it in seconds. The lookup reads no
+    pictures, so a short question about what is on his screen goes to Astra."""
+    went = []
+    r, sent, log = router(monkeypatch, Judge(), said=('今日の天気は',))
+    async def to_chat_dan(words, route, delegation_id, created, carried=''): went.append('astra')
+    async def lookup(words, delegation_id, created): went.append('flash')
+    async def read_screen(dialogue, words): return []
+    monkeypatch.setattr(r, 'to_chat_dan', to_chat_dan)
+    monkeypatch.setattr(r, 'lookup', lookup)
+    monkeypatch.setattr(r, 'read_screen', read_screen)
+    monkeypatch.setattr(voice_router, 'places', lambda: {})
+    for look in (False, True):
+        r.look = look
+        asyncio.run(r.run('quick', '', '', 'd', time.monotonic()))
+    assert went == ['flash', 'astra']
+    # unsure between a short question and work: Astra
+    doubt = {'route': {'type': 'choice', 'choice': 'quick', 'probabilities': {'quick': .52, 'work': .45}}}
+    assert voice_router.decide(doubt, [], .6)[0] == 'other'

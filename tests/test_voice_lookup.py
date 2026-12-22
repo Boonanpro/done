@@ -343,3 +343,46 @@ async def test_a_list_search_gives_the_lookup_the_results_themselves(monkeypatch
     assert given['results'][0]['url'] == 'https://x/15681' and '仲江政史' in given['results'][0]['text']
     assert any(phase == 'function_done' and f['name'] == 'web_search' for phase, f in log)
     voice_lookup.close_call(call)
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_does_not_settle_goes_to_astra_with_what_it_found(monkeypatch):
+    """12/22 test call: a dated air fare was held for 115 s. Past SETTLE_S it is told once to answer or hand over; when it
+    searches on, the program hands it over, and the job keeps the owner's words so his next words reach it."""
+    search = lambda n: response([call_item('web_search', {'query': f'JAL 運賃 {n}'}, f'c{n}')])
+    client = FakeClient([search(1), search(2), search(3)])
+    async def execute(item, *a, **k):
+        return {'type': 'function_call_output', 'call_id': item['call_id'], 'output': 'JAL102便 7時5分発', 'name': item['name']}
+    from app.services import voice_router, voice_sideband
+    started = []
+    async def start(user_id, room_id, dialogue, words, carried='', **k):
+        started.append((words, carried))
+        return {'accepted': True, 'receipt': {'id': 'job-12345'}}
+    monkeypatch.setattr(voice_sideband, 'execute_call', execute)
+    monkeypatch.setattr(voice_router, 'start_chat_dan', start)
+    monkeypatch.setattr(voice_lookup, 'routed', lambda: True)
+    monkeypatch.setattr(voice_lookup, 'SETTLE_S', 0)
+    call, sent, log = open_call(monkeypatch, client)
+    call.router = SimpleNamespace(jobs={}, abouts={})
+    lookup, _ = call.start('この通話で本人が今頼んだこと（言葉のまま）: 明日のJALの始発いくら', 'JALの始発')
+    await lookup.task_handle
+    assert lookup.state == 'handed_over' and len(started) == 1 and len(client.rounds) == 1
+    assert started[0][0].startswith('明日のJALの始発いくら') and 'JAL102便' in started[0][1]
+    assert call.router.abouts == {'job-12345': '明日のJALの始発いくら'}
+    voice_lookup.close_call(call)
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_told_to_settle_answers_when_it_knows(monkeypatch):
+    client = FakeClient([response([call_item('web_search', {'query': 'a'}, 'c1')]), response([], '600円です。')])
+    async def execute(item, *a, **k):
+        return {'type': 'function_call_output', 'call_id': item['call_id'], 'output': '600円', 'name': item['name']}
+    from app.services import voice_sideband
+    monkeypatch.setattr(voice_sideband, 'execute_call', execute)
+    monkeypatch.setattr(voice_lookup, 'routed', lambda: True)
+    monkeypatch.setattr(voice_lookup, 'SETTLE_S', 0)
+    call, sent, log = open_call(monkeypatch, client)
+    lookup, _ = call.start('レターパックいくら', 'レターパック')
+    await lookup.task_handle
+    assert lookup.state == 'answered' and lookup.answer == '600円です。'
+    voice_lookup.close_call(call)

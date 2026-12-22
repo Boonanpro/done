@@ -1,1 +1,1 @@
-通話で本人がダンに頼んだこと・聞いたことを、どこで扱うかを1つ選ぶ。conversation の最後の本人の言葉が今の頼みで、それより前は文脈。status・clock・calendar・show・end はダンのサーバーがその場で答える頼み、contact・rooms は届いた連絡や別の部屋を読む頼み。それ以外は、何の話でも work。
+通話で本人がダンに頼んだこと・聞いたことを、どこで扱うかを1つ選ぶ。conversation の最後の本人の言葉が今の頼みで、それより前は文脈。status・clock・calendar・show・end はダンのサーバーがその場で答える頼み、contact・rooms は届いた連絡や別の部屋を読む頼み。quick は、1〜2回の検索で短い事実が1つ分かれば終わる質問。それ以外は、何の話でも work。quick と work で迷ったら work。

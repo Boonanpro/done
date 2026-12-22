@@ -51,6 +51,10 @@ TO_CHAT_DAN = ('site', 'app', 'make', 'dan', 'work')
 # arrive from older prompt files and records and go where they went.
 TO_PARALLEL = TO_CHAT_DAN + ('lookup', 'document', 'message', 'other')
 TO_LUNA = ('contact', 'rooms')
+# A short fact one or two searches settle goes to the lookup (DeepSeek Flash) again (2026-12-22, the owner: 「進めて」): from
+# 12/16 Jev had no option for it, so 「今日の天気は」 took Astra 29 s where the lookup takes 4-7 s. What the lookup cannot settle
+# it hands to Astra with what it found (voice_lookup.hand_over); a request Jev is unsure of goes to Astra as before.
+TO_SEEK = ('quick',)
 # Where each option of Jev's is handled is the owner's to change (2026-12-17, the owner: 「Jevの選択肢を可視化しよう。必要なら中身を
 # 自分で書き換えたり挙動の調整できるようにしたい」): ~/.dan/workspace/prompts/call/router-places.md, one 「option: place」 a line.
 # here = answered by the program on the Mac mini (only the options that have such an answer), seek = the short lookup
@@ -76,7 +80,7 @@ RESERVED = ('reply', 'stop', 'change', 'new', 'other', 'editor', 'flow', 'explai
 
 
 def default_place(key):
-    return 'here' if key in HERE else 'luna' if key in TO_LUNA else 'astra' if key in TO_PARALLEL else ''
+    return 'here' if key in HERE else 'luna' if key in TO_LUNA else 'seek' if key in TO_SEEK else 'astra' if key in TO_PARALLEL else ''
 
 
 def allowed_places(key):
@@ -782,10 +786,13 @@ class Router:
         if route == 'editor':
             return await self.open_editor(words, delegation_id, created)
         place = place_of(route)
-        if place and (place != default_place(route) or route not in HERE + TO_LUNA + TO_PARALLEL):
+        if place and (place == 'seek' or place != default_place(route) or route not in HERE + TO_LUNA + TO_PARALLEL):
             # the owner moved this option elsewhere (router-places), or it is an option he added
             self.last_words = words
             if place == 'seek':
+                # the lookup reads no pictures: a question about what is on his screen goes to Astra with them
+                if await self.look_at_screen('lookup', '', '', words) != 'lookup':
+                    return await self.to_chat_dan(words, 'work', delegation_id, created)
                 return await self.lookup(words, delegation_id, created)
             if place == 'luna':
                 return await self.luna(delegation_id, created, route=route)

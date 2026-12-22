@@ -53,6 +53,11 @@ REPEATS = 2
 KEEP_POSTED_S = 30     # nothing said yet by then: the lookup is asked once to pass on what it has verified
 KEEP_POSTED = ('（本人は{seconds}秒待っている。ここまでに頼みの中心（どの人・店・物か、値段、時刻など）が1つでも確かめられていれば、'
                '次の道具と同じ手で share_progress に1文で渡す。まだ何も確かめていなければ、そのまま調べ続ける。）')
+# A lookup takes what a few searches settle (Jev's option 'quick', 2026-12-22, the owner agreed to it on that condition: what it
+# cannot settle goes on with Astra). In the test call of 12/22 it held a dated air fare for 115 s. So past SETTLE_S it is told
+# once to answer or hand over (call/lookup-settle), and if it goes on searching the program hands it over. Nothing is cut:
+# Astra goes on from what was verified. Once the call has ended it goes on by itself and answers in the chat as before.
+SETTLE_S = 30
 SECONDS = 600          # outside a call only (run_function without a call, the comparison script): a ceiling, not a target
 # How a lookup searches (2026-11-13). 'list': the ranked results themselves (web_search.listing, 0.4-0.6 s), read by the
 # lookup's own model. 'answer': Dan's whole search (a model writes the queries, another sums the results up: 2.7-4.5 s),
@@ -127,7 +132,8 @@ def tools():
         if name in direct_names():
             direct.append({'type': 'function', 'name': name, 'description': description, 'parameters': schema or {'type': 'object', 'properties': {}}})
     if routed():   # the browser and the phone are chat Dan's: a lookup does not show them either
-        return [*(t for t in listed if t['name'] != 'show_external_screen'), *direct, HAND_OVER]
+        from app.services.jma_weather import TOOL
+        return [*(t for t in listed if t['name'] != 'show_external_screen'), *direct, TOOL, HAND_OVER]
     return [*listed, *direct, {'type': 'function', **dan_tools.HELP}, {'type': 'function', **dan_tools.USE}]
 
 
@@ -223,6 +229,7 @@ class Lookup:
         history = []                # stateless(): every round sends the whole lookup so far
         wrapped = False             # told to answer now (it only repeated itself, or MAX_ROUNDS is near)
         posted = False              # asked once to pass on what it has (KEEP_POSTED_S)
+        settle = False              # told once to answer or hand over (SETTLE_S)
         retold = False              # asked once to call its tools as tools (DSML)
         seen, repeats = set(), 0    # the searches and pages asked so far, and the rounds in a row that asked nothing new
         spec = self.call.spec()
@@ -266,6 +273,10 @@ class Lookup:
                 return without_markup(text)
             if self.state not in ('running',):
                 return ''
+            if settle and not self.call.closed and not any(c.name == 'hand_over' for c in calls):
+                if any(c.name in REPEATABLE for c in calls):
+                    await self.hand_over(f'{SETTLE_S}秒調べても答えが決まらなかった')
+                    return ''
             asked = {(c.name, _norm(c.arguments)) for c in calls if c.name in REPEATABLE}
             fresh = asked - seen
             seen |= asked
@@ -278,6 +289,11 @@ class Lookup:
                 wrapped = True
                 self.call.record('lookup_wrap_up', lookup_id=self.id, seconds=round(spent), round=round_no, repeats=repeats)
                 given.append({'role': 'user', 'content': WRAP_UP.format(repeats=repeats or round_no)})
+            elif routed() and not self.call.closed:
+                if not settle and not wrapped and spent >= SETTLE_S:
+                    settle = True
+                    self.call.record('lookup_settle', lookup_id=self.id, seconds=round(spent))
+                    given.append({'role': 'user', 'content': _PROMPTS['SETTLE']().replace('{seconds}', str(round(spent)))})
             elif not posted and not said and not self.call.closed and spent >= KEEP_POSTED_S:
                 posted = True
                 self.call.record('lookup_keep_posted', lookup_id=self.id, seconds=round(spent))
@@ -293,14 +309,21 @@ class Lookup:
         from app.services import voice_router
         carried = chr(10).join(x for x in (found, self.handover(), *self.progress) if x)
         out = await voice_router.start_chat_dan(self.call.user_id, self.call.room_id, self.call.dialogue,
-                                                self.task.removeprefix('この通話で本人が今頼んだこと（言葉のまま）: ') + chr(10) + '（調べもの担当から: ' + why + '）',
+                                                self.asked() + chr(10) + '（調べもの担当から: ' + why + '）',
                                                 carried=carried)
         job_id = (out.get('receipt') or {}).get('id') if out.get('accepted') else None
         self.call.record('lookup_handed_over', lookup_id=self.id, accepted=bool(out.get('accepted')), job_id=str(job_id)[:8])
         if job_id and self.call.router is not None:
+            # Jev reads the running work by its name and the words that started it: without them the owner's next words
+            # about this request would start a second job beside the one that took it over (12/22).
+            from app.services.voice_router import LABEL_ABOUT, spoken_text
             self.call.router.jobs[job_id] = self.label
+            self.call.router.abouts[job_id] = spoken_text(self.asked())[:LABEL_ABOUT]
         if not out.get('accepted'):
             await self.deliver('problem', 'サイトやアプリの中を見る必要があったが、その作業を始められなかった。')
+
+    def asked(self):
+        return self.task.removeprefix('この通話で本人が今頼んだこと（言葉のまま）: ')
 
     def wants_screen(self):
         owner = [t['text'] for t in self.call.dialogue.recent() if t['role'] == 'user'][-3:]
@@ -328,6 +351,8 @@ class Lookup:
             return json.dumps({'said': bool(fact)}, ensure_ascii=False)
         if name == 'web_search' and SEARCH == 'list':
             return await self._search(arguments)
+        if name == 'weather_forecast':
+            return await self._weather(arguments)
         if name in direct_names():   # Dan's own tool, given whole: run as dan_tool runs it
             try: args = json.loads(arguments)
             except ValueError: args = {}
@@ -349,6 +374,16 @@ class Lookup:
             except (ValueError, AttributeError): pass
         return out['output']
 
+    async def _weather(self, arguments):
+        from app.services import jma_weather
+        try: city = str(json.loads(arguments).get('city') or '')
+        except (ValueError, AttributeError): city = ''
+        started = time.monotonic()
+        out = json.dumps(await jma_weather.forecast(city), ensure_ascii=False)
+        self.call.record('function_done', delegation_id=self.id, name='weather_forecast', prefetched=False,
+                         elapsed_ms=round((time.monotonic() - started) * 1000), output_chars=len(out))
+        self.verified.append(('weather_forecast', out))
+        return out
 
     async def _search(self, arguments):
         from app.services import web_search
@@ -370,7 +405,7 @@ class Lookup:
         return out
 
 
-REPEATABLE = ('web_search', 'read_page', 'places', 'page_clip', 'search_records')   # what a stuck lookup asks again
+REPEATABLE = ('web_search', 'weather_forecast', 'read_page', 'places', 'page_clip', 'search_records')   # what a stuck lookup asks again
 
 
 def _norm(arguments):
@@ -564,6 +599,7 @@ async def run_function(name, args, user_id, room_id):
 
 _PROMPTS = {
     'INSTRUCTIONS': lambda: prompt_store.text('call/lookup-instructions'),
+    'SETTLE': lambda: prompt_store.text('call/lookup-settle'),
 }
 
 

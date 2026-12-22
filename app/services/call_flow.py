@@ -35,6 +35,7 @@ LABELS = {
     "dan": "ダンの開発",
     "other": "決めきれず並行作業へ",
     "work": "作業（並行作業へ）",
+    "quick": "短い調べもの（Flash）",
     "reply": "返事",
     "calendar": "予定",
     "show": "画面表示",

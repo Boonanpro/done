@@ -91,7 +91,7 @@
   {
    "id": "question",
    "say": "スカイダイブってChatGPTが出した機能ってどういうもの？",
-   "expect": [
+   "expect": ["quick", 
     "work"
    ]
   },
