@@ -387,7 +387,7 @@ def mail_digest(found):
 
 
 def line_digest(found):
-    lines = [f"LINE を今読んだ（{found.get('read_at')}）。個人のLINE（トーク時刻は画面の表示。通知時刻はGalaxyが通知を出した時刻で、遅れる場合がある。写真の中身はここでは分からない）:"]
+    lines = [f"LINE を今読んだ（{found.get('read_at')}）。個人のLINE（トーク時刻は画面の表示。通知時刻はGalaxyが通知を出した時刻で、遅れる場合がある。写真の中身と本人が送った返事はここでは分からない。返したかどうかは lookup の line_talk で確かめる）:"]
     for r in found.get('personal') or []:
         where = f"「{r['talk']}」で" if r.get('group') and r.get('talk') != r.get('sender') else ''
         clock = 'トーク時刻' if r.get('clock') == 'chat' else '通知時刻'

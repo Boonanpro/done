@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from pathlib import Path
 
-SOURCES = ('voice_drafts', 'messages', 'mail', 'message_cards', 'artifacts', 'watches', 'inquiries', 'addresses', 'chatwork', 'line', 'contacts')
+SOURCES = ('voice_drafts', 'messages', 'mail', 'message_cards', 'artifacts', 'watches', 'inquiries', 'addresses', 'chatwork', 'line', 'line_talk', 'contacts')
 
 LOOKUP_TOOL = {
     'name': 'lookup',
@@ -32,7 +32,8 @@ LOOKUP_TOOL = {
         'inquiries=公開サイトのフォームに届いた問い合わせ（scope=サイトの識別子）／'
         'addresses=本人が使っているメールアドレスの一覧（どのサービスの登録に使っているか、ダンが受信箱を読めるか）。新規登録でどのアドレスを使うか本人に選んでもらう時に使う。／'
         'chatwork=本人の Chatwork に届いたメッセージを API で今読む（数秒。ブラウザで開かない）。query に相手か部屋の名前（例: 中村）を入れるとその部屋とその人の発言、省くと最近7日に動いた部屋の最新（1対1を先に）。id に Chatwork の room_id で1部屋の最新を limit 件（最大100）。送信はしない（返事は送信案カード）。／'
-        'line=本人の LINE に届いたメッセージを今読む（1秒ほど。スマホの画面を開かない）。個人のLINEは Galaxy の通知（未読と通知の記録に残る分。本人が既に読んだ古い分・写真の中身は無いことがある）、公式アカウント（イツキ・VIP・ふくろうP・ポルノアンチ）は受信の記録。query に相手かトークの名前。／'
+        'line=本人の LINE に届いたメッセージを今読む（1秒ほど。スマホの画面を開かない）。個人のLINEは Galaxy の通知（未読と通知の記録に残る分。本人が既に読んだ古い分・写真の中身は無いことがある）、公式アカウント（イツキ・VIP・ふくろうP・ポルノアンチ）は受信の記録。query に相手かトークの名前。本人の返事は入らない。／'
+        'line_talk=個人LINEの1つのトークを、本人が送った返事も含めて日付・時刻つきで読む（約15秒。S24のLINEを開く。未読があれば既読を付けないため開かない）。query に相手のトークの名前。本人がもう返したか、話がどこまで進んだかはこれで確かめる（line は届いた分だけ）。／'
         'contacts=「〇〇さんから連絡来てる？」に Chatwork・メール（3つの受信箱の人からのメール、引用を除いた本文、本人が返信済みか）・LINE を並べて今読む（数秒）。query に相手の名前（省くと最近7日の全部）。'
         '本文は長いと切り詰める。id を指定すると1件を全文で返す（messages, mail, message_cards, inquiries）。'
     ),
@@ -255,17 +256,29 @@ async def _message_cards(p, user_id, room_id):
         q = get_supabase_client().client.table('dan_proposals').select('*').eq('user_id', user_id)
         if p.get('id'): q = q.eq('id', p['id'])
         if p.get('status'): q = q.eq('status', p['status'])
-        return q.order('created_at', desc=True).limit(p.get('limit', 15)).execute().data or []
+        return q.order('created_at', desc=True).limit(300 if p.get('query') else p.get('limit', 15)).execute().data or []   # the words are matched below
     rows = await asyncio.to_thread(query)
     out = []
     for r in rows:
         data = r.get('action_data') or {}
         if p.get('query') and p['query'] not in json.dumps(r, ensure_ascii=False):
             continue
-        body = data.get('body') or data.get('message') or r.get('description') or ''
+        body = r.get('content') or data.get('body') or data.get('message') or r.get('description') or ''
+        state = ''
+        if r.get('type') == 'outbound':
+            from app.services import draft_thread
+            state = draft_thread.age(r.get('created_at'))
+            if r.get('status') == 'pending':
+                state += '。pending はこのカードを送っていないという意味だけで、本人が自分で返していないという意味ではない'
+                if p.get('id'):   # this one is about to be talked about or changed
+                    seen = await draft_thread.look(user_id, room_id, data)
+                    state += '\n' + seen['text'] if seen else ''
+            state += '\n'
         out.append(f"id={r.get('id')} | {r.get('type')} | status={r.get('status')} | {str(r.get('created_at'))[:19]}\n"
-                   f"宛先: {data.get('to_name') or ''} {data.get('to') or ''} ({data.get('channel') or ''}) 件名: {data.get('subject') or r.get('title') or ''}\n"
+                   f"宛先: {data.get('to_name') or ''} {data.get('to') or ''} ({data.get('channel') or ''}) 件名: {data.get('subject') or r.get('title') or ''}\n{state}"
                    f"{body if p.get('id') else _clip(body, 400)}")
+        if len(out) >= p.get('limit', 15):
+            break
     return _result('送信案カード', out)
 
 
@@ -348,6 +361,16 @@ async def _line(p, user_id, room_id):
     return {'success': True, 'count': len(found['personal']) + len(found['official']), 'output': contact_read.line_digest(found)}
 
 
+async def _line_talk(p, user_id, room_id):
+    """One personal LINE talk from the phone's screen, the owner's own messages included (draft_thread). Read only."""
+    from app.services import draft_thread
+    who = str(p.get('query') or '').strip()
+    if not who:
+        return {'success': False, 'error': 'query に相手のトークの名前が要る'}
+    seen = await draft_thread.look(user_id, room_id, {'channel': 'line', 'to': who}, fresh=True)
+    return {'success': seen['state'] != 'unknown', ('error' if seen['state'] == 'unknown' else 'output'): seen['text']}
+
+
 async def _contacts(p, user_id, room_id):
     """Chatwork, mail and LINE side by side for 「〇〇さんから連絡来てる？」 (contact_read.everything)."""
     from app.services import contact_read
@@ -365,7 +388,7 @@ async def _voice_drafts(p, user_id, room_id):
 async def lookup(params, user_id, room_id):
     source = params.get('source')
     handler = {'voice_drafts': _voice_drafts, 'messages': _messages, 'mail': _mail, 'message_cards': _message_cards, 'artifacts': _artifacts,
-               'watches': _watches, 'inquiries': _inquiries, 'addresses': _addresses, 'chatwork': _chatwork, 'line': _line, 'contacts': _contacts}.get(source)
+               'watches': _watches, 'inquiries': _inquiries, 'addresses': _addresses, 'chatwork': _chatwork, 'line': _line, 'line_talk': _line_talk, 'contacts': _contacts}.get(source)
     if not handler:
         return {'success': False, 'error': 'source は '+' / '.join(SOURCES)+' のいずれか'}
     try:

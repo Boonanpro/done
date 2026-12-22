@@ -13,6 +13,16 @@ except Exception:  # pragma: no cover - app は client fixture を使うテス�
     app = None
 
 
+@pytest.fixture(autouse=True)
+def _no_real_conversation(monkeypatch):
+    """A test that writes or sends a draft must not open LINE on the owner's phone or read real mail (draft_thread)."""
+    from app.services import draft_thread
+
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(draft_thread, 'conversation', nothing)
+
+
 @pytest.fixture
 def client():
     """テスト用のHTTPクライアント"""

@@ -14,7 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.services import conversation_pickup as pickup, inbox, pickup_sources as sources
-from app.services import lifelog_archive, user_prefs
+from app.services import draft_thread, lifelog_archive, user_prefs
 from app.services.owner import resolve_owner_user_id
 
 log = logging.getLogger('conversation-pickup')
@@ -111,6 +111,7 @@ async def run(home, sources_allowed):
         await asyncio.gather(periodic(lambda: sources.audio(q, time.time(), {user[:8], *sources_allowed}), 10),
                              periodic(lambda: sources.personal(q), 1),
                              periodic(lambda: asyncio.to_thread(lifelog_archive.when_low), 21600),
+                             periodic(lambda: draft_thread.sweep(user), 900),
                              periodic(lambda: sources.local_official(q), 2),
                              periodic(lambda: read_official(q, user, wake), 10),
                              periodic(lambda: sources.official_events(user, wake), 60),
