@@ -533,6 +533,18 @@
    ]
   },
   {
+   "id": "call/lookup-settle",
+   "title": "調べものが長引いた時の一言",
+   "place": "lookup",
+   "reader": "調べもの係（DeepSeek）",
+   "when": "調べものを始めて30秒たっても答えが出ていない時、1回だけ",
+   "source": "app/services/voice_lookup.py の SETTLE_S",
+   "why": "12/22 の試し通話で、明日のJAL始発の運賃を調べもの係が115秒抱え込んだ。短い調べものは数秒で終わる物だけの係なので、30秒で決まらなければ、分かった事を持って Astra に渡す。この一言の後もまだ検索しようとしたら、プログラムが渡す。",
+   "kind": "text",
+   "marks": ["seconds"],
+   "mark_notes": {"seconds": "始めてからの秒数"}
+  },
+  {
    "id": "call/lookup-instructions",
    "title": "調べもの係の決まり",
    "place": "lookup",

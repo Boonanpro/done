@@ -53,6 +53,11 @@ REPEATS = 2
 KEEP_POSTED_S = 30     # nothing said yet by then: the lookup is asked once to pass on what it has verified
 KEEP_POSTED = ('（本人は{seconds}秒待っている。ここまでに頼みの中心（どの人・店・物か、値段、時刻など）が1つでも確かめられていれば、'
                '次の道具と同じ手で share_progress に1文で渡す。まだ何も確かめていなければ、そのまま調べ続ける。）')
+# A lookup takes what a few searches settle (Jev's option 'quick', 2026-12-22, the owner agreed to it on that condition: what it
+# cannot settle goes on with Astra). In the test call of 12/22 it held a dated air fare for 115 s. So past SETTLE_S it is told
+# once to answer or hand over (call/lookup-settle), and if it goes on searching the program hands it over. Nothing is cut:
+# Astra goes on from what was verified. Once the call has ended it goes on by itself and answers in the chat as before.
+SETTLE_S = 30
 SECONDS = 600          # outside a call only (run_function without a call, the comparison script): a ceiling, not a target
 # How a lookup searches (2026-11-13). 'list': the ranked results themselves (web_search.listing, 0.4-0.6 s), read by the
 # lookup's own model. 'answer': Dan's whole search (a model writes the queries, another sums the results up: 2.7-4.5 s),
@@ -224,6 +229,7 @@ class Lookup:
         history = []                # stateless(): every round sends the whole lookup so far
         wrapped = False             # told to answer now (it only repeated itself, or MAX_ROUNDS is near)
         posted = False              # asked once to pass on what it has (KEEP_POSTED_S)
+        settle = False              # told once to answer or hand over (SETTLE_S)
         retold = False              # asked once to call its tools as tools (DSML)
         seen, repeats = set(), 0    # the searches and pages asked so far, and the rounds in a row that asked nothing new
         spec = self.call.spec()
@@ -267,6 +273,10 @@ class Lookup:
                 return without_markup(text)
             if self.state not in ('running',):
                 return ''
+            if settle and not self.call.closed and not any(c.name == 'hand_over' for c in calls):
+                if any(c.name in REPEATABLE for c in calls):
+                    await self.hand_over(f'{SETTLE_S}秒調べても答えが決まらなかった')
+                    return ''
             asked = {(c.name, _norm(c.arguments)) for c in calls if c.name in REPEATABLE}
             fresh = asked - seen
             seen |= asked
@@ -279,6 +289,11 @@ class Lookup:
                 wrapped = True
                 self.call.record('lookup_wrap_up', lookup_id=self.id, seconds=round(spent), round=round_no, repeats=repeats)
                 given.append({'role': 'user', 'content': WRAP_UP.format(repeats=repeats or round_no)})
+            elif routed() and not self.call.closed:
+                if not settle and not wrapped and spent >= SETTLE_S:
+                    settle = True
+                    self.call.record('lookup_settle', lookup_id=self.id, seconds=round(spent))
+                    given.append({'role': 'user', 'content': _PROMPTS['SETTLE']().replace('{seconds}', str(round(spent)))})
             elif not posted and not said and not self.call.closed and spent >= KEEP_POSTED_S:
                 posted = True
                 self.call.record('lookup_keep_posted', lookup_id=self.id, seconds=round(spent))
@@ -584,6 +599,7 @@ async def run_function(name, args, user_id, room_id):
 
 _PROMPTS = {
     'INSTRUCTIONS': lambda: prompt_store.text('call/lookup-instructions'),
+    'SETTLE': lambda: prompt_store.text('call/lookup-settle'),
 }
 
 
