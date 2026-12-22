@@ -46,7 +46,9 @@ def link(**kw):
 
 
 @pytest.fixture
-def env():
+def env(tmp_path, monkeypatch):
+    from app.services import owner_summon
+    monkeypatch.setattr(owner_summon, 'ROOT', tmp_path / 'summons')
     state = {}
 
     def reset(members=((ROOM, USER), (ROOM2, OTHER))):
@@ -602,3 +604,16 @@ def test_the_record_of_who_started_the_work_is_bound_to_that_turn(env) -> None:
             assert r.status_code == 503 and killed == [] and runs.pause_active_runs_for_room.await_count == 0
     finally:
         CancellationRegistry.unregister(ROOM)
+
+
+def test_owner_reply_acknowledges_other_rooms_but_not_other_people(env):
+    import time
+    from app.services import owner_summon as notice
+    env.reset()
+    now = time.time()
+    for owner, room, sid in [(USER, ROOM2, AI), (USER, ROOM, AI2), (OTHER, ROOM2, MID)]:
+        notice._write(dict(id=sid, state='open', user_id=owner, room_id=room, reason='test',
+                           created=now, deadline=now+60))
+    assert 'user_message' in types(env.send({'content': '電話はやめて'})[1])
+    assert not notice.live(USER)
+    assert [notice.read(sid)['state'] for sid in (AI, AI2, MID)] == ['answered', 'answered', 'open']

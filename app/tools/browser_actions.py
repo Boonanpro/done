@@ -124,6 +124,10 @@ async def guarded_click(page, ref, timeout=10000, cancelled=None):
                 return {"success": False, "reason": "unstable_or_occluded", "dispatched": False, "first_refusal": first_refusal,
                         "refusal": refusal(exc),
                         "next_action": "The candidate point is not reliably clickable. Inspect the screen or wait; do not blindly repeat."}
+        if cancelled and cancelled.is_set():
+            return {"success": False, "reason": "cancelled", "dispatched": False}
+        from app.services.transfer_guard import before_click
+        await before_click(page, handle)
         try:
             if cancelled and cancelled.is_set():
                 return {"success": False, "reason": "cancelled", "dispatched": False}

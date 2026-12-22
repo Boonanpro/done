@@ -259,7 +259,7 @@ async def test_the_calls_sideband_hands_a_whisper_to_the_speech_model(monkeypatc
     monkeypatch.setattr(voice_calls, 'end', lambda *a: None)
     monkeypatch.setattr(S, 'note', lambda *a, **kw: None)
     async def idle(*a, **k): await asyncio.Event().wait()
-    for name in ('job_feed', 'chat_feed', 'summon_feed', 'finish_call', 'call_log'):
+    for name in ('job_feed', 'chat_feed', 'finish_call', 'call_log'):
         monkeypatch.setattr(S, name, idle if name.endswith('feed') else (lambda *a, **k: asyncio.sleep(0)))
     monkeypatch.setattr(voice_lookup, 'open_call', lambda *a, **k: SimpleNamespace(router=None, lookups={}, closed=False, close=lambda: None, user_id='u', room_id='r'))
     monkeypatch.setattr(voice_lookup, 'close_call', lambda call: None)

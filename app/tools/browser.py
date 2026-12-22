@@ -1061,6 +1061,8 @@ async def _run_page_command(pages_state: dict, context, cmd: str, args: dict):
     # observation and a click/fill. A phone rotation is picked up on the next read.
     await follow_browser(pages_state, page, fit_viewport=cmd in {
         "goto", "screenshot", "screenshot_base64", "window_info", "content"})
+    from app.services.transfer_guard import before_command
+    await before_command(page, cmd, args)
     if cmd == "voice_stream_url":
         # CDP delivers the first frame asynchronously, even after startScreencast.
         for _ in range(20):

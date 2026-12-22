@@ -1987,6 +1987,14 @@ async def get_message_saved(
             "start": state}
 
 
+async def _acknowledge_notices(user_id):
+    from app.services import owner_summon
+    try:
+        await asyncio.to_thread(owner_summon.answer_owner, user_id)
+    except Exception:
+        logger.debug("notice acknowledgement skipped", exc_info=True)
+
+
 @router.post("/rooms/{room_id}/messages", response_model=MessageResponse)
 async def send_message(
     room_id: str,
@@ -1997,6 +2005,8 @@ async def send_message(
     """Send a message to a room"""
     try:
         message = await service.send_message(room_id, current_user.user_id, request.content, reply_to_id=request.reply_to_id)
+
+        await _acknowledge_notices(current_user.user_id)
 
         # プロジェクトチャットの場合、プロジェクトのupdated_atを更新（リスト繰り上げ）
         try:
@@ -2742,12 +2752,9 @@ async def send_dan_message_stream(
                 yield f"data: {json.dumps({'type': 'user_message', 'session_id': room_id, 'message': user_message})}\n\n"
                 mark_latency("user_sse_sent")
 
-            if message is not None:
-                try:   # the owner wrote in this room: Dan's call for them here has been answered (owner_summon)
-                    from app.services import owner_summon
-                    owner_summon.answer_room(room_id, 'message')
-                except Exception as e:
-                    logger.debug("summon answer skipped (room=%s): %s", room_id, e)
+            # A reply in another room also ends attention requests, including
+            # on the parallel-save path where message is not available yet.
+            await _acknowledge_notices(current_user.user_id)
 
             if _voice_call and message is not None:
                 if not _begin_processing():
