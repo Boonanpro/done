@@ -179,7 +179,8 @@ def _open(phone, serial, names, group):
                     (hits if n['text'] == name else near).append(n)
         hits = hits or (near if len(name) > 1 else [])
         if len(hits) > 1:
-            raise Unavailable(f'「{name}」に当たるトークが{len(hits)}つある（{'、'.join(h['text'] for h in hits)}）')
+            several = '、'.join(h['text'] for h in hits)
+            raise Unavailable(f'「{name}」に当たるトークが{len(hits)}つある（{several}）')
         if hits:
             if hits[0]['text'] in unread and not group:
                 raise Unavailable(f"「{hits[0]['text']}」に未読がある。開くと既読が付くので開いていない")

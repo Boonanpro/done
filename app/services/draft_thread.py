@@ -104,7 +104,7 @@ async def conversation(user_id, ad, *, fresh=False):
         else:
             rows = await _email(ad)
     except Exception as exc:   # a phone that is busy or away must not lose the owner's draft
-        logger.info('draft thread unread: %s', type(exc).__name__)
+        logger.warning('draft thread unread: %s: %s', type(exc).__name__, str(exc)[:120])
         return {'unknown': str(exc)[:160] or type(exc).__name__}
     rows = rows[-SHOWN:]
     _save(path, {'read_at': time.time(), 'messages': rows})
