@@ -41,15 +41,12 @@ def test_new_and_covered_work_go_to_owners_rooms_once(tmp_path, monkeypatch):
 
 
 def test_recording_queues_work_without_posting_the_goal(tmp_path, monkeypatch):
-    from unittest.mock import AsyncMock
     from scripts import conversation_pickup as worker
 
     q = sources.Queue(tmp_path/'events')
     monkeypatch.setattr(work, 'DB', tmp_path/'work')
     rooms = [{'room_id': 'home'}]
     cache = {'until': float('inf'), 'rooms': rooms}
-    announce = AsyncMock()
-    monkeypatch.setattr(worker, 'announce', announce)
     monkeypatch.setattr(worker.user_prefs, 'items', lambda *args: [])
     for event, goal in [('打ち合わせ 12:48 test.ogg', '打ち合わせの候補日を調べる'),
                         ('個人LINE 42', '打ち合わせの日時が届いた')]:
@@ -61,10 +58,6 @@ def test_recording_queues_work_without_posting_the_goal(tmp_path, monkeypatch):
         row, = [r for r in work.room_work('home') if goal in r['goal']]
         assert row['status'] == 'ready'
         assert q.db.execute('SELECT done FROM event WHERE id=?', (event,)).fetchone()[0]
-        if event.startswith('打ち合わせ '):
-            announce.assert_not_awaited()
-        else:
-            announce.assert_awaited_once_with('owner', row['id'])
 
 
 def test_archive_remains_readable_and_preserves_conflicting_files(tmp_path):
@@ -142,3 +135,28 @@ def test_meeting_is_one_full_job_with_covered_work_on_retry(tmp_path, monkeypatc
     assert payload['既存の宿題'] == [known['known']]
     assert row['source'] == 'meeting'
     assert pickup.file_meeting(items[-1:],dict(event,id='別の通話'),'owner','home',[],known) is None
+
+
+def test_chatwork_says_who_wrote_to_whom_and_only_the_new_message_is_picked(tmp_path, monkeypatch):
+    q = sources.Queue(tmp_path/'q')
+    with q.db:
+        q.put('start', 100)
+        q.put('crm:chatwork', ['7'])
+    me, them = dict(account_id=1, name='本田 樹'), dict(account_id=2, name='中村ひろき')
+    messages = [dict(message_id='a', send_time=200, account=them, body='動画でお送りする形にしましょうか'),
+                dict(message_id='b', send_time=300, account=me, body='それでお願いします\nなんでも大丈夫です')]
+
+    async def get(user, path, params=None, *, fresh=False):
+        return {'/rooms': [dict(room_id=7, name='中村ひろき', type='direct', last_update_time=300)], '/me': me}.get(path, messages)
+    monkeypatch.setattr(sources.chatwork_read, '_get', get)
+    asyncio.run(sources.chatwork(q, 'owner'))
+    (key, body), = q.db.execute('SELECT id, body FROM event').fetchall()
+    lines = body.splitlines()
+    assert key == 'Chatwork 7 b' and '/ 本人' not in body
+    assert '中村ひろきさん → みきさん: 動画でお送りする形にしましょうか' in lines[2]
+    assert lines[lines.index(pickup.NEW_MARK) + 1].startswith('みきさんが中村ひろきさんに送った文')
+
+    from app.agent import cli_runner
+    said = [dict(goal=g, line=n, existing=None, update=False, room=None) for g, n in [('前の文', 3), ('今回の文', len(lines))]]
+    monkeypatch.setattr(cli_runner, 'run_oneshot_cli', lambda *a, **k: json.dumps({'items': said}))
+    assert [i['goal'] for i in pickup.classify(body, [], {})] == ['今回の文']

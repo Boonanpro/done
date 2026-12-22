@@ -10,7 +10,6 @@ import plistlib
 import subprocess
 import sys
 import time
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -36,19 +35,6 @@ async def periodic(fn, delay):
             if failures == 1 or failures % 10 == 0:
                 log.warning('%s failed: %s', fn.__name__, type(exc).__name__)
         await asyncio.sleep(min(600, max(delay, 5) * 2 ** min(failures, 6)) if failures else delay)
-
-
-async def announce(user, key):
-    from app.services.chat_service import get_chat_service
-    from app.services.push_service import get_push_service
-    from app.services import work_continuity
-    row = work_continuity.get(key)
-    message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'dan:pickup:' + key))
-    room, text = row['room_id'], row['goal']
-    msg = await get_chat_service().send_message(room, user, text, sender_type='ai', message_id=message_id)
-    if not msg.get('_existed'):
-        await get_push_service().notify_room(room_id=f'user:{user}', exclude_type='ai', title='ダン',
-                                             body=text[:100], url='/chat/' + room)
 
 
 async def process(q, user, home, room_cache):
@@ -82,10 +68,9 @@ async def process(q, user, home, room_cache):
         elif event['id'].startswith('個人LINE ') and event['body'].startswith('1対1のトーク / '):
             pickup.review_direct_line(items, event, user, home, rooms, known)
         else:
-            results = pickup.file_items(items, event['id'], user, home, rooms, known)
-            for disposition, key in results:
-                if disposition == 'queued':
-                    await announce(user, key)
+            # Nothing is posted here: the queued work reads the real exchange first and tells the owner itself
+            # (12/22 a misread sender went out as 「中村さんから回答」 before anyone checked).
+            pickup.file_items(items, event['id'], user, home, rooms, known, event['body'])
         with q.db:
             q.db.execute('UPDATE event SET done=1 WHERE id=?', (event['id'],))
     except Exception:

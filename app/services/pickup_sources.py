@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.services import chatwork_read, contact_read, lifelog, line_notices, pickup_recordings
+from app.services import chatwork_read, contact_read, conversation_pickup as pickup, lifelog, line_notices, pickup_recordings
 
 
 class Queue:
@@ -39,6 +39,31 @@ class Queue:
 
     def add(self, key, body):
         self.db.execute('INSERT OR IGNORE INTO event(id,body) VALUES (?,?)', (key, body))
+
+
+def _chatwork_body(room, rows, i, me):
+    """One message with who wrote it to whom, and the few before it (12/22 「中村ひろき / 本人」 was read as 中村さん本人)."""
+    name = room['name']
+    direct = room.get('type') == 'direct'
+
+    def who(row):
+        return 'みきさん' if row['account']['account_id'] == me else row['account']['name'] + 'さん'
+
+    def says(row):
+        if not direct:
+            return who(row)
+        return who(row) + ' → ' + (name + 'さん' if row['account']['account_id'] == me else 'みきさん')
+
+    before = [f"{chatwork_read.when(r['send_time'])} {says(r)}: {chatwork_read.plain(r['body'])}" for r in rows[max(0, i - 6):i]]
+    row = rows[i]
+    if row['account']['account_id'] != me:
+        head = f"{who(row)}が{'みきさんに' if direct else 'グループで'}送った文"
+    elif direct:
+        head = f'みきさんが{name}さんに送った文（{name}さんの発言ではない）'
+    else:
+        head = 'みきさんが書いた文'
+    return '\n'.join([f"Chatwork「{name}」", *(['［これまでのやり取り］', *before] if before else []),
+                      pickup.NEW_MARK, head, chatwork_read.plain(row['body'], limit=None)])
 
 
 def audio(q, now, sources_allowed):
@@ -135,15 +160,13 @@ async def chatwork(q, user):
         me = await chatwork_read._get(user, '/me')
         rows = await chatwork_read._get(user, f'/rooms/{rid}/messages', {'force': 1}, fresh=rid in signals)
         with q.db:
-            for row in rows:
+            for i, row in enumerate(rows):
                 if row['send_time'] < q.value('start'):
                     continue
                 sender = row['account']
                 if rid in (q.value('crm:chatwork') or []) and sender['account_id'] != me['account_id']:
                     continue  # the existing customer inbox already wakes the project room
-                who = '本人' if sender['account_id'] == me['account_id'] else sender['name']
-                q.add(f"Chatwork {rid} {row['message_id']}",
-                      f"{room['name']} / {who}\n{chatwork_read.plain(row['body'], limit=None)}")
+                q.add(f"Chatwork {rid} {row['message_id']}", _chatwork_body(room, rows, i, me['account_id']))
             q.put('cw:' + rid, updated)
             if rid in signals:
                 q.db.execute('DELETE FROM cursor WHERE key=? AND value=?',

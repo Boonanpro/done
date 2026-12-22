@@ -3,7 +3,6 @@ One private check of the actual conversation must retain later requests.
 """
 import asyncio
 import json
-from unittest.mock import AsyncMock
 
 from app.services import pickup_sources as sources, work_continuity as work
 from scripts import conversation_pickup as worker
@@ -17,8 +16,6 @@ def test_direct_sync_requires_one_silent_review(tmp_path, monkeypatch):
     monkeypatch.setattr(sources.time, 'time', lambda: clock[0])
     q = sources.Queue(tmp_path/'events')
     cache = {'until': float('inf'), 'rooms': [{'room_id': 'home'}]}
-    announce = AsyncMock()
-    monkeypatch.setattr(worker, 'announce', announce)
     monkeypatch.setattr(worker.user_prefs, 'items', lambda *args: [])
     def over_eager(body, *args, **kwargs):
         return [dict(goal='返信を下書きする', quote=line)
@@ -42,9 +39,8 @@ def test_direct_sync_requires_one_silent_review(tmp_path, monkeypatch):
     for _ in range(6):
         asyncio.run(worker.process(q, 'owner', 'home', cache))
     rows = work.room_work('home')
-    assert announce.await_count == 1  # group only
-    group = work.get(announce.await_args.args[1])
-    assert 'グループの用件' in group['prompt']
+    group, = [r for r in rows if 'グループの用件' in r['prompt']]
+    assert '誰が誰に言ったか' in group['prompt']  # checked before the owner hears of it
     assert len(rows) == 3
     a, = [r for r in rows if '特典' in r['prompt']]
     assert 'インタビュー' in a['prompt'] and 'スクールの構成' in a['prompt']
@@ -61,4 +57,3 @@ def test_direct_sync_requires_one_silent_review(tmp_path, monkeypatch):
     clock[0] += 6
     asyncio.run(worker.process(q, 'owner', 'home', cache))
     assert len(work.room_work('home')) == 4
-    assert announce.await_count == 1
