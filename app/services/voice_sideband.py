@@ -126,7 +126,7 @@ class Dialogue:
         self.delegated_at = 0.0   # when the speech model last handed the owner's words to the backend (the stage's flow yields to it)
         self.routing_until = 0.0  # a delegation is being routed (voice_router): silent state waits, so it cancels no acknowledgement
         self.began_iso = ''
-        self.summons = []         # the summonses said in this call (summon_feed): what the owner's short replies answer
+        self.summons = []         # legacy call reply context
         self.editor = None        # voice_editor.Moments when the room on the owner's screen is one work's room in the editor
         # The room on the owner's screen (2026-11-24, the owner: one call while moving between timelines and chats). The
         # call stays in the room it was placed from; the screens tell which room he looks at now (call-provider.tsx →
@@ -615,38 +615,6 @@ def step_words(event, placed):
     return voice_parts.DOING.get(action.strip(), '') or voice_parts.DOING.get(name.strip(), '')
 
 
-GREETING_SECONDS = 4.5
-
-
-async def summon_feed(send, user_id, record, dialogue=None):
-    """Dan called the owner (owner_summon) while a call is going, or the owner answered a ringing summons by starting this
-    call: the call's Dan says why at once, in his own words, with every digit. Each summons is said once."""
-    from app.services import owner_summon
-    # Phones before Done 1.0.84 open a call with 「もしもし」 (about 2-3 s after the session starts). Said at the same
-    # moment, the two ran into each other: 「い。今すぐやもしもし、」 (2026-10-27 22:17). A call that starts says it after.
-    await asyncio.sleep(GREETING_SECONDS)
-    while True:
-        try: due = [s for s in await asyncio.to_thread(owner_summon.live, user_id) if not s.get('spoken')]
-        except Exception: due = []
-        for s in due:
-            await asyncio.to_thread(owner_summon.mark_spoken, s['id'])
-            from app.services import voice_plain
-            if voice_plain.enabled():
-                from app.services.voice_say import say
-                await say(send, 'summon', '呼び出した用件: ' + s['reason'], record)
-                if dialogue is not None:   # the owner's 「押したよ」 answers it (voice_router 'reply')
-                    dialogue.summons.append({'id': s['id'], 'room_id': s.get('room_id'), 'reason': s['reason'], 'at': time.monotonic()})
-                record('summon_spoken', summon_id=s['id'][:8], plain=True)
-                continue
-            await send({'type': 'session.thinking.append', 'event_id': f'dan-{time.time_ns()}', 'delegation_id': None,
-                        'content': '電話の相手に今すぐしてもらう必要があること（ダンが呼び出した用件）:' + chr(10) + s['reason']})
-            await send({'type': 'session.commentary.append', 'event_id': f'dan-{time.time_ns()}', 'delegation_id': None,
-                        'content': ('呼び出した用件を、前置きなしで今すぐ短く伝える（「本人」「呼んだ理由」とは言わない）。'
-                                    '番号や金額は全部の桁をはっきり言う。')})
-            record('summon_spoken', summon_id=s['id'][:8])
-        await asyncio.sleep(1)
-
-
 async def chat_feed(send, room_id, dialogue, record):
     """What the owner sends to this room's chat during the call reaches the Dan on the call (voice_calls), as if said on the
     call: the speech model takes it up itself, in its own words. It went in as silent context first, and Dan said nothing
@@ -988,8 +956,6 @@ async def _run(session_id, user_id, room_id, api_key, own, backend=None, connect
                     voice_calls.begin(room_id, session_id)
                     inbox = asyncio.create_task(chat_feed(send, room_id, dialogue, record))
                     working.add(inbox); inbox.add_done_callback(working.discard)
-                    summons = asyncio.create_task(summon_feed(send, user_id, record, dialogue))
-                    working.add(summons); summons.add_done_callback(working.discard)
                     # The stage: what the owner's screen shows while Dan talks (voice_stage). A failure there never
                     # touches the call's audio or its delegations.
                     from app.services import voice_stage

@@ -1,4 +1,4 @@
-"""Dan's call for the owner (app/services/owner_summon.py): the phone app answers it, the dashboard shows it."""
+"""Compatibility endpoints for installed clients."""
 import asyncio
 
 from fastapi import APIRouter, Depends
@@ -11,10 +11,9 @@ router = APIRouter(prefix="/summon", tags=["summon"])
 
 @router.get("/active")
 async def active(current_user: TokenData = Depends(get_current_user)):
-    """Open summonses of the signed-in owner (the dashboard rings while there is one)."""
-    rows = await asyncio.to_thread(owner_summon.live, current_user.user_id)
-    return {"summons": [{"id": s["id"], "room_id": s["room_id"], "project_id": s.get("project_id"), "title": s.get("title"),
-                         "reason": s["reason"], "state": s["state"], "deadline": s["deadline"]} for s in rows]}
+    # Old dashboards ring every three seconds for every open row.
+    # Ordinary notifications must never enter that channel.
+    return {"summons": []}
 
 
 @router.post("/{summon_id}/answer")

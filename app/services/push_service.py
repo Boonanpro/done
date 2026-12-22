@@ -68,7 +68,7 @@ class PushService:
 
         exclude_sender_id を渡すと発言者本人だけを除く（同じ種類の他の参加者には届く）。
         無ければ従来どおり発言者の種類ごと除く。
-        data / channel_id / sound: extra payload for the phone app (owner_summon rings on its own channel)."""
+        data / channel_id / sound: extra payload for the phone app."""
         result = self.supabase.table("push_subscriptions").select("*").eq(
             "room_id", room_id
         ).execute()

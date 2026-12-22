@@ -1,68 +1,76 @@
+"""All pushes are captured in process. No external delivery or call."""
 import asyncio
+import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from app.services import owner_summon as os_
+from app.services import owner_summon as notice
 
 
-@pytest.fixture(autouse=True)
-def root(tmp_path, monkeypatch):
-    monkeypatch.setattr(os_, 'ROOT', tmp_path/'summons')
-    monkeypatch.setattr(os_, '_project_of', lambda room: ('proj-1', '部屋'))
-    monkeypatch.setattr(os_, '_in_call', lambda user: False)
-    yield
+@pytest.fixture
+def sink(tmp_path, monkeypatch):
+    from app.services import push_service
+    sent = []
 
-
-def test_answer_by_message_stops_and_call_still_says_it():
-    s = os_.create('u', 'room-a', '承認を押してください。番号は483920', 5)
-    assert [x['id'] for x in os_.live('u')] == [s['id']]
-    assert os_.answer_room('room-b') == 0
-    assert os_.answer_room('room-a') == 1
-    left = os_.live('u')
-    assert left and left[0]['state'] == 'answered'      # a call started now still says it
-    os_.mark_spoken(s['id'])
-    assert os_.live('u') == []
-
-
-def test_resolve_and_expire():
-    a = os_.create('u', 'room-a', 'a', 5)
-    assert os_.resolve(room_id='room-a') == 1 and os_.live('u') == []
-    b = os_.create('u', 'room-a', 'b', 5)
-    os_._change(b['id'], lambda s: s.update(deadline=time.time() - 1))
-    assert os_.live('u') == [] and os_.read(b['id'])['state'] == 'expired'
-
-
-def test_ring_pushes_until_answered(monkeypatch):
-    pushes = []
-    async def push(s, ring):
-        pushes.append(ring)
-        if len(pushes) == 3: os_.answer(s['id'], 'tap')
+    async def capture(**payload):
+        sent.append(payload)
         return {'sent': 1}
-    monkeypatch.setattr(os_, '_push', push)
-    monkeypatch.setattr(os_, 'RING_AFTER', (0, 0, 0, 0, 0))
-    s = os_.create('u', 'room-a', 'x', 5)
-    asyncio.run(os_.ring(s['id']))
-    assert pushes == [False, True, True]                  # first an ordinary loud push, then ringing ones
-    assert len(os_.read(s['id'])['pushes']) == 3
+
+    monkeypatch.setattr(push_service, 'get_push_service', lambda: SimpleNamespace(notify_room=capture))
+    monkeypatch.setattr(notice, 'ROOT', tmp_path/'summons')
+    monkeypatch.setattr(notice, '_project_of', lambda room: ('project-' + room, room))
+    return sent
 
 
-def test_silent_during_a_call(monkeypatch):
-    pushes = []
-    async def push(s, ring): pushes.append(ring); return {}
-    monkeypatch.setattr(os_, '_push', push)
-    monkeypatch.setattr(os_, '_in_call', lambda user: True)
-    monkeypatch.setattr(os_, 'RING_AFTER', (0, 0))
-    s = os_.create('u', 'room-a', 'x', 5)
-    asyncio.run(os_.ring(s['id']))
-    assert pushes == []
+@pytest.mark.asyncio
+async def test_one_chat_push_for_same_transfer(sink):
+    from app.api.summon_routes import active, answer
+    first = 'テスト社への振込14,520円の承認をお願いします。承認番号は111111です。'
+    next_room = 'テスト社への振込の承認番号が新しくなりました。振込金額14520と承認番号222222を入れてください。'
+    owner = SimpleNamespace(user_id='owner')
+    assert (await notice.tool({'reason': first}, 'owner', 'a'))['success']
+    assert (await active(owner)) == {'summons': []}
+    row, = notice.live('owner')
+    assert row['state'] == 'notified'
+    assert '111111' not in json.dumps(row)
+    assert not (await answer(row['id'], SimpleNamespace(user_id='other')))['success']
+    assert (await answer(row['id'], owner))['success']
+    assert not notice.live('owner')
+    assert (await notice.tool({'reason': next_room}, 'owner', 'b'))['duplicate']
+    assert (await notice.tool({'reason': first}, 'owner', 'a'))['duplicate']
+    push, = sink
+    assert not push.get('sound') and not push.get('channel_id')
+    assert not push.get('data', {}).get('call')
+    assert push['url'] == '/chat/project-a'
+    assert '111111' not in str(push) and '222222' not in str(push)
 
 
-def test_tool_replaces_the_rooms_open_summons(monkeypatch):
-    monkeypatch.setattr(os_, 'start_ringing', lambda i: None)
-    r1 = asyncio.run(os_.tool({'reason': '一つ目'}, 'u', 'room-a'))
-    r2 = asyncio.run(os_.tool({'reason': '二つ目', 'deadline_minutes': 2}, 'u', 'room-a'))
-    assert r1['success'] and r2['success']
-    assert [s['reason'] for s in os_.live('u')] == ['二つ目']
-    assert not asyncio.run(os_.tool({}, 'u', 'room-a'))['success']
-    assert '1件' in asyncio.run(os_.tool({'action': 'resolve'}, 'u', 'room-a'))['output']
+@pytest.mark.asyncio
+async def test_login_race_status_and_expiry(sink):
+    reason = 'ログインをアプリで確認してください。'
+    results = await asyncio.gather(*(notice.tool({'reason': reason}, 'u', room) for room in 'abcdef'))
+    assert len(sink) == 1 and sum(r.get('duplicate', False) for r in results) == 5
+    status = await notice.tool({'action': 'status'}, 'u', 'elsewhere')
+    row, = json.loads(status['output'])
+    assert row['room_id'] in 'abcdef'
+    assert '0件' in (await notice.tool({'action': 'resolve', 'id': row['id']}, 'other', 'x'))['output']
+    notice._change(row['id'], lambda s: s.update(deadline=time.time() - 1))
+    assert not notice.live('u') and notice.read(row['id'])['state'] == 'expired'
+    await notice.tool({'reason': reason}, 'u', 'y')
+    assert len(sink) == 2
+    assert '1件' in (await notice.tool({'action': 'resolve'}, 'u', 'y'))['output']
+    assert not notice.live('u')
+    assert not (await notice.tool({}, 'u', 'x'))['success']
+
+
+@pytest.mark.asyncio
+async def test_push_failure_never_rings_or_retries(sink, monkeypatch):
+    async def fail(row, reason):
+        sink.append(row['id'])
+        raise TimeoutError
+    monkeypatch.setattr(notice, '_push', fail)
+    assert not (await notice.tool({'reason': '画面を確認'}, 'u', 'a'))['success']
+    assert (await notice.tool({'reason': '画面を確認'}, 'u', 'b'))['duplicate']
+    assert len(sink) == 1
