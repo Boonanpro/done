@@ -188,6 +188,24 @@ def test_browser_caches_only_idle_profiles_and_keep_logins(dt, tmp_path, monkeyp
     assert (busy / 'Default/Cache').exists() and (locked / 'Default/Cache').exists()
 
 
+def test_chrome_parts_cache_goes_below_the_big_cache_minimum(dt, tmp_path, monkeypatch):
+    """1つは小さくても数百個で9.5GBになる Chrome の部品の控えは、閉じたブラウザの分だけ消す。"""
+    m, ws, live, data = dt
+    root = tmp_path / 'ai'
+    monkeypatch.setattr(m, 'BROWSER_ROOT', root)
+    monkeypatch.setattr(m, 'BROWSER_PARTS_MIN', 1)
+    idle, busy = (root / f'browser_data--{n}' for n in ('idle', 'busy'))
+    for prof in (idle, busy):
+        _file(prof / 'component_crx_cache/abc', size=4096)
+        _file(prof / 'Default/Cookies', size=2048)
+    plan = m.Plan()
+    m.plan_browser_caches(plan, ps=f'Chrome --user-data-dir={busy} --foo')
+    assert [it['path'] for it in plan.items] == [str(idle / 'component_crx_cache')]
+    m.execute(plan)
+    assert not (idle / 'component_crx_cache').exists() and (idle / 'Default/Cookies').exists()
+    assert (busy / 'component_crx_cache').exists()
+
+
 def test_generated_build_files_do_not_pin_worktrees(dt):
     """自動で作り直されるファイル（成果物の CSS の読み先など）だけが残っている作業場所は、片付けの邪魔をしない。"""
     for rel in ('frontend/src/app/artifact-sources.css', 'frontend/.next/cache/x', 'frontend/next-env.d.ts'):

@@ -267,6 +267,10 @@ BROWSER_ROOT = Path(os.environ.get('DAN_BROWSER_ROOT', str(Path.home() / '.ai_se
 BROWSER_CACHE_DIRS = ('Default/Cache', 'Default/Code Cache', 'Default/Service Worker/CacheStorage',
                       'Default/GPUCache', 'GrShaderCache', 'ShaderCache')
 BROWSER_CACHE_MIN = 50 * 1024 * 1024
+# Chrome の追加部品を更新する時の差分用の控え（入れた部品そのものは別の所にあり、無ければ丸ごと取り直すだけ）。1つは
+# 約45MBで上の下限に届かず、閉じたブラウザ約220個ぶんで9.5GB残っていた（2026-12-22）。
+BROWSER_PARTS_CACHE = 'component_crx_cache'
+BROWSER_PARTS_MIN = 5 * 1024 * 1024
 
 
 def _lock_alive(lock: Path) -> bool:
@@ -315,6 +319,11 @@ def plan_browser_caches(plan: Plan, ps: str | None = None):
                 b = size_of(c)
                 if b >= BROWSER_CACHE_MIN:
                     plan.add('browser-cache', c, 'ブラウザの表示の控え（ログインは残る）', bytes_=b)
+        parts = prof / BROWSER_PARTS_CACHE
+        if parts.is_dir() and not parts.is_symlink():
+            b = size_of(parts)
+            if b >= BROWSER_PARTS_MIN:
+                plan.add('browser-cache', parts, 'Chrome が取り直せる部品の控え', bytes_=b)
         # エディターが素材を手元に写した控え（local-media.ts の Origin Private File System）。元の素材は Mac にあるので、
         # Mac のダンのブラウザに写すと同じ物を二重に持つだけになる（2026-12-09 閉じたブラウザに合わせて14GB）。
         # ダンの画面（dan.paina.info・手元の試し）だけが使っている時に限って消す。ほかのサイトの保存物は触らない。
