@@ -1229,6 +1229,14 @@
    "source": "app/services/conversation_pickup.py"
   },
   {
+   "id": "work/draft-recheck",
+   "title": "古い送信案がまだ要るか確かめる",
+   "place": "work",
+   "reader": "送信案を出した部屋のダン",
+   "when": "未送信の送信案の後に、本人が相手へ自分で返しているのを見つけた時",
+   "source": "app/services/draft_thread.py"
+  },
+  {
    "id": "work/pickup-check",
    "title": "拾った用件を本人に伝える前に確かめる",
    "place": "work",

@@ -4979,6 +4979,12 @@ async def _execute_compose_message(
                 raise ValueError('全文を置き換える時は、読み取った本文を expected_body に指定してください')
             if not any(params.get(k) for k in ('body','append_text','attachments','subject','to')):
                 raise ValueError('変更する本文・件名・宛先・添付を指定してください')
+            thread = ''
+            if not context:   # the owner is editing it on the screen right now
+                from app.services import draft_thread
+                stop, thread = await draft_thread.stop_reason(user_id, room_id, original.get('action_data') or {}, shown_within=1800)
+                if stop:
+                    return {'success': False, 'changed': False, 'error': stop}
             row = await _aio.to_thread(svc.revise_draft, pid, user_id, body=params.get('body'),
                 subject=params.get('subject'), to=params.get('to'), expected_body=params.get('expected_body'),
                 append_text=params.get('append_text') or '', attachments=params.get('attachments'), add_attachments=True,
@@ -4986,7 +4992,7 @@ async def _execute_compose_message(
             if context:
                 from app.services.draft_voice_work import note_change
                 await _aio.to_thread(note_change, job, original, row)
-            return {'success': True, 'draft': _brief(row)}
+            return {'success': True, 'draft': _brief(row), **({'conversation': thread} if thread else {})}
         if action == "propose":
             if "owner_reply" not in params:
                 return {"success": False, "error": "owner_reply に本人への回答を入れてください。質問が無いか回答済みなら空文字です。"}
@@ -5008,6 +5014,13 @@ async def _execute_compose_message(
                 "url": (params.get("target_url") or "").strip() or None,
                 "note": (params.get("target_note") or "").strip() or None,
             }
+            from app.services import draft_thread
+            from app.services.outbound_message_service import _CHANNEL_ALIASES
+            kind = channel.lower().replace(" ", "_")
+            stop, thread = await draft_thread.stop_reason(user_id, room_id, {
+                "channel": _CHANNEL_ALIASES.get(kind, kind), "to": to, "to_name": params.get("to_name"), "reply_to": reply_to})
+            if stop:
+                return {"success": False, "created": False, "error": stop}
             gate_note = ""
             if params.get("approved"):
                 from app.services import send_authorization as _auth
@@ -5073,6 +5086,7 @@ async def _execute_compose_message(
             return {
                 "success": True, "proposal_id": row["id"],
                 "preview_path": "/message-preview?proposal=" + row["id"],
+                **({"conversation": thread} if thread else {}),
                 "message": gate_note + (
                     "送信案カードをこの部屋に出しました。本文はチャットに繰り返さないこと。"
                     "ユーザーはカード上で本文を直して送信ボタンを押せます。"
@@ -5088,6 +5102,11 @@ async def _execute_compose_message(
             cur = await _aio.to_thread(svc.get, pid, user_id)
             if voice_job and (not cur or cur.get('source_room_id') != room_id or cur.get('status') != 'pending'):
                 return {"success": False, "sent": False, "error": "この部屋の未送信の案を確認できません。"}
+            if cur and cur.get("status") == "pending":
+                from app.services import draft_thread
+                stop, _ = await draft_thread.stop_reason(user_id, room_id, cur.get("action_data") or {})
+                if stop:
+                    return {"success": False, "sent": False, "error": "送っていません。" + stop}
             gate = await _auth.authorize(approval=params.get("approval") or "", room_id=room_id,
                                          user_id=user_id, proposal=cur, owner_message_id=params.get("owner_message_id") or "",
                                          review_token=params.get("review_token") or "",
