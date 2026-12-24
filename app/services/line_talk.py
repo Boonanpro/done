@@ -156,7 +156,17 @@ def _open(phone, serial, names, group):
 
     phone._adb(serial, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', 'line://nv/chat', ln.PACKAGE)
     time.sleep(2.5)   # LINE also syncs what the owner did on the other phone when it comes to the front
-    bar = next((n for n in screen() if n['id'] == 'main_tab_search_bar'), None)
+    bar = None
+    for _ in range(6):
+        nodes = screen()
+        bar = next((n for n in nodes if n['id'] == 'main_tab_search_bar'), None)
+        # The search bar scrolls away with the list; only the talk list itself is scrolled back to its top.
+        if bar or not any(n['text'] == 'トーク' for n in nodes):
+            break
+        dev = phone._fast(serial)
+        width, height = dev.window_size()
+        dev.swipe(width // 2, int(height * .32), width // 2, int(height * .8), .15)
+        time.sleep(1)
     if not bar:
         raise Unavailable('LINE のトーク一覧が開かなかった')
     unread = {r['talk'] for r in ln.now(serial) if not r.get('group')}
