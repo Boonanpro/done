@@ -544,5 +544,20 @@
   "summary": false,
   "lesson": "空の割合を減らし、文字の間から設備が見える位置に写真を合わせる。文字のデザインや金額は見本に含めない。",
   "loom": "https://www.loom.com/share/6689f3f21a1b4b04acbf977391a7f67c"
+ },
+ {
+  "id": "pa-room-hands",
+  "work": "d4fcf9dd-bab9-41bb-a34a-b5c2d58ca563",
+  "aspect": "background",
+  "basis": "2999e6ac-5cae-4af9-b6eb-63b4f899d41b 部屋差し替えの単体見本Cへの「出せそう」。比較動画 ff0b5eed-81f8-4adf-bfe5-3bbeebe01d34 の7秒、中段と下段。手元と部屋の見た目だけ。後続の長尺や画面の内容には適用しない。",
+  "kind": "体の動き・やり方",
+  "case": "ポルノアンチ",
+  "video": "部屋の差し替えの比較（手元の見え方のみ）",
+  "role": "手に持った端末をカメラに近づける",
+  "before_label": "前の試作",
+  "after_label": "採用した見た目（手元と部屋）",
+  "words": "出せそう。2000円ちょっとなら予算内なので問題ない。",
+  "summary": false,
+  "lesson": "手に当たる光が周囲になじみ、指と持ち物の輪郭を追えるかを見る。動きの滑らかさは元の映像と続けて比べる。"
  }
 ]
