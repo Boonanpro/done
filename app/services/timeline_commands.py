@@ -336,6 +336,7 @@ def insert_clip(seq: dict[str, Any], assets: dict, *, asset_id: str, source_star
             if _f(c.get("timeline_start")) >= at - 1e-6:
                 c["timeline_start"] = round(_f(c.get("timeline_start")) + d, 3)
                 c["timeline_end"] = round(_f(c.get("timeline_end")) + d, 3)
+                _shift_words(c, d)
     return append_clip(seq, assets, asset_id=asset_id, source_start=source_start, duration=duration, at=at)
 
 
@@ -407,6 +408,24 @@ def trim_clip(seq: dict[str, Any], assets: dict, *, clip_id: str, edge: str, new
     return {"ok": True, "timeline_start": targets[0]["timeline_start"], "timeline_end": targets[0]["timeline_end"]}
 
 
+def _shift_words(c: dict[str, Any], by: float, since: float | None = None, floor: float | None = None) -> None:
+    """Caption word times are timeline seconds, so they move with the caption by `by`. After a cut
+    [floor, since) only the words from `since` on move; words inside the cut appear at the cut."""
+    words = c.get("words")
+    if not isinstance(words, list) or not words:
+        return
+
+    def at(v: Any) -> float:
+        x = _f(v)
+        if since is None:
+            return round(x + by, 4)
+        lo = _f(floor)
+        return round(x + by, 4) if x >= since else round(min(x, lo), 4)
+
+    c["words"] = [{**w, **{k: at(w[k]) for k in ("start", "end") if w.get(k) is not None}}
+                  if isinstance(w, dict) else w for w in words]
+
+
 def move_clip(seq: dict[str, Any], *, clip_id: str, new_start: float) -> dict[str, Any]:
     _, track, clip = _find_clip(seq, clip_id)
     if clip is None:
@@ -418,6 +437,7 @@ def move_clip(seq: dict[str, Any], *, clip_id: str, new_start: float) -> dict[st
     for c in targets:
         c["timeline_start"] = round(_f(c.get("timeline_start")) + d, 3)
         c["timeline_end"] = round(_f(c.get("timeline_end")) + d, 3)
+        _shift_words(c, d)
     _recompute_duration(seq)
     return {"ok": True}
 
@@ -1391,6 +1411,7 @@ def ripple_delete(seq: dict[str, Any], *, timeline_start: float, timeline_end: f
                 continue
             if ts >= b - eps:
                 c["timeline_start"], c["timeline_end"] = round(ts - d, 4), round(te - d, 4)
+                _shift_words(c, -d)
                 out.append(c)
                 moved += 1
                 continue
@@ -1443,6 +1464,7 @@ def ripple_delete(seq: dict[str, Any], *, timeline_start: float, timeline_end: f
                 if isinstance(c.get("motion_keys"), list) and c["motion_keys"]:
                     c["motion_keys"] = _shift_motion(c["motion_keys"], b - ts)
             nts = ts if left else a
+            _shift_words(c, -d, since=b, floor=a)
             c["timeline_start"], c["timeline_end"] = round(nts, 4), round(nts + te - ts - overlap, 4)
             if str(c.get("kind")) == "image":
                 c["source_start"], c["source_end"] = 0.0, round(te - ts - overlap, 4)
