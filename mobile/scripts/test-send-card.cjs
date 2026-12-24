@@ -8,7 +8,7 @@ const tick = () => new Promise(r => setImmediate(r));
 const root = path.join(__dirname, '..');
 function mount(source, name, props, mocks = {}) {
   const states = [], deps = [], effects = [];
-  let cursor = 0, pending = [], timer;
+  let cursor = 0, pending = [], timer; const timeouts = new Map(); let nextTimeout = 1;
   const react = {
     useState(value) { const i = cursor++; if (!(i in states)) states[i] = value; return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; },
     useRef(value) { const i = cursor++; return states[i] ||= {current: value}; },
@@ -19,8 +19,9 @@ function mount(source, name, props, mocks = {}) {
   vm.runInNewContext(ts.transpileModule(source, {compilerOptions: {jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}}).outputText, {
     exports, require(name) {return mocks[name] || ({react, 'react-native': native, '@expo/vector-icons': {Ionicons:'Ionicons'}, './copy-body-button':{CopyBodyButton:'CopyBodyButton'}, './draft-body-editor':{DraftBodyEditor:'DraftBodyEditor'}, './ui-language':{ui:(_,ja)=>ja}, 'react/jsx-runtime': {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}})[name] || {};},
     setInterval(fn) {timer = fn; return 1;}, clearInterval() {}, console,
+    setTimeout(fn) {const i=nextTimeout++; timeouts.set(i,fn); return i;}, clearTimeout(i) {timeouts.delete(i);},
   });
-  return {render() {cursor=0; const tree=exports[name](props); const run=pending; pending=[]; run.forEach(f=>f());return tree;},poll() {timer?.();},props};
+  return {render() {cursor=0; const tree=exports[name](props); const run=pending; pending=[]; run.forEach(f=>f());return tree;},poll() {timer?.();},typed() {const run=[...timeouts.values()]; timeouts.clear(); run.forEach(f=>f());},unmount() {effects.forEach(f=>f?.());},props};
 }
 function find(tree, type) {
   if (!tree) return [];
@@ -51,6 +52,14 @@ async function card(onVoiceEdit) {
   assert.equal(c.requests.filter(([,i])=>i?.method==='POST').length,1,'double tap sends once');assert.equal(JSON.parse(c.requests.find(([,i])=>i?.method==='PATCH')[1].body).body,edited);
   c=await card();c.edit(edited);c.fail();await button(c.ui.render(),'直した文で送る').props.onPress();assert.equal(c.body(),edited,'failed save leaves draft');assert.equal(c.requests.filter(([,i])=>i?.method==='POST').length,0,'failed save never sends');
   c=await card();c.edit(edited);await button(c.ui.render(),'破棄').props.onPress();assert.equal(c.ui.render(),null);assert.equal(c.requests.filter(([,i])=>i?.method==='PATCH').length,0,'discard never saves edited body');
+  const patches=c=>c.requests.filter(([,i])=>i?.method==='PATCH').map(([,i])=>JSON.parse(i.body));
+  c=await card();c.edit('途中');c.edit(edited);c.ui.typed();await tick();assert.deepEqual(patches(c),[{body:edited,expected_body:'Original\nhttps://example.test'}],'typing saves the newest text without pressing send');
+  c.remote(edited);c.edit(edited+'追記');c.ui.typed();await tick();assert.equal(patches(c)[1].expected_body,edited,'next save builds on the last one');
+  assert.equal(c.requests.filter(([,i])=>i?.method==='POST').length,0,'autosave never sends the message');
+  c=await card();c.edit(edited);c.ui.unmount();await tick();assert.deepEqual(patches(c).map(x=>x.body),[edited],'closing the screen right after typing still saves');
+  c=await card();find(c.ui.render(),'DraftBodyEditor')[0].props.onFocus();c.edit(edited);find(c.ui.render(),'DraftBodyEditor')[0].props.onBlur();await tick();assert.equal(patches(c).length,1,'finishing the editor saves at once');
+  c=await card();c.edit(edited);c.fail();c.ui.typed();await tick();assert.equal(c.body(),edited);assert.match(label(c.ui.render()),/まだ保存できていません/);c.ui.poll();await tick();assert.equal(patches(c).length,2,'a failed save is retried');
+  c=await card();c.edit(edited);await button(c.ui.render(),'破棄').props.onPress();c.ui.typed();c.ui.unmount();await tick();assert.equal(patches(c).length,0,'discard cancels the pending save');
   const opened=[];
   c=await card(async id=>opened.push(id)); c.edit(edited);
   await button(c.ui.render(),'声で直す').props.onPress();

@@ -121,6 +121,37 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
   const focused = useRef(false);
   const activeId = useRef(id);
   activeId.current = id;
+  // 打った文はその場で保存する。送信を押すまで端末の中にしか無いと、画面が切り替わった時に消える。
+  const bodyRef = useRef('');
+  const base = useRef('');   // 今の本文の元になった保存済みの本文
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saving = useRef<Promise<void> | null>(null);
+  const [saveState, setSaveState] = useState('');
+
+  const stopTimer = () => { if (saveTimer.current) clearTimeout(saveTimer.current); saveTimer.current = null; };
+  const save = async () => {
+    stopTimer();
+    while (saving.current) await saving.current;
+    const text = bodyRef.current;
+    if (actionInFlight.current || activeId.current !== id || !dirtyRef.current || status.current !== 'pending' || !text.trim()) return;
+    const run = async () => {
+      if (mounted.current) setSaveState('保存しています…');
+      try {
+        // ダンや別の端末が先に直していたら、サーバーが断る（黙って上書きしない）。手元の文は残る。
+        await requestRef.current(`/chat/proposals/${id}/draft`, { method: 'PATCH', body: JSON.stringify({ body: text, expected_body: base.current }) });
+        if (activeId.current !== id) return;
+        ++loadVersion.current;
+        base.current = text; loaded.current = text;
+        dirtyRef.current = bodyRef.current !== text;
+        if (mounted.current) { setDirty(dirtyRef.current); setError(''); setSaveState(dirtyRef.current ? '' : '保存しました'); }
+      } catch {
+        if (mounted.current && activeId.current === id) { setSaveState(''); setError('直した文をまだ保存できていません。文はこの画面に残っています'); }
+      }
+    };
+    saving.current = run();
+    await saving.current;
+    saving.current = null;
+  };
 
   const load = async () => {
     if (actionInFlight.current) return;
@@ -129,7 +160,9 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
       const got = await requestRef.current<Proposal>(`/chat/proposals/${id}`);
       if (!mounted.current || version !== loadVersion.current) return;
       setP(got); status.current = got.status;
-      if ((!dirtyRef.current && !focused.current) || got.status !== 'pending') setBody(got.content || '');
+      if ((!dirtyRef.current && !focused.current) || got.status !== 'pending') {
+        setBody(got.content || ''); bodyRef.current = got.content || ''; base.current = got.content || '';
+      }
       loaded.current = got.content || '';
       setFailed(false);
     } catch {
@@ -141,10 +174,19 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
     setP(null); setBody(''); setDirty(false); dirtyRef.current = false;
     focused.current = false; actionInFlight.current = false; setBusy(null);
     loaded.current = ''; status.current = ''; setFailed(false); setError('');
+    bodyRef.current = ''; base.current = ''; setSaveState('');
     void load();
     // 送信中（ダンが手で送っている）や更新を拾う。届いた後は止める。
-    const timer = setInterval(() => { if (!status.current || ['pending', 'sending'].includes(status.current)) void load(); }, 15000);
-    return () => { mounted.current = false; ++loadVersion.current; clearInterval(timer); };
+    const timer = setInterval(() => { if (!status.current || ['pending', 'sending'].includes(status.current)) void load(); if (dirtyRef.current && !saveTimer.current && !saving.current) void save(); }, 15000);
+    return () => {
+      stopTimer();
+      // 画面が閉じる時に、まだ届いていない文を出しておく
+      if (dirtyRef.current && status.current === 'pending' && !actionInFlight.current && bodyRef.current.trim()) {
+        const text = bodyRef.current;
+        const send = () => requestRef.current(`/chat/proposals/${id}/draft`, { method: 'PATCH', body: JSON.stringify({ body: text, expected_body: base.current }) }).catch(() => undefined);
+        if (saving.current) void saving.current.then(send); else void send();
+      }
+      mounted.current = false; ++loadVersion.current; clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -156,14 +198,16 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
   const pending = p.status === 'pending';
   // 取り下げた案は画面から消す。送った案は印（チェック）と淡い色だけで見せ、文字の札は付けない（2026-10-03）
   if (p.status === 'rejected') return null;
-  const state = p.status === 'sending' ? '送信中' : '';
+  const state = p.status === 'sending' ? '送信中' : saveState;
 
   const act = async (kind: 'send' | 'discard' | 'voice') => {
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     ++loadVersion.current;
-    setBusy(kind); setError('');
+    stopTimer();
+    setBusy(kind); setError(''); setSaveState('');
     try {
+      if (saving.current) await saving.current;
       if (kind !== 'discard' && (dirty || body !== loaded.current)) {
         await request(`/chat/proposals/${id}/draft`, { method: 'PATCH', body: JSON.stringify({ body }) });
       }
@@ -195,8 +239,12 @@ export function SendCard({ id, request, onVoiceEdit }: { id: string; request: Re
       {pending ? (
         <DraftBodyEditor style={st.body} value={body} editable={!busy}
           onFocus={() => { focused.current = true; }}
-          onBlur={() => { focused.current = false; void load(); }}
-          onChangeText={(t) => { setBody(t); dirtyRef.current = t !== loaded.current; setDirty(dirtyRef.current); }} />
+          onBlur={() => { focused.current = false; if (dirtyRef.current) void save(); else void load(); }}
+          onChangeText={(t) => {
+            setBody(t); bodyRef.current = t; dirtyRef.current = t !== base.current; setDirty(dirtyRef.current); setSaveState('');
+            stopTimer();
+            if (dirtyRef.current || saving.current) saveTimer.current = setTimeout(() => void save(), 700);
+          }} />
       ) : (
         <Text style={[st.body, st.bodyRead]} selectable>{body}</Text>
       )}
