@@ -75,3 +75,26 @@ def test_one_frame_clip_is_a_valid_clip():
         {'id': 'f', 'asset_id': 'pic', 'timeline_start': 363.4333, 'timeline_end': 363.4666, 'source_start': 1.0, 'source_end': 1.0333}]}]}
     probs = tc.validate_sequence(seq, {'pic': {'id': 'pic', 'kind': 'video', 'metadata': {'duration': 10}}})
     assert not any('length' in p for p in probs), probs
+
+
+def _captions():
+    def cap(cid, s, e, words):
+        return {'id': cid, 'text': ''.join(w[0] for w in words), 'timeline_start': s, 'timeline_end': e,
+                'words': [{'text': t, 'start': x, 'end': y, 'timelineTimed': True} for t, x, y in words]}
+    return {'tracks': [{'id': 'c', 'type': 'caption', 'clips': [
+        cap('before', 0.0, 4.0, [('a', 0.0, 2.0), ('b', 2.0, 4.0)]),
+        cap('across', 8.0, 16.0, [('a', 8.0, 11.0), ('b', 11.0, 14.0), ('c', 14.0, 16.0)]),
+        cap('after', 20.0, 24.0, [('a', 20.0, 22.0), ('b', 22.0, 24.0)])]}]}
+
+
+def test_caption_words_move_with_their_caption():
+    # 2026-12-24: a 3.3 s cut left the word times behind; 221 captions came late or never showed
+    seq = _captions()
+    assert tc.ripple_delete(seq, timeline_start=10.0, timeline_end=13.0)['ok']
+    before, across, after = seq['tracks'][0]['clips']
+    assert [w['start'] for w in before['words']] == [0.0, 2.0]
+    assert [w['start'] for w in across['words']] == [8.0, 10.0, 11.0]
+    assert across['words'][-1]['end'] == across['timeline_end'] == 13.0
+    assert [(w['start'], w['end']) for w in after['words']] == [(17.0, 19.0), (19.0, 21.0)]
+    assert tc.move_clip(seq, clip_id='after', new_start=30.0)['ok']
+    assert [w['start'] for w in after['words']] == [30.0, 32.0]
