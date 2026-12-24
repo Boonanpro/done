@@ -24,7 +24,7 @@
 | `privacy` | 先方の指定と個人情報を録画と背後のモニターで照合。非公開の名前・URL・サムネ・反射を追い、公開できる項目とスヤ名義は見せる。伏せる店はサムネ各案・予告・本編を通して常連が特定できないか。 | @sy3-monitor #実業の写真を選ぶ時 |
 | `line` | 本編の途中にもQR付き案内を約10秒ずつフェードで出し入れする。特典や相談の説明中は通して出す。各表示の完成画面から読み取り、その回の指定先と照合する。 | suya-interview-kata/比較_LINE案内.jpg |
 | `ending` | 挨拶後も数秒案内を残し、締めのQRと概要欄のリンクが今回の指定先に一致するか、押す場所が分かるか見る。 | @sy-04-finaltap suya-interview-kata/比較_LINE案内.jpg |
-| `sound` | 話題ごとに声と音の重なりを確認。手引きの音量は目安とし、今回の声量と対談の指定を優先。BGMの候補を並べたら、段を整理して保存した後も意図した曲だけが鳴るよう消音を確認する。 | suya-interview-kata/presets.json deliveries/suya2_nakatani_guide/telop_se_guide.txt |
+| `sound` | 本編のBGMは曲調の参考か、曲そのものの指定か。曲の指定があれば、その区間で同じ録音を使っているか。手引きの音量は目安とし、今回の声量と対談の指定を優先。話題ごとに声と音の重なりを確かめ、段の整理・保存後も意図した曲だけが鳴るよう消音を確認する。 | suya-interview-kata/presets.json deliveries/suya2_nakatani_guide/telop_se_guide.txt |
 
 部品は同じ型の kata.py と yoshimoto.py、提供素材は隣の suya-yoshimoto-assets-1201。今回分のQRはこすもすさんのLINEで対象の回と指定先を照合する。未入手なら未確認の箇所として残し、旧QRや仮の案内を流用しない。見本の採否はその場面だけに限る。実業を並べたサムネでは[設備と文字の位置関係](../examples/img/sy4-thumb-site.jpg)だけを参考にする。サムネを作る時は [サムネと冒頭の実例](suya-production.md) と [取引画面](../examples/img/sy3-thumb.jpg) を開く。
 
