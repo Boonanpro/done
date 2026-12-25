@@ -1241,6 +1241,15 @@
    "source": "app/services/conversation_pickup.py"
   },
   {
+   "id": "work/send-permission",
+   "title": "本人が送ってよいと言ったかを読む",
+   "place": "work",
+   "reader": "送る直前の確認役",
+   "when": "外部へ送る直前、「送って」のような決まった言葉だけでは許可と決められない時",
+   "source": "app/services/send_authorization.py",
+   "why": "12/25、送ってよいか聞いて本人が「うん」と答えても、言葉の一覧に合わず何度も聞き直したので、会話の流れで読むようにした。"
+  },
+  {
    "id": "work/draft-recheck",
    "title": "古い送信案がまだ要るか確かめる",
    "place": "work",

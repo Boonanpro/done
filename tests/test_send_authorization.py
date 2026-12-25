@@ -318,3 +318,36 @@ def test_timestamp_with_trimmed_fraction_is_read():
     m = msg("送って", at="2026-12-25T05:36:18.6012+00:00")
     assert not check(approval="送って", latest_owner_message=m, watch_notes=[],
                      proposal=prop(created="2026-12-25T05:00:00.1+00:00", updated="2026-12-25T05:37:00.12+00:00"))["ok"]
+
+
+def test_question_mark_inside_a_link_is_not_another_question():
+    # 12/25 19:36: 下書きへのリンク（/message-preview?proposal=…）の「?」で「うん。」を断った
+    q = ("先に金先生への返信だけ済ませたいです。[返信案](/message-preview?proposal=p1)は、12月の売上を直しました。\n"
+         "参考: https://example.com/a?b=1\n**この内容で金先生に送っていいですか？**")
+    assert _answer("うん。", question=q)
+    assert not _answer("うん。", question="[台本](/s?id=1)を直しますか？" + q)
+
+
+def _window(text, later=(), updated="2026-12-25T10:30:00+00:00", status="pending", approval=None):
+    from app.services.send_authorization import judge_window
+    rows = [{"id": "l", "content": t, "created_at": "2026-12-25T10:42:00+00:00"} for t in later]
+    rows.append({"id": "m", "content": text, "created_at": "2026-12-25T10:36:00+00:00"})
+    return judge_window(approval=approval or text, owner_messages=rows,
+                        proposal={"id": "p1", "status": status, "updated_at": updated})
+
+
+def test_only_a_standing_reply_reaches_the_reader():
+    assert _window("明らかに承認してるのに止まるのはおかしい")
+    assert _window("うん。", later=["その仕組み自体がおかしい"])
+    assert not _window("うん。", later=["やっぱり待って"])
+    assert not _window("うん、でもまだ送らないで", approval="うん")
+    assert not _window("うん。", updated="2026-12-25T10:40:00+00:00")
+    assert not _window("うん。", status="sent")
+    assert not _window("うん。", approval="本人の発言に無い言葉")
+
+
+def test_unreadable_verdict_is_not_permission():
+    from app.services.send_authorization import read_verdict
+    assert read_verdict('```json\n{"allowed": true, "reason": "x"}\n```')["allowed"]
+    for raw in (None, "", "はい", '{"allowed": "true"}', '{"allowed": false}', "{x}", '{"reason": "y"}'):
+        assert not read_verdict(raw)["allowed"], raw
