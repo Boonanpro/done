@@ -20,6 +20,7 @@ def _ffmpeg_ok() -> bool:
 @pytest.fixture()
 def room(tmp_path, monkeypatch):
     monkeypatch.setattr(r, "ASSET_ROOT", tmp_path)
+    monkeypatch.setattr("app.services.timeline_draft.UPLOAD_ROOT", tmp_path)
     d = r._room_dir(ROOM)
     d.mkdir(parents=True, exist_ok=True)
     return d
