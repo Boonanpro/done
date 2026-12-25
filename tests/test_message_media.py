@@ -97,3 +97,49 @@ class VoiceTranscriptTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+PID = "f18725c2-ae8c-4c04-9a4a-15ccf7922a4b"
+
+
+def test_draft_card_mark_is_taken_out_of_a_reply():
+    from app.services.message_media import split_draft_cards
+    text, ids = split_draft_cards(f"まだ送っていません。\n\n[送信案: {PID}]\n\n**送っていいですか？**\n[送信案: {PID}]")
+    assert text == "まだ送っていません。\n\n**送っていいですか？**"
+    assert ids == [PID]
+
+
+def test_draft_card_mark_in_code_and_plain_text_stay():
+    from app.services.message_media import split_draft_cards
+    for kept in (f"```\n[送信案: {PID}]\n```", "送信案を直しました", ""):
+        assert split_draft_cards(kept) == (kept, [])
+
+
+def test_draft_card_shown_once_and_only_while_pending(monkeypatch):
+    from types import SimpleNamespace
+    from app.agent import cli_runner
+    from app.services import room_log
+    other = "b130260d-dbca-498c-8f22-336952e669ca"
+
+    class Table:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            return SimpleNamespace(data=self.rows)
+
+    def run(statuses, messages):
+        posted = []
+        monkeypatch.setattr(room_log, "append", lambda room, line, **k: posted.append(line))
+        sb = SimpleNamespace(table=lambda name: Table(statuses if name == "dan_proposals" else messages))
+        cli_runner._show_draft_cards(sb, "room-1234", [PID, other])
+        return posted
+
+    statuses = [{"id": PID, "status": "pending"}, {"id": other, "status": "sent"}]
+    human = {"sender_type": "human", "content": "見せて"}
+    card = {"sender_type": "ai", "content": f"[送信案: {PID}]"}
+    assert run(statuses, [human, card]) == [f"[送信案: {PID}]"]   # an old card above the owner's message does not count
+    assert run(statuses, [card, human]) == []                     # already shown in this turn

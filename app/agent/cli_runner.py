@@ -1561,6 +1561,33 @@ def _tidy_room_browser(room_id: str) -> None:
     threading.Thread(target=run, daemon=True, name=f"browser-tidy-{room_id[:8]}").start()
 
 
+def _show_draft_cards(sb: Any, room_id: str, proposal_ids: list) -> None:
+    """返事の文に印だけ書かれた送信案を、カードの行として部屋に出す。まだ送っていない案だけ。
+    本人の最後の発言より後に同じカードが出ていれば、重ねて出さない。"""
+    from app.services.room_log import append as append_room_log
+    try:
+        pending = {
+            row["id"] for row in (
+                sb.table("dan_proposals").select("id,status").in_("id", proposal_ids).execute().data or []
+            ) if row.get("status") == "pending"
+        }
+        recent = (
+            sb.table("chat_messages").select("sender_type,content").eq("room_id", room_id)
+            .order("created_at", desc=True).limit(30).execute().data or []
+        )
+        shown = set()
+        for row in recent:
+            if row.get("sender_type") in ("human", "user"):
+                break
+            shown.add((row.get("content") or "").strip())
+        for pid in proposal_ids:
+            line = f"[送信案: {pid}]"
+            if pid in pending and line not in shown:
+                append_room_log(room_id, line, sender_type="ai", sender_id=None)
+    except Exception as e:  # noqa: BLE001
+        _cli_debug(f"[REPLY] draft cards not shown (room {room_id[:8]}): {e}")
+
+
 def _save_ai_message_sync(
     room_id: str,
     content: str,
@@ -1608,10 +1635,17 @@ def _save_ai_message_sync(
         _cli_debug(f"[REPLY] reaction with no owner message to react to, not saved (room {room_id[:8]})")
         return False
     content = sanitize_artifact_public_urls(content)
+    # 返事の文に混ざった送信案の印は文から外し、保存の後にカードだけの行として出す（message_media.split_draft_cards）。
+    from app.services.message_media import split_draft_cards
+    prose, draft_cards = split_draft_cards(content)
+    if draft_cards and prose:
+        content = prose
+    else:
+        draft_cards = []   # 印だけの返事は、そのままカードになる
     if blocks:
         from app.services.message_media import portable   # the phone draws from blocks, not from content
         blocks = [
-            {**b, "text": portable(sanitize_artifact_public_urls(b.get("text", "")))}
+            {**b, "text": portable(sanitize_artifact_public_urls(split_draft_cards(b.get("text", ""))[0]))}
             if isinstance(b, dict) and b.get("type") == "text"
             else b
             for b in blocks
@@ -1673,6 +1707,8 @@ def _save_ai_message_sync(
                 # 嘘宣言チェッカー: blocks が渡された保存（＝ターン確定の本文）のみ対象。
                 if blocks is not None:
                     _check_unregistered_declaration(sb, room_id, content, blocks)
+                if draft_cards:
+                    _show_draft_cards(sb, room_id, draft_cards)
                 _cli_debug(
                     f"_save_ai_message_sync OK (attempt {attempt}): msg_id={msg_id or '?'}"
                 )

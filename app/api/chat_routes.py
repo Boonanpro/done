@@ -3144,6 +3144,9 @@ async def send_dan_message_stream(
                         if silent_reply:
                             pass
                         elif cli_saved_ai_message:
+                            # 保存した行と同じ文にする（送信案の印は外れ、カードの行が別に届く）
+                            from app.services.message_media import split_draft_cards
+                            ai_response_content = split_draft_cards(ai_response_content)[0] or ai_response_content
                             ai_context = {"turn_id": event.get("turn_id")} if event.get("turn_id") else None
                             # DB保存済み行の実IDをそのまま返す。合成ID(cli-saved-*)だと
                             # ポーリングで取得したDB行とキャッシュ上で別メッセージ扱いに
