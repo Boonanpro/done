@@ -274,3 +274,47 @@ def test_12_12_imperative_okure_passes():
     # 「送れない」「送れる？」「送れば」は許可ではない
     for t in ("今日は送れないかも", "これ送れる？", "送ればいいのかな", "送れました？"):
         assert not check(approval=t, latest_owner_message=msg(t), watch_notes=[], proposal=prop())["ok"], t
+
+
+# ---- 「送っていいですか？」への「うん」（2026-12-25） ----
+def _answer(text="うん", question="直してもらった文面も、このままで大丈夫です。**この文面と、着手金の請求書（22万円）を送っていいですか？**",
+            before=None, card="p1", updated="2026-12-25T05:31:42+00:00", later=(), used=False):
+    from app.services.send_authorization import check_answer
+    ans = {"id": "m1", "content": text, "created_at": "2026-12-25T05:36:18+00:00"}
+    if before is None:
+        before = [{"sender_type": "ai", "content": question, "created_at": "2026-12-25T05:33:50+00:00"},
+                  {"sender_type": "human", "content": "赤字の方どう？", "created_at": "2026-12-25T05:32:54+00:00"}]
+    rows = [{"content": t, "created_at": "2026-12-25T05:39:57+00:00"} for t in later] + [ans]
+    return check_answer(approval=text, owner_messages=rows, answer=ans, before=before, last_card_id=card,
+                        proposal={"id": "p1", "updated_at": updated}, used_after=used)["ok"]
+
+
+def test_yes_to_send_question_is_permission():
+    for text in ("うん", "はい", "いいよ", "OK", "うん、お願いします！", "それで大丈夫です", "進めて"):
+        assert _answer(text), text
+    assert _answer(later=["じゃあその仕組み自体が間違ってるから直せ。明確な承認だろ。"])
+    assert _answer(question="**この文面で送っていいですか？** 請求書も続けて送ります。")
+
+
+def test_yes_is_refused_when_unclear_or_changed():
+    for text in ("うんこじゃね", "うーん", "うん、でも金額は直して", "ですよね", "いいえ", "よくない"):
+        assert not _answer(text), text
+    assert not _answer(question="台本を直しますか？ この文面で送っていいですか？")
+    assert not _answer(question="台本を直して進めますか？")
+    assert not _answer(question="直しました。")
+    assert not _answer(card="p2")
+    assert not _answer(updated="2026-12-25T05:35:00+00:00")
+    assert not _answer(later=["やっぱり待って"])
+    assert not _answer(used=True)
+    q = {"sender_type": "ai", "content": "この文面で送っていいですか？", "created_at": "2026-12-25T05:33:50+00:00"}
+    notice = {"sender_type": "ai", "content": "荷物が届きます。", "created_at": "2026-12-25T05:35:00+00:00"}
+    assert not _answer(before=[notice, q])
+    other = {"sender_type": "ai", "content": "[送信案: p2]", "created_at": "2026-12-25T05:33:00+00:00"}
+    assert not _answer(before=[q, other])
+
+
+def test_timestamp_with_trimmed_fraction_is_read():
+    # DB の時刻は末尾の0が落ちる。読めないと「承認の後に変わった」を見逃す
+    m = msg("送って", at="2026-12-25T05:36:18.6012+00:00")
+    assert not check(approval="送って", latest_owner_message=m, watch_notes=[],
+                     proposal=prop(created="2026-12-25T05:00:00.1+00:00", updated="2026-12-25T05:37:00.12+00:00"))["ok"]

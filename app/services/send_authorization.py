@@ -9,6 +9,8 @@
 - ダンが本人の言葉をそのまま `approval` に写し、それが「この部屋の本人の最新の発言」の中にあり、
   送る・返す・投稿する等の、その操作を名指した言葉を含む。
   さらに、その発言より前からあった下書きを、発言の後に誰かが書き換えていない。
+- ダンが「送っていいですか？」と、その下書き1つのことだけを聞き、本人が直後に「うん」「はい」「OK」等とだけ答えた
+  （check_answer。2026-12-25 本人「明確な承認だろ」）。
 - 本人が前もって任せた予約・定期の送信（「明日9時に送っておいて」「承認不要・報告のみ」）で、その本人の言葉が
   この部屋の見張り（watch）の note に写してあり、approval がそれと同じ。
 - 外部窓口（collab）で本人が自動返信を許した（autonomy=auto）窓口への送信。範囲の判断はモデル側。
@@ -23,7 +25,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-# その操作を名指した言葉。「進めて」「いいよ」「OK」だけでは通さない（操作を名指していない）。
+# その操作を名指した言葉。「進めて」「いいよ」「OK」は、送ってよいかだけを聞いた問いへの返事の時に限り check_answer で通す。
 _EXEC_WORDS = re.compile(
     r"(送って|送っと|送っちゃ|送ってお|送っていい|送ってよ|送って大丈夫|送ってOK|送ってok|送信して|送信お願い|送信で|送ろう|"
     r"送ってください|送っといて|送付して|送れ(?![なるたばま])|送信しろ|送っとけ|返信して|返信お願い|返事して|返しといて|返しておいて|返して|"
@@ -51,7 +53,9 @@ def _ts(v: Any) -> Optional[datetime]:
     if not v:
         return None
     try:
-        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        # DB は末尾の0を落とす（05:36:18.6012）。3桁か6桁でないと読めない Python があるので6桁に揃える
+        text = re.sub(r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), str(v))
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
     except Exception:
         return None
 
@@ -263,6 +267,114 @@ def check_recording(
     return no
 
 
+# 問いへの返事として、それだけで「はい」になる言葉。発言の全体がこれだけの時に限る
+_YES = re.compile(
+    r"(?:うん|うむ|はい|ええ|おう|いいよ|いいです|良いよ|良いです|よいです|いいね|ok|okay|オッケー|オーケー|おけ|おっけー?|"
+    r"大丈夫|問題ない|問題なし|それで|これで|お願い|頼む|頼んだ|よろしく|どうぞ|了解|承認|やって|進めて|ゴー|go|"
+    r"です|します|ください|ね|よ)+", re.IGNORECASE)
+_YES_FILLER = re.compile(r"(?:です|します|ください|ね|よ)+")
+_ASKS_SEND = re.compile(
+    r"(?:送って|送信して|返信して|返して|投稿して)(?:も)?(?:いい|良い|よい|よろしい|大丈夫|OK)(?:です|でしょう)?か?$|"
+    r"(?:送り|送信し|返信し|投稿し)(?:ます|ましょう)か$", re.IGNORECASE)
+_MARKER = re.compile(r"\[送信案: ([\w-]+)\]")
+
+
+def _asks_only_send(text: str) -> bool:
+    """その返事の問いが「送っていいですか」だけか。別の問いが混ざれば「うん」がどちらへの返事か決められない。"""
+    plain = re.sub(r"「[^」]*」|『[^』]*』", "", _MARKER.sub("", text or "")).replace("*", "")
+    asked = [_norm(q) for q in re.findall(r"([^。！!？?\n]*)[？?]", plain)]
+    return bool(asked) and all(_ASKS_SEND.search(q) for q in asked)
+
+
+def check_answer(
+    *,
+    approval: str,
+    owner_messages: list[Dict[str, Any]],
+    answer: Optional[Dict[str, Any]],
+    before: list[Dict[str, Any]],
+    last_card_id: str,
+    proposal: Optional[Dict[str, Any]],
+    used_after: bool = False,
+) -> Dict[str, Any]:
+    """ダンの「送っていいですか？」への「うん」を、その下書きを送る許可として確かめる。
+
+    2026-12-25: 「この文面と請求書を送っていいですか？」への「うん」を、返事の言葉だけを見て断り、もう一度聞いた。
+    何への返事かは直前の問いで決まるので、問いと返事を組で見る。
+    owner_messages は本人の発言（新しい順）、answer はその中の返事、before は返事より前の全員の発言（新しい順）、
+    last_card_id は返事より前に最後に出した送信案。
+    """
+    no = {"ok": False, "basis": "", "reason": ""}
+    pid = (proposal or {}).get("id")
+    if not pid or not answer or not is_yes(answer.get("content") or "") \
+            or _bare(approval) != _bare(answer.get("content") or ""):
+        return no
+    turn = []
+    for row in before:
+        if row.get("sender_type") != "ai":
+            break
+        turn.append(row)
+    # 送信案カードだけの行は飛ばし、返事のすぐ前にあるダンの文を問いとして読む（間に別の知らせがあれば通さない）
+    question = next((r for r in turn if _MARKER.sub("", r.get("content") or "").strip()), None)
+    if not question or not _asks_only_send(question.get("content") or ""):
+        return dict(no, reason=(
+            f"「{approval.strip()[:40]}」のすぐ前に、送ってよいかだけを聞いた問いがありません。"
+            "送らずに、カードのまま本人に送ってよいか聞くこと。"))
+    cards = {i for r in turn for i in _MARKER.findall(r.get("content") or "")}
+    if last_card_id != pid or cards - {pid}:
+        return dict(no, reason="その問いがどの送信案のことか、1つに決まりません。送らずに、どれを送るか本人に聞くこと。")
+    asked_at, updated = _ts(question.get("created_at")), _ts((proposal or {}).get("updated_at"))
+    if not asked_at or not updated or updated > asked_at:
+        return dict(no, reason=(
+            "送ってよいか聞いた後に、この下書きの中身が変わっています。変わった所を短く見せて、改めて聞くこと。"))
+    at = _ts(answer.get("created_at"))
+    newest = _ts((owner_messages[0] if owner_messages else {}).get("created_at"))
+    if not at or not newest or (newest - at).total_seconds() > PRIOR_WINDOW_HOURS * 3600:
+        return dict(no, reason="その返事から時間がたっています。送らずに、本人に送ってよいか聞くこと。")
+    for later in owner_messages:
+        later_at = _ts(later.get("created_at"))
+        words = later.get("content") or ""
+        if later_at and later_at > at and (_NEG_WORDS.search(words) or _HOLD_WORDS.search(words)):
+            return dict(no, reason=(
+                "本人が送ってよいと答えた後の発言に、止める・待つ・取り消す意味の言葉があります。"
+                "送らずに、本人に送ってよいか聞くこと。"))
+    if used_after:
+        return dict(no, reason=(
+            "その返事の後に、ダンがもう別の送信をしています。1つの許可は1つの送信にだけ効きます。"
+            "送らずに、本人に送ってよいか聞くこと。"))
+    return {"ok": True, "basis": "owner_answer", "message_id": answer.get("id"),
+            "reason": "送ってよいか聞いた問いに、本人がはいと答えた"}
+
+
+def is_yes(text: str) -> bool:
+    bare = _bare(text)
+    return bool(_YES.fullmatch(bare)) and not _YES_FILLER.fullmatch(bare)
+
+
+def _answer_result(approval, room_id, user_id, proposal, recent):
+    """approval と全文が同じ「うん」等の発言の前後を読み、check_answer に渡す。該当が無ければ None。"""
+    if not is_yes(approval):
+        return None
+    answer = next((m for m in recent if _bare(m.get("content") or "") == _bare(approval)), None)
+    if not answer or not (proposal or {}).get("id"):
+        return None
+    from app.services.supabase_client import get_supabase_client
+    sb = get_supabase_client().client
+    at = answer["created_at"]
+    before = (sb.table("chat_messages").select("content,sender_type,created_at").eq("room_id", room_id)
+              .lt("created_at", at).order("created_at", desc=True).limit(20).execute()).data or []
+    shown = (sb.table("chat_messages").select("content").eq("room_id", room_id).eq("sender_type", "ai")
+             .lt("created_at", at).like("content", "%[送信案: %").order("created_at", desc=True)
+             .limit(1).execute()).data or []
+    ids = _MARKER.findall(shown[0]["content"]) if shown else []
+    others = (sb.table("dan_proposals").select("id,status,action_data")
+              .eq("source_room_id", room_id).eq("type", "outbound").eq("user_id", user_id)
+              .in_("status", ["sent", "sending"]).gt("updated_at", at).limit(20).execute()).data or []
+    used = any(o["id"] != proposal["id"] and (o["status"] == "sending"
+               or (o.get("action_data") or {}).get("sent_by") == "dan") for o in others)
+    return check_answer(approval=approval, owner_messages=recent, answer=answer, before=before,
+                        last_card_id=ids[-1] if len(set(ids)) == 1 else "", proposal=proposal, used_after=used)
+
+
 def review_prior(approval, proposal, owner, context, later, receipt):
     """Revalidate an identified instruction against the draft visible at the time."""
     denied = {"ok": False, "basis": "", "reason": "この返信案への元の指示、または承認時の条件を照合できません。"}
@@ -431,6 +543,13 @@ async def authorize(
             autonomy = None
     result = check_recent(approval=approval, owner_messages=recent, watch_notes=notes,
                           proposal=proposal, collab_autonomy=autonomy, used_elsewhere=used)
+    if not result["ok"]:
+        try:
+            answered = await asyncio.to_thread(_answer_result, approval, room_id, user_id, proposal, recent)
+        except Exception as e:  # noqa: BLE001
+            return dict(result, reason=f"問いと返事を読めず、送る許可を確かめられません（{e}）。送らないこと。")
+        if answered and (answered["ok"] or answered["reason"]):
+            return answered
     if result["ok"] or any(_norm(approval) in _norm(m.get("content") or "") for m in recent):
         return result
     # チャットの文字に無い言葉は、本人が貼った自分の録画（Loom）の中を探す
