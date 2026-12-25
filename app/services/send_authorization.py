@@ -11,6 +11,9 @@
   さらに、その発言より前からあった下書きを、発言の後に誰かが書き換えていない。
 - ダンが「送っていいですか？」と、その下書き1つのことだけを聞き、本人が直後に「うん」「はい」「OK」等とだけ答えた
   （check_answer。2026-12-25 本人「明確な承認だろ」）。
+- 上の言葉の決まりでは決まらないが、会話の流れを読む確認役（_judge）が本人の許可と読んだ
+  （2026-12-25 本人「明らかに承認してるのに止まるのはおかしい」。言葉の一覧を足し続けても自然な返事に追いつかない）。
+  中身の変更・取り消しの言葉・別の送信に使った許可は、ここでも先にコードで断る（judge_window）。
 - 本人が前もって任せた予約・定期の送信（「明日9時に送っておいて」「承認不要・報告のみ」）で、その本人の言葉が
   この部屋の見張り（watch）の note に写してあり、approval がそれと同じ。
 - 外部窓口（collab）で本人が自動返信を許した（autonomy=auto）窓口への送信。範囲の判断はモデル側。
@@ -21,9 +24,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 # その操作を名指した言葉。「進めて」「いいよ」「OK」は、送ってよいかだけを聞いた問いへの返事の時に限り check_answer で通す。
 _EXEC_WORDS = re.compile(
@@ -281,7 +287,9 @@ _MARKER = re.compile(r"\[送信案: ([\w-]+)\]")
 
 def _asks_only_send(text: str) -> bool:
     """その返事の問いが「送っていいですか」だけか。別の問いが混ざれば「うん」がどちらへの返事か決められない。"""
-    plain = re.sub(r"「[^」]*」|『[^』]*』", "", _MARKER.sub("", text or "")).replace("*", "")
+    # リンク先やURLの中の「?」は問いではない（/message-preview?proposal=… を別の問いと数えて「うん」を断った）
+    plain = re.sub(r"\]\([^)]*\)|https?://[^\s)）」]+", "", _MARKER.sub("", text or ""))
+    plain = re.sub(r"「[^」]*」|『[^』]*』", "", plain).replace("*", "")
     asked = [_norm(q) for q in re.findall(r"([^。！!？?\n]*)[？?]", plain)]
     return bool(asked) and all(_ASKS_SEND.search(q) for q in asked)
 
@@ -373,6 +381,87 @@ def _answer_result(approval, room_id, user_id, proposal, recent):
                or (o.get("action_data") or {}).get("sent_by") == "dan") for o in others)
     return check_answer(approval=approval, owner_messages=recent, answer=answer, before=before,
                         last_card_id=ids[-1] if len(set(ids)) == 1 else "", proposal=proposal, used_after=used)
+
+
+def judge_window(
+    *, approval: str, owner_messages: list[Dict[str, Any]], proposal: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """会話の流れで読んでよい許可の発言。言葉の読み方と関係なく断る条件に当たれば None。
+
+    owner_messages は新しい順。本人の発言に無い言葉、時間のたった発言、止める言葉、後で変わった下書きは、
+    モデルの読みに任せない。
+    """
+    quote = _bare(approval)
+    if len(quote) < 2 or not (proposal or {}).get("id") or proposal.get("status") != "pending":
+        return None
+    newest = _ts((owner_messages[0] if owner_messages else {}).get("created_at"))
+    index = next((i for i, m in enumerate(owner_messages) if quote in _bare(m.get("content") or "")), None)
+    if index is None:
+        return None
+    said = owner_messages[index]
+    at, updated = _ts(said.get("created_at")), _ts(proposal.get("updated_at"))
+    if not at or not newest or not updated or updated > at \
+            or (newest - at).total_seconds() > PRIOR_WINDOW_HOURS * 3600:
+        return None
+    if _NEG_WORDS.search(said.get("content") or ""):
+        return None
+    for later in owner_messages[:index]:
+        words = later.get("content") or ""
+        if _NEG_WORDS.search(words) or _HOLD_WORDS.search(words):
+            return None
+    return said
+
+
+def read_verdict(raw: Optional[str]) -> Dict[str, Any]:
+    """確認役の答え。読めない時は許可にしない。"""
+    try:
+        data = json.loads(re.search(r"\{.*\}", raw or "", re.S).group(0))
+    except Exception:
+        return {"allowed": False, "reason": ""}
+    if not isinstance(data, dict) or data.get("allowed") is not True:
+        return {"allowed": False, "reason": str((data or {}).get("reason") or "") if isinstance(data, dict) else ""}
+    return {"allowed": True, "reason": str(data.get("reason") or "")}
+
+
+def _judge(approval, room_id, user_id, proposal, recent):
+    """言葉の決まりで決まらない時、会話の流れを読んで決める。対象外なら None。"""
+    said = judge_window(approval=approval, owner_messages=recent, proposal=proposal)
+    if not said:
+        return None
+    from app.agent.cli_runner import run_oneshot_cli
+    from app.services import prompt_store
+    from app.services.supabase_client import get_supabase_client
+    sb = get_supabase_client().client
+    others = (sb.table("dan_proposals").select("id,status,action_data")
+              .eq("source_room_id", room_id).eq("type", "outbound").eq("user_id", user_id)
+              .in_("status", ["sent", "sending"]).gt("updated_at", said["created_at"]).limit(20).execute()).data or []
+    if any(o["id"] != proposal["id"] and (o["status"] == "sending"
+           or (o.get("action_data") or {}).get("sent_by") == "dan") for o in others):
+        return None
+    cols = "id,content,sender_type,sender_id,created_at"
+    before = (sb.table("chat_messages").select(cols).eq("room_id", room_id).lte("created_at", said["created_at"])
+              .order("created_at", desc=True).limit(8).execute()).data or []
+    after = (sb.table("chat_messages").select(cols).eq("room_id", room_id).gt("created_at", said["created_at"])
+             .order("created_at").limit(31).execute()).data or []
+    if len(after) > 30:
+        return None
+    def who(row):
+        if row.get("sender_type") == "ai":
+            return "ダン"
+        return "本人" if row.get("sender_type") == "human" and row.get("sender_id") == user_id else "本人以外"
+    ad = proposal.get("action_data") or {}
+    facts = {
+        "会話": [{"話し手": who(r), "時刻": r.get("created_at"), "発言": (r.get("content") or "")[-3000:],
+                **({"確かめる発言": True} if r.get("id") == said.get("id") else {})} for r in before[::-1] + after],
+        "送信案": {"id": proposal["id"], "宛先": ad.get("to_name") or ad.get("to"), "手段": ad.get("channel"),
+                "件名": ad.get("subject"), "本文": (proposal.get("content") or "")[:3000]},
+    }
+    raw = run_oneshot_cli(prompt_store.text("work/send-permission") + "\n" + json.dumps(facts, ensure_ascii=False),
+                          "sonnet", 60)
+    verdict = read_verdict(raw)
+    if verdict["allowed"]:
+        return {"ok": True, "basis": "conversation", "message_id": said.get("id"), "reason": verdict["reason"]}
+    return {"ok": False, "basis": "", "reason": verdict["reason"]}
 
 
 def review_prior(approval, proposal, owner, context, later, receipt):
@@ -541,6 +630,26 @@ async def authorize(
             autonomy = ((room or {}).get("ai_assist_config") or {}).get("autonomy")
         except Exception:
             autonomy = None
+    result = await _by_rules(approval, room_id, user_id, proposal, recent, notes, autonomy, used)
+    if result["ok"]:
+        return result
+    try:
+        judged = await asyncio.to_thread(_judge, approval, room_id, user_id, proposal, recent)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("send permission judge failed: %s", e)
+        judged = None
+    if not judged:
+        return result
+    logger.info("send permission judged: proposal=%s ok=%s %s", (proposal or {}).get("id"), judged["ok"], judged["reason"])
+    if judged["ok"]:
+        return judged
+    return dict(result, reason=result["reason"] + (f"（会話の流れの読み: {judged['reason']}）" if judged["reason"] else ""))
+
+
+async def _by_rules(approval, room_id, user_id, proposal, recent, notes, autonomy, used):
+    """決まった言葉・問いと返事・録画の言葉で決まる分。"""
+    import asyncio
+
     result = check_recent(approval=approval, owner_messages=recent, watch_notes=notes,
                           proposal=proposal, collab_autonomy=autonomy, used_elsewhere=used)
     if not result["ok"]:
