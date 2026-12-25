@@ -13,6 +13,7 @@
  * 送り先は perf_events.jsonl の event "editor-feel"。読むのは scripts/editor_feel_report.py。
  */
 import { perfLog } from '@/lib/perf-log';
+import { frameMemoryUsage } from './frame-source';
 
 type Loaf = { ms: number; block: number; at: number; style: number; render: number; scripts: Array<{ what: string; ms: number }> };
 type Worst = { ms: number; what: string };
@@ -161,6 +162,7 @@ export function startEditorFeel(ctx: () => Record<string, unknown> & { room_id?:
         frozen_ms: Math.round(state.frozenMs),
         loaf,
         local_media: lm ? lm.status() : null,
+        frame_memory: frameMemoryUsage(),
         // 家の中の直通で読んでいたか（media-route.ts）
         media_route: (window as unknown as { __mediaRoute?: { state: string } }).__mediaRoute?.state ?? null,
         cores: navigator.hardwareConcurrency || null,

@@ -34,6 +34,16 @@ type Sample = {
 
 const MAX_CACHED_FRAMES = 96; // ~3s at 30fps; bounded so a 13-min proxy never blows memory
 
+// 作品全体の上限（2026-12-25）。上の96枚は素材1つごとの上限で、作品全体の上限が無かった。素材の多い
+// 作品（948クリップ）では、触った素材の数だけ解読の部品と絵が残り、本人の Windows の Chrome の GPU の
+// 処理が 38GB まで育って PC 全体がかくついた。解読の部品は最近使った素材の分だけ持ち、絵は合計の
+// バイト数で古い素材から捨てる。休ませた素材は目次だけ残り、次に要る時に数十ミリ秒で起きる。
+const MAX_AWAKE_SOURCES = 8;
+const MAX_TOTAL_FRAME_BYTES = 768 * 1024 * 1024;
+const MAX_TOTAL_BLOCK_BYTES = 512 * 1024 * 1024;
+const REST_AFTER_MS = 3000;          // 今の場面で使っているかもしれない素材は休ませない
+const HIDDEN_REST_MS = 60 * 1000;    // 画面が隠れて1分たったら全部休ませる
+
 // RANGE LOADING (2026-11-12): the proxy used to be fetched WHOLE into memory before the first
 // frame. That was fine for an 18MB proxy, but an 83-min recording's proxy is 14GB — the tab sat
 // on "素材を準備中" forever and Chrome died of out-of-memory, taking other tabs with it. Now we
@@ -76,6 +86,9 @@ export class AssetFrameSource {
   private lru: number[] = [];                      // decodeIndex, most-recent last
   private protectedIndex = -1;                     // never evict the frame at/around the playhead
   private closed = false;
+  private cachedBytes = 0;
+  /** 最後に絵を頼まれた・出した時刻（performance.now）。管理役が古い順に休ませる */
+  lastUsed = 0;
 
   // Decoder feed cursor: the current contiguous run spans samples [fedFrom .. fedThrough] in
   // decode order, starting at a keyframe. -1 = nothing fed yet. We never re-feed a chunk that's
@@ -92,7 +105,7 @@ export class AssetFrameSource {
   private drainPromise: Promise<void> = Promise.resolve();
   private prefetching = false;
 
-  constructor(url: string) {
+  constructor(url: string, private onGrow: () => void = () => {}) {
     this.url = url;
     this.ready = this.init().catch((e) => {
       this.failed = true;
@@ -183,7 +196,54 @@ export class AssetFrameSource {
       const last = this.samples[this.presOrder[this.presOrder.length - 1]];
       this.duration = last.cts + last.dur;
     }
-    this.configureDecoder();
+    // 解読の部品はここでは作らない（作品の全素材ぶんを開いた瞬間に作っていた）。初めて絵を頼まれた時に作る
+  }
+
+  // --- 作品全体の上限のために、管理役が見る・休ませる ---------------------------
+
+  get awake(): boolean { return this.decoder !== null; }
+  get frameBytes(): number { return this.cachedBytes; }
+  get encodedBytes(): number { return this.blockBytes; }
+  get busy(): boolean { return this.draining || this.prefetching; }
+
+  /** 解読の部品・溜めた絵・読み込んだ中身を返す。目次は残すので、次の seekTo でそのまま起きる。 */
+  rest() {
+    if (this.closed || this.busy) return;
+    if (this.decoder) { try { this.decoder.close(); } catch { /* already closed */ } this.decoder = null; }
+    this.configured = false;
+    this.fedFrom = -1;
+    this.fedThrough = -1;
+    for (const f of this.cache.values()) f.close();
+    this.cache.clear();
+    this.cachedBytes = 0;
+    this.lru = [];
+    this.protectedIndex = -1;
+    this.blocks.clear();
+    this.blockBytes = 0;
+    this.pinnedBlocks.clear();
+  }
+
+  /** 一番古い絵を1枚捨てる。捨てられる物が無ければ false（画面に出ている絵は残す） */
+  dropOldestFrame(): boolean {
+    const at = this.lru.findIndex((i) => i !== this.protectedIndex);
+    if (at < 0) return false;
+    const [victim] = this.lru.splice(at, 1);
+    this.dropFrame(victim);
+    return true;
+  }
+
+  private dropFrame(idx: number) {
+    const f = this.cache.get(idx);
+    if (!f) return;
+    this.cachedBytes -= f.width * f.height * 4;
+    f.close();
+    this.cache.delete(idx);
+  }
+
+  private wake() {
+    if (this.closed || this.failed || !this.samples.length || this.decoder) return;
+    try { this.configureDecoder(); } catch (e) { this.failed = true; console.warn('[frame-source] decoder', this.url, e); return; }
+    this.onGrow();
   }
 
   // --- encoded bytes on demand ------------------------------------------------
@@ -249,10 +309,17 @@ export class AssetFrameSource {
 
   private configureDecoder() {
     if (this.decoder) { try { this.decoder.close(); } catch { /* already closed */ } }
-    this.decoder = new VideoDecoder({
+    const dec = new VideoDecoder({
       output: (frame) => this.onFrame(frame),
-      error: (e) => { console.warn('[frame-source] decoder error', this.url, e); this.recover(); },
+      error: (e) => {
+        if (this.decoder !== dec) return; // 休ませた後・作り直した後の古い部品の知らせ
+        // Chrome が使っていない解読の部品を回収した時は作り直さない（次に要る時に起きる）
+        if (e.name === 'QuotaExceededError') { this.decoder = null; this.configured = false; this.fedFrom = -1; this.fedThrough = -1; return; }
+        console.warn('[frame-source] decoder error', this.url, e);
+        this.recover();
+      },
     });
+    this.decoder = dec;
     this.decoder.configure({
       codec: this.codec,
       codedWidth: this.width,
@@ -288,11 +355,12 @@ export class AssetFrameSource {
     createImageBitmap(frame).then((bmp) => {
       frame.close();
       if (this.closed) { bmp.close(); return; }
-      const existing = this.cache.get(idx);
-      if (existing) existing.close();
+      this.dropFrame(idx);
       this.cache.set(idx, bmp);
+      this.cachedBytes += bmp.width * bmp.height * 4;
       this.touch(idx);
       this.evict();
+      this.onGrow();
       const waiters = this.frameWaiters.get(idx);
       if (waiters) { this.frameWaiters.delete(idx); for (const w of waiters) w(); }
     }).catch(() => { try { frame.close(); } catch { /* already closed */ } });
@@ -323,8 +391,7 @@ export class AssetFrameSource {
         continue;
       }
       this.lru.shift();
-      const f = this.cache.get(victim);
-      if (f) { f.close(); this.cache.delete(victim); }
+      this.dropFrame(victim);
     }
   }
 
@@ -369,6 +436,7 @@ export class AssetFrameSource {
   peek(timeSec: number, rangeLo: number, rangeHi: number, maxStale = 0.18): ImageBitmap | null {
     this.lastShownTime = -1;
     if (this.failed || !this.samples.length) return null;
+    this.lastUsed = performance.now();
     const pos = this.presPosAtTime(timeSec);
     if (pos < 0) return null;
     const idx = this.presOrder[pos];
@@ -413,6 +481,7 @@ export class AssetFrameSource {
   seekTo(timeSec: number): Promise<void> {
     const target = this.indexAtTime(timeSec);
     if (target < 0) return Promise.resolve();
+    this.lastUsed = performance.now();
     if (this.cache.has(target)) { this.protectedIndex = target; this.touch(target); return Promise.resolve(); }
     // Drop stale scrub intermediates: while a drag is in flight, only the few most-recent
     // targets matter (one per active clip). Capping prevents a fast sweep from queueing dozens.
@@ -438,6 +507,7 @@ export class AssetFrameSource {
 
   private async decodeExact(target: number): Promise<void> {
     if (this.failed || target < 0 || this.cache.has(target)) { if (target >= 0) this.protectedIndex = target; return; }
+    this.wake();
     const dec = this.decoder;
     if (!dec || !this.configured) return;
     this.protectedIndex = target; // mark the target NOW so onFrame keeps it (and its neighbours)
@@ -511,7 +581,10 @@ export class AssetFrameSource {
   /** Keep decoding forward from the playhead so upcoming frames are ready during playback.
    *  Non-blocking; feeds a window ahead without flushing (frames emit as refs arrive). */
   prefetch(timeSec: number, aheadSec: number): void {
-    if (this.failed || !this.decoder || !this.configured) return;
+    if (this.failed) return;
+    this.wake();
+    if (!this.decoder || !this.configured) return;
+    this.lastUsed = performance.now();
     if (this.draining || this.prefetching) return; // don't fight an in-flight scrub decode for the same decoder
     const target = this.indexAtTime(timeSec + aheadSec);
     if (target < 0) return;
@@ -566,6 +639,7 @@ export class AssetFrameSource {
     if (this.decoder) { try { this.decoder.close(); } catch { /* noop */ } this.decoder = null; }
     for (const f of this.cache.values()) f.close();
     this.cache.clear();
+    this.cachedBytes = 0;
     this.lru = [];
     this.frameWaiters.clear();
     this.blocks.clear();
@@ -580,6 +654,12 @@ function delay(ms: number): Promise<void> {
 
 // ---------------------------------------------------------------------------
 
+const LIVE_MANAGERS = new Set<FrameSourceManager>();
+/** この画面のプレビューが今持っている解読の部品と絵の量（体感の記録と確かめの道具が読む） */
+export function frameMemoryUsage() {
+  return [...LIVE_MANAGERS].map((m) => m.usage());
+}
+
 /** Owns one AssetFrameSource per asset URL; created/destroyed as the asset set changes. */
 export class FrameSourceManager {
   private sources = new Map<string, AssetFrameSource>();
@@ -587,8 +667,66 @@ export class FrameSourceManager {
   get(url: string): AssetFrameSource | null {
     if (!url) return null;
     let s = this.sources.get(url);
-    if (!s) { s = new AssetFrameSource(url); this.sources.set(url, s); }
+    if (!s) {
+      s = new AssetFrameSource(url, () => this.trimSoon());
+      this.sources.set(url, s);
+      if (!this.watching) {
+        this.watching = true;
+        LIVE_MANAGERS.add(this);
+        document.addEventListener('visibilitychange', this.onVisibility);
+        this.onVisibility();
+      }
+    }
     return s;
+  }
+
+  private watching = false;
+  private trimTimer: number | null = null;
+  private hiddenTimer: number | null = null;
+
+  private onVisibility = () => {
+    if (this.hiddenTimer != null) { window.clearTimeout(this.hiddenTimer); this.hiddenTimer = null; }
+    if (document.hidden) {
+      this.hiddenTimer = window.setTimeout(() => { for (const s of this.sources.values()) s.rest(); }, HIDDEN_REST_MS);
+    }
+  };
+
+  private trimSoon() {
+    if (this.trimTimer != null) return;
+    this.trimTimer = window.setTimeout(() => { this.trimTimer = null; this.trim(); }, 100);
+  }
+
+  /** 作品全体の上限に収める: 使っていない素材から休ませ、それでも多ければ古い素材の絵から捨てる。 */
+  private trim() {
+    const now = performance.now();
+    const byAge = [...this.sources.values()].sort((a, b) => a.lastUsed - b.lastUsed);
+    let awake = 0, frames = 0, encoded = 0;
+    for (const s of byAge) { if (s.awake) awake += 1; frames += s.frameBytes; encoded += s.encodedBytes; }
+    const over = () => awake > MAX_AWAKE_SOURCES || frames > MAX_TOTAL_FRAME_BYTES || encoded > MAX_TOTAL_BLOCK_BYTES;
+    for (const s of byAge) {
+      if (!over()) return;
+      if (s.busy || now - s.lastUsed < REST_AFTER_MS || !(s.awake || s.frameBytes || s.encodedBytes)) continue;
+      const w = s.awake, f = s.frameBytes, e = s.encodedBytes;
+      s.rest();
+      if (w) awake -= 1;
+      frames -= f; encoded -= e;
+    }
+    for (const s of byAge) {
+      while (frames > MAX_TOTAL_FRAME_BYTES) {
+        const f = s.frameBytes;
+        if (!s.dropOldestFrame()) break;
+        frames -= f - s.frameBytes;
+      }
+    }
+    // まだ使っている最中で休ませられなかった分は、落ち着いてからもう一度
+    if (over() && this.trimTimer == null) this.trimTimer = window.setTimeout(() => { this.trimTimer = null; this.trim(); }, REST_AFTER_MS);
+  }
+
+  /** 確かめ用: 今どれだけ持っているか */
+  usage() {
+    let awake = 0, frameBytes = 0, encodedBytes = 0;
+    for (const s of this.sources.values()) { if (s.awake) awake += 1; frameBytes += s.frameBytes; encodedBytes += s.encodedBytes; }
+    return { sources: this.sources.size, awake, frame_mb: Math.round(frameBytes / 1048576), encoded_mb: Math.round(encodedBytes / 1048576) };
   }
 
   /** Drop sources whose url is no longer present, freeing their decoders/frames. */
@@ -601,5 +739,8 @@ export class FrameSourceManager {
   closeAll() {
     for (const s of this.sources.values()) s.close();
     this.sources.clear();
+    if (this.trimTimer != null) { window.clearTimeout(this.trimTimer); this.trimTimer = null; }
+    if (this.hiddenTimer != null) { window.clearTimeout(this.hiddenTimer); this.hiddenTimer = null; }
+    if (this.watching) { document.removeEventListener('visibilitychange', this.onVisibility); this.watching = false; LIVE_MANAGERS.delete(this); }
   }
 }
