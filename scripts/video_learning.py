@@ -57,14 +57,17 @@ def main(argv=None):
             if a.action == 'brief':
                 from app.services.editor_rooms import feedback_scope
                 editor = _room(a.editor)
-                if feedback_scope(editor) != (a.room, a.work):
+                scope = feedback_scope(editor)
+                # サムネは、動画の制作の部屋からも照らせる
+                owner = (a.room, D.content(a.room, a.work).get('video_id') or a.work)
+                if scope not in ((a.room, a.work), owner):
                     raise ValueError('制作の部屋と作品が一致しません')
                 out = D.start(a.room, a.work, a.case, editor)
                 if a.output:
                     with open(a.output, 'x', encoding='utf-8') as stream:
                         os.fchmod(stream.fileno(), 0o600)
                         json.dump(out, stream, ensure_ascii=False, indent=2)
-                    out = {k: out[k] for k in ('case', 'revision', 'sequence', 'checks')}
+                    out = {k: out[k] for k in ('case', 'revision', 'sequence', 'checks', 'violations')}
             elif a.action == 'score':
                 out = D.score(a.room, a.work)
             else:
