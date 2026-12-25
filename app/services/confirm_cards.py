@@ -33,7 +33,7 @@ TOOL = {
                     '承認の後に金額・相手・日時・支払い方法が変わった時だけ、変わった所だけのカードを出し直す。'
                     '外部への文面は compose_message。'),
     'input_schema': {'type': 'object', 'properties': {
-        'owner_reply': {'type': 'string', 'description': '本人から一緒に聞かれた質問への回答全文。本人の会話に保存される。質問も説明も無い時だけ空文字。'},
+        'owner_reply': {'type': 'string', 'description': '本人から一緒に聞かれた質問への回答全文。書いた時点で本人へ届くので、最後の返事では繰り返さない。質問も説明も無い時だけ空文字。'},
         'products': {'type': 'array', 'description': '商品を買う時は全品を指定する。各商品の販売ページで確かめた実物の写真と個別ページ。',
                      'items': {'type': 'object', 'properties': {
                          'name': {'type': 'string'}, 'url': {'type': 'string', 'description': '販売店の個別商品ページのHTTPS URL'},
@@ -102,6 +102,7 @@ def _product_error(products, title, button):
 
 async def tool(params):
     from app.services.supabase_client import get_supabase_client
+    from app.agent.reply_text import already_answered
     from app.services.room_log import append as append_room_log
     user_id = os.environ.get('DAN_USER_ID', '')
     room_id = os.environ.get('DAN_SESSION_ID', '')
@@ -132,4 +133,4 @@ async def tool(params):
     if owner_reply:
         append_room_log(room_id, owner_reply, sender_type='ai', sender_id=None)
     append_room_log(room_id, f'{CARD_PREFIX}{card_id}]', sender_type='ai', sender_id=None)
-    return {'success': True, 'output': f'確認カードを出した（{card_id[:8]}）。本人が押すと「承認: …」か「やめる: …」がこの部屋に届く。届くまで確定しない。本人から聞かれた質問の答えを owner_reply に含めなかった場合は最終回答で伝える。'}
+    return {'success': True, 'output': f'確認カードを出した（{card_id[:8]}）。本人が押すと「承認: …」か「やめる: …」がこの部屋に届く。届くまで確定しない。' + (already_answered(owner_reply) or '本人から聞かれた質問の答えを owner_reply に含めなかった場合は最終回答で伝える。')}
