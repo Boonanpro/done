@@ -1,5 +1,6 @@
 'use client';
 
+import { UploadRows, type PendingUpload } from '@/components/chat/upload-rows';
 import { startDanFileDrag } from '@/lib/dan-file-drag';
 import { callDuration, callSide, collapseCalls, tidyRelayMessage } from '@/lib/voice-fragments';
 import { probeSiteIdbOncePerDay } from '@/lib/idb-probe';
@@ -936,7 +937,8 @@ function ChatInput({
   const takeScreenItems = useChatAttachStore((s) => s.take);
   const dropScreenItem = useChatAttachStore((s) => s.drop);
   const [screenSending, setScreenSending] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
+  const [uploads, setUploads] = useState<PendingUpload[]>([]);
+  const isUploading = uploads.some(u => !u.failed);
   const [isDragging, setIsDragging] = useState(false);
   const [showSkillSuggestions, setShowSkillSuggestions] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -1192,54 +1194,28 @@ function ChatInput({
     queryClient.invalidateQueries({ queryKey: ['chat-artifacts', roomId] });
   }, [projectId, queryClient, roomId]);
 
-  const uploadFiles = useCallback(async (fileList: File[]) => {
-    if (fileList.length === 0) return;
-    setIsUploading(true);
-    let currentFile: File | undefined;
+  // 添付は1つずつ別々に送り、何%まで届いたかを欄の上に出す。切れたら「続きから送る」で続ける（2026-12-25）
+  const startUpload = useCallback(async (item: PendingUpload) => {
+    const patch = (value: Partial<PendingUpload>) => setUploads(prev => prev.map(u => u.id === item.id ? { ...u, ...value } : u));
+    patch({ failed: undefined, startedAt: Date.now() });
     try {
-      const uploaded: FileUploadResponse[] = [];
-      for (const file of fileList) {
-        currentFile = file;
-        if (file.size > 100 * 1024 * 1024) {
-          toast.error(`${file.name} は100MB以上のファイルは添付できません`);
-          continue;
-        }
-        uploaded.push(await api.files.upload(file));
-      }
-      setAttachedFiles(prev => [...prev, ...uploaded]);
-    } catch (err: unknown) {
-      // PWA等で詳細不明エラーを切り分けるため、原因情報を最大限可視化する
-      const errAny = err as {
-        status?: number;
-        statusText?: string;
-        message?: string;
-        name?: string;
-        data?: { body?: string; server?: string; via?: string; cfRay?: string };
-      };
-      const errParts: string[] = [];
-      if (errAny?.status !== undefined) errParts.push(`HTTP ${errAny.status}${errAny.statusText ? ' ' + errAny.statusText : ''}`);
-      if (errAny?.name && errAny.name !== 'Error') errParts.push(errAny.name);
-      if (errAny?.message) errParts.push(errAny.message);
-      const errSummary = errParts.length > 0 ? errParts.join(' | ') : String(err);
-      const fileSummary = currentFile
-        ? `${currentFile.name || '(no name)'} [${currentFile.type || 'no-type'}, ${currentFile.size}B]`
-        : '(no file)';
-      const origin = typeof window !== 'undefined' ? window.location.origin : '?';
-      const d = errAny?.data;
-      const respParts: string[] = [];
-      if (d?.server) respParts.push(`server=${d.server}`);
-      if (d?.via) respParts.push(`via=${d.via}`);
-      if (d?.cfRay) respParts.push(`cf=${d.cfRay}`);
-      const respHeader = respParts.length > 0 ? `\nresp: ${respParts.join(' / ')}` : '';
-      const respBody = d?.body ? `\nbody: ${d.body.slice(0, 200)}` : '';
-      console.error('[uploadFiles] failed:', err, currentFile, 'origin=', origin);
-      toast.error(
-        `アップロード失敗: ${errSummary}\norigin: ${origin}\nfile: ${fileSummary}${respHeader}${respBody}`,
-        { duration: 30000 },
-      );
-    } finally {
-      setIsUploading(false);
+      const done = await api.files.upload(item.file, progress => patch({ progress }), item.abort.signal);
+      setAttachedFiles(prev => [...prev, done]);
+      setUploads(prev => prev.filter(u => u.id !== item.id));
+    } catch (err) {
+      if (item.abort.signal.aborted) return;
+      console.error('[uploadFiles] failed:', err, item.file.name, item.file.size);
+      patch({ failed: err instanceof Error ? err.message : String(err) });
     }
+  }, []);
+  const uploadFiles = useCallback(async (fileList: File[]) => {
+    const items = fileList.map((file): PendingUpload => ({ id: crypto.randomUUID(), file, abort: new AbortController(), startedAt: Date.now() }));
+    setUploads(prev => [...prev, ...items]);
+    for (const item of items) if (!item.abort.signal.aborted) await startUpload(item);
+  }, [startUpload]);
+  const dropUpload = useCallback((item: PendingUpload) => {
+    item.abort.abort();
+    setUploads(prev => prev.filter(u => u.id !== item.id));
   }, []);
 
   const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1815,6 +1791,7 @@ function ChatInput({
   const handleSendMessage = useCallback(async () => {
     if (!message.trim() && attachedFiles.length === 0 && pendingComments.length === 0 && screenItems.length === 0) return;
     if (screenSending) return;
+    if (isUploading) { toast.info('添付を送り終えてから送信できます'); return; }
 
     const isImageFile = (name: string) => /\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(name);
     const imageUrls = attachedFiles.filter(f => isImageFile(f.filename)).map(f => f.url);
@@ -1895,7 +1872,7 @@ function ChatInput({
     const refs = timelineRefs;
     setTimelineRefs([]);
     await sendMessageCore(content, imageUrls, fileUrls, currentReplyTo, refs);
-  }, [attachedFiles, message, sendMessageCore, sendFollowup, queryClient, projectId, replyTo, onClearReply, timelineRefs, pendingComments, clearPendingComments, previewArtifactForComments, screenItems, takeScreenItems, screenSending, stopMention]);
+  }, [attachedFiles, isUploading, message, sendMessageCore, sendFollowup, queryClient, projectId, replyTo, onClearReply, timelineRefs, pendingComments, clearPendingComments, previewArtifactForComments, screenItems, takeScreenItems, screenSending, stopMention]);
 
   // ── 送信の控え（lib/chat-outbox.ts）の確かめと送り直し ──
   // 開いた時・つながり直した時・前に戻った時・届いたか分からない通信が終わった時に、控えに残っている文を
@@ -2192,6 +2169,7 @@ function ChatInput({
           ))}
         </div>
       )}
+      <UploadRows items={uploads} onRetry={startUpload} onRemove={dropUpload} />
       {attachedFiles.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
           {attachedFiles.map((file) => {

@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { refreshSession, SessionRefreshError } from './session-refresh';
 import { isTransientNetworkError } from './transient-network';
 import { settleActive, settleRun } from './turn-end';
+import { uploadResumable, type UploadProgress } from './resumable-upload';
 
 // API Base URL - env 値に trailing whitespace / 改行が混入すると URL が壊れるので trim
 const API_BASE_URL = '';
@@ -1822,7 +1823,8 @@ export const api = {
 
   // File upload endpoint
   files: {
-    upload: (file: File) => uploadFile('/files/upload', file),
+    upload: (file: File, onProgress?: (p: UploadProgress) => void, signal?: AbortSignal): Promise<FileUploadResponse> =>
+      uploadResumable(file, onProgress, signal),
   },
 
   // Studio - AI Vlog Production
