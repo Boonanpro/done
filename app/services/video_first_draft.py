@@ -10,6 +10,8 @@ CASES = {'suya-youtube': 'スヤ', 'nakamura-line-gift': '中村',
          'pornanti-line-gift': 'ポルノアンチ', 'new-attack-video': '新アタック'}
 WORKSPACE = Path.home() / 'dan-workspace'
 UPLOADS = Path.home() / 'done' / 'uploads'
+AUTO = '自動'      # 右欄がこの行は、編集の中身を機械が調べる（suya_kata.py）
+THUMB = 'thumb-'   # サムネの行。動画の行とは別に、案ごとに照らす
 
 
 def exclusions(root):
@@ -65,7 +67,9 @@ def sheet(case):
     for name in re.findall(r'\]\(([a-z0-9-]+)\.md\)', text):
         pages[name] = page(name)
     checks, opened = {}, {}
-    lines = [line for line in text.splitlines() if re.match(r'^\| *`', line)]
+    # 表は案件の資料の中か、そこから結んだ「…-checklist」のページに置く
+    tables = [text] + [body for name, body in pages.items() if name != case and name.endswith('-checklist')]
+    lines = [line for body in tables for line in body.splitlines() if re.match(r'^\| *`', line)]
     for line in lines:
         match = re.fullmatch(r'\| *`([a-z0-9-]+)` *\|([^|]+)\|([^|]+)\| *', line)
         if not match:
@@ -76,6 +80,10 @@ def sheet(case):
         checks[key] = dict(rule=question.strip(), refs=refs.split())
         for ref in refs.split():
             if ref in opened:
+                continue
+            if ref == AUTO:
+                if refs.split() != [AUTO] or key not in automatic(case):
+                    raise ValueError('機械で調べられない行です ' + key)
                 continue
             if ref.startswith('!'):
                 opened[ref] = next((x for x in excluded if x['id'] == ref[1:]), None)
@@ -96,7 +104,8 @@ def sheet(case):
             else:
                 if Path(ref).is_absolute() or '..' in Path(ref).parts:
                     raise ValueError('型の場所を確認してください')
-                path = UPLOADS / ref[8:] if ref.startswith('uploads/') else WORKSPACE / ref
+                path = (UPLOADS / ref[8:] if ref.startswith('uploads/') else
+                        ex / ref if ref.startswith('img/') else WORKSPACE / ref)
             if not path.is_file() or not path.stat().st_size:
                 raise ValueError('見本がありません ' + str(path))
             with path.open('rb') as stream:
@@ -115,6 +124,33 @@ def sheet(case):
                 revision=digest([pages, opened]))
 
 
+def automatic(case, seq=None, docs=None):
+    """機械で調べる行 {項目: 違反の並び}。ひな形のある案件だけ。"""
+    if case != 'suya-youtube':
+        return {}
+    from app.services import suya_kata as K
+    return {**K.check(seq or {}), **K.check_thumbnails(docs or [])}
+
+
+def shape(room, item):
+    """照らす物: 種類・照合の値・指せる部品のID・機械で調べる中身。"""
+    from app.services import thumbnail_doc as T
+    if not T.is_thumbnail(item):
+        seq = td._content_sequence(item) or {}
+        return dict(thumb=False, hash=td.sequence_hash(seq), seq=seq, docs=[],
+                    ids={c['id'] for t in seq.get('tracks', []) for c in t.get('clips', [])})
+    doc = item['timeline'].get('thumbnail') or {}
+    video = item.get('video_id')
+    rows = T.thumbnails_of(room, video, td._read_contents_raw(room)) if video else [item]
+    return dict(thumb=True, hash=digest([doc.get('background'), doc.get('parts', [])]), seq={},
+                docs=[(c['timeline'].get('thumbnail') or {}) for c in rows],
+                ids={p['id'] for p in doc.get('parts', []) if p.get('id')})
+
+
+def rows_for(checks, thumb):
+    return {k: v for k, v in checks.items() if k.startswith(THUMB) == thumb}
+
+
 def state(room, work, db):
     db.execute('CREATE TABLE IF NOT EXISTS first_draft (room TEXT, work TEXT, data TEXT, PRIMARY KEY(room,work))')
     row = db.execute('SELECT data FROM first_draft WHERE room=? AND work=?', (room, work)).fetchone()
@@ -131,6 +167,9 @@ def start(room, work, case, editor):
     if infer(item['title']) not in (None, case):
         raise ValueError('作品と案件が違います')
     plan = sheet(case)
+    now = shape(room, item)
+    if not rows_for(plan['checks'], now['thumb']):
+        raise ValueError('この案件にサムネの点検表がありません')
     with sources.database() as db:
         db.execute('BEGIN IMMEDIATE')
         data = state(room, work, db)
@@ -141,15 +180,18 @@ def start(room, work, case, editor):
         data.setdefault('baseline_revision', plan['revision'])
         data.setdefault('reviews', {})
         save(room, work, db, data)
-    plan['sequence'] = td.sequence_hash(td._content_sequence(item) or {})
+    plan['sequence'] = now['hash']
+    plan['checks'] = rows_for(plan['checks'], now['thumb'])
+    bad = automatic(case, now['seq'], now['docs'])
+    plan['violations'] = {k: bad[k] for k, v in plan['checks'].items() if v['refs'] == [AUTO] and bad[k]}
     V.remember_editor_room(editor)
     return plan
 
 
 def verify(room, work, report):
-    seq = td._content_sequence(content(room, work))
-    clips = {c['id']: c for track in (seq or {}).get('tracks', []) for c in track.get('clips', [])}
-    if not clips or report.get('sequence') != td.sequence_hash(seq):
+    now = shape(room, content(room, work))
+    clips = now['ids']
+    if not clips or report.get('sequence') != now['hash']:
         raise ValueError('現在のタイムラインと照合してください')
     with sources.database() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -162,10 +204,20 @@ def verify(room, work, report):
         rows = report.get('checks', {})
         if not isinstance(rows, dict):
             raise ValueError('点検表の形式が違います')
-        if set(rows) != set(plan['checks']):
-            raise ValueError('点検項目の過不足 ' + str(set(rows) ^ set(plan['checks'])))
+        wanted = rows_for(plan['checks'], now['thumb'])
+        machine = {k for k, v in wanted.items() if v['refs'] == [AUTO]}
+        if set(rows) - machine != set(wanted) - machine:
+            raise ValueError('点検項目の過不足 ' + str((set(rows) - machine) ^ (set(wanted) - machine)))
+        bad = automatic(data['case'], now['seq'], now['docs'])
+        broken = {k: bad[k][:8] for k in sorted(machine)
+                  if bad[k] and len(rows.get(k, {}).get('skip', '').strip()) < 8}
+        if broken:
+            raise ValueError('ひな形と違う所があります。直すか、理由を skip に書いてください '
+                             + json.dumps(broken, ensure_ascii=False))
         observations = set()
-        for key, spec in plan['checks'].items():
+        for key, spec in wanted.items():
+            if key in machine:
+                continue
             row = rows[key]
             if row.get('skip'):
                 if len(row['skip'].strip()) < 8 or row.get('clips'):
@@ -182,7 +234,8 @@ def verify(room, work, report):
             raise ValueError('全項目が対象外です')
         data.update(verified=report, at=V.now().isoformat())
         save(room, work, db, data)
-    return dict(checked=len(observations), skipped=len(rows)-len(observations))
+    left = {k: v['skip'] for k, v in rows.items() if v.get('skip')}
+    return dict(checked=len(observations), automatic=len(machine), skipped=len(left), reasons=left)
 
 
 def feedback(data, room, work):
@@ -239,17 +292,39 @@ def score(room, work, reviews=None):
                     pending=pending, issues=list(issues.values()), baseline=data['baseline'])
 
 
+def thumbnail_gate(room, item, case=None):
+    """サムネの初稿も、点検表のサムネの行と照らしてから見せる。表の無い案件・一度見せた案は止めない。"""
+    title = item.get('title') or ''
+    if not case and item.get('video_id'):
+        title = (td._find_content(td._read_contents_raw(room), item['video_id']) or {}).get('title') or title
+    with sources.database() as db:
+        data = state(room, item['id'], db)
+        case = data.get('case') or case or infer(title)
+        if not case or data.get('delivered'):
+            return ''
+        plan = sheet(case)
+        if not rows_for(plan['checks'], True):
+            return ''
+        done = data.get('verified', {})
+        if done.get('sequence') == shape(room, item)['hash'] and done.get('revision') == plan['revision']:
+            data['delivered'] = True
+            save(room, item['id'], db, data)
+            return ''
+    args = f"--room {room} --work {item['id']}"
+    return f"サムネ「{item.get('title')}」の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}"
+
+
 def delivery(editor, final, *, talking=False):
     """Only the first handoff needs a frame-by-frame checklist. Revisions still need feedback accounting."""
     from app.services import editor_rooms
-    from app.services.thumbnail_doc import is_thumbnail
+    from app.services.thumbnail_doc import is_thumbnail, thumbnails_of
     scope = editor_rooms.feedback_scope(editor)
     if not scope:
         return ''
     room, work = scope
     item = content(room, work)
     if is_thumbnail(item):
-        return ''
+        return thumbnail_gate(room, item)
     with sources.database() as db:
         data = state(room, work, db)
     case = data.get('case') or infer(item['title'])
@@ -261,6 +336,10 @@ def delivery(editor, final, *, talking=False):
         if (not verified or verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
                 or verified['revision'] != sheet(case)['revision']):
             return f'初稿の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}'
+        for thumb in thumbnails_of(room, work, td._read_contents_raw(room)):
+            reason = thumbnail_gate(room, thumb, case)
+            if reason:
+                return reason
     pending = V.pending(editor, before_first=True)
     if pending:
         return f'今回の指摘を照合する前に、未分類の発言{len(pending)}件を記録してください。pending --room {editor}'
