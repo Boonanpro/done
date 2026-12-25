@@ -17,7 +17,7 @@ type ProductionAsset = {
   id: string;
   room_id: string;
   kind: 'video' | 'image' | 'audio' | 'file';
-  source_type: 'local_path' | 'nas_path' | 'cloud_url' | 'upload' | 'generated';
+  source_type: 'local_path' | 'nas_path' | 'cloud_url' | 'upload' | 'generated' | 'agent_workspace';
   original_uri: string;
   local_path?: string | null;
   proxy_path?: string | null;
@@ -117,7 +117,9 @@ function sequenceAssetForEditor(asset: ProductionAsset) {
     alpha: (asset as { view_alpha?: string }).view_alpha === 'stacked' && asset.view_url ? 'stacked' as const : null,
     fps: asset.metadata?.fps as string | number | undefined,
     kind: asset.kind,
-    // 素材そのものの大きさ・長さ: クリップの端を伸ばせるのは素材の長さまで
+    // エディターで作った無音の動画は、素材の両端を使い切っても図解全体を伸縮できる。
+    graphic: asset.kind === 'video' && (asset.source_type === 'agent_workspace' || asset.source_type === 'generated')
+      && asset.metadata?.has_audio === false,
     metadata: {
       width: Number(asset.metadata?.width) || null,
       height: Number(asset.metadata?.height) || null,

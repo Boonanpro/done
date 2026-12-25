@@ -1,6 +1,6 @@
 // タイムラインの基本の編集（2026-11-25 本人）。node --experimental-strip-types で動かす。
 import assert from 'node:assert/strict';
-import { applyRoll, applySlide, applySlip, editPoints, insertBlock, multiTrimMoved, nudgeRoom, overwriteMoved, resolveFree, selectionRoll, splitAt, touchingNeighbor, trimRoom, withPartners } from './timeline-ops.ts';
+import { applyRoll, applySlide, applySlip, editPoints, graphicEdge, resizeGraphic, insertBlock, multiTrimMoved, nudgeRoom, overwriteMoved, resolveFree, selectionRoll, splitAt, touchingNeighbor, trimRoom, withPartners } from './timeline-ops.ts';
 import { rippleMoveGroups, insertPoints } from './ripple-edit.ts';
 import type { RLane, RSeq } from './ripple-edit.ts';
 
@@ -200,4 +200,46 @@ console.log('timeline-ops ok');
   const join = selectionRoll(seq, ['previous', 'caption'], 'previous', 'end', lanes, false, () => false, [])!;
   assert.deepEqual(join.prevIds, ['previous']);
   assert.deepEqual(join.nextIds, ['caption']);
+}
+
+
+// 隣り合う図解のどちらの端からでも切り替わりを動かせる。素材の先頭と末尾を残し、声は動かさない。
+{
+  const a = { id: 'A', asset_id: 'a', timeline_start: 2, timeline_end: 8.367, source_start: 0, source_end: 6.367 };
+  const b = { id: 'B', asset_id: 'b', timeline_start: 8.367, timeline_end: 13.551, source_start: 0, source_end: 5.184 };
+  const voice = { ...b, id: 'voice', link_id: 'camera' };
+  const seq: RSeq = { tracks: [{ clips: [a, b] }, { clips: [voice] }] };
+  const lanes = new Map<string, RLane>([['A', {zone: 'visual', layer: 1}], ['B', {zone: 'visual', layer: 1}],
+    ['voice', {zone: 'audio', layer: 0}]]);
+  const edge = graphicEdge(seq, 'B', 'start', lanes, () => true)!;
+  assert.deepEqual(edge, graphicEdge(seq, 'A', 'end', lanes, () => true));
+  for (const when of [7.367, 9.367]) {
+    const edit = resizeGraphic(seq, edge, when);
+    const [left, right] = edit.tracks![0].clips!;
+    assert.equal(left.timeline_end, when);
+    assert.equal(right.timeline_start, when);
+    assert.equal(edit.tracks![1].clips![0], voice);
+    for (const c of [left, right]) {
+      assert.equal(c.source_start, 0);
+      assert.equal(c.source_end, c.id === 'A' ? a.source_end : b.source_end);
+      assert.ok(Math.abs((c.timeline_end - c.timeline_start) * c.speed! - c.source_end!) < 1e-6);
+    }
+  }
+  assert.equal(resizeGraphic(seq, edge, edge.at), seq);
+  assert.equal(graphicEdge(seq, 'voice', 'start', lanes, () => true), null);
+  assert.equal(graphicEdge(seq, 'A', 'end', lanes, () => false), null);
+  assert.equal(graphicEdge(seq, 'A', 'end', lanes, id => id === 'a')!.max, b.timeline_start);
+  assert.equal(graphicEdge({tracks:[{clips:[{...a, link_id: 'camera'}]}]}, 'A', 'start', lanes, () => true), null);
+}
+// 単独の図解では、使っている素材区間と動きの比率を保つ。書き出せる速度と 0 秒の境界も守る。
+{
+  const c = {id:'A',asset_id:'a',timeline_start:1,timeline_end:3,source_start:3,source_end:5,motion_keys:[{t:1}]};
+  const seq: RSeq = { tracks: [{ clips: [c] }] };
+  const lanes = new Map<string, RLane>([['A',{zone:'visual',layer:0}]]);
+  const end = graphicEdge(seq, 'A', 'end', lanes, () => true)!;
+  const start = graphicEdge(seq, 'A', 'start', lanes, () => true)!;
+  assert.equal(resizeGraphic(seq,start,-2).tracks![0].clips![0].timeline_start,0);
+  assert.deepEqual(resizeGraphic(seq,end,5).tracks![0].clips![0],{...c,timeline_end:5,speed:0.5,motion_keys:[{t:2}]});
+  assert.equal(resizeGraphic(seq,end,30).duration,9);
+  assert.equal(resizeGraphic(seq,end,0).duration,1.5);
 }

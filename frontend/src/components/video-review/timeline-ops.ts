@@ -339,6 +339,51 @@ export function selectionRoll(
   return { prevIds: [...tails], nextIds: [...heads], room: { minStart: min, maxEnd: max } };
 }
 
+// 無音の図解は、短くしても冒頭の動きや最後の絵を落とさない。
+// ドラッグ開始時に両側の範囲を決める。同じ切り替え時刻を使うので境目に隙間が残らない。
+export type GraphicEdge = { left?: string; right?: string; min: number; max: number; at: number };
+
+export function graphicEdge(
+  seq: RSeq, id: string, side: 'start' | 'end', lanes: Map<string, RLane>,
+  graphic: (asset: string) => boolean, extra: Placement[] = [],
+): GraphicEdge | null {
+  const eligible = (c: OClip) => c.asset_id && graphic(c.asset_id) && !c.link_id && !c.locked &&
+    !c.speed_keys && hasSource(c) && c.timeline_end > c.timeline_start && lanes.get(c.id)?.zone === 'visual';
+  const c = allClips(seq).find(x => x.id === id);
+  if (!c || !eligible(c)) return null;
+  const next = touchingNeighbor(seq, id, side, lanes);
+  const other = next && eligible(next) ? next : undefined;
+  const left = side === 'end' ? c : other;
+  const right = side === 'start' ? c : other;
+  const room = trimRoom(seq, id, lanes, new Set(other ? [id, other.id] : [id]), extra);
+  // プレビューと書き出しがともに扱える 0.25〜4 倍の範囲。
+  const span = (x: OClip) => Number(x.source_end) - Number(x.source_start || 0);
+  const shortest = (x: OClip) => Math.max(0.1, span(x) / 4);
+  const min = Math.max(0, room.minStart, left ? left.timeline_start + shortest(left) : 0,
+    right ? right.timeline_end - span(right) * 4 : 0);
+  const max = Math.min(room.maxEnd, left ? left.timeline_start + span(left) * 4 : Infinity,
+    right ? right.timeline_end - shortest(right) : Infinity);
+  const at = side === 'end' ? c.timeline_end : c.timeline_start;
+  if (min > max || at < min - EPS || at > max + EPS) return null;
+  return { left: left?.id, right: right?.id, at, min, max };
+}
+
+export function resizeGraphic<S extends RSeq>(seq: S, edge: GraphicEdge, target: number): S {
+  const at = r3(Math.max(edge.min, Math.min(edge.max, target)));
+  if (Math.abs(at - edge.at) < 0.0005) return seq;
+  return patch(seq, c => {
+    if (c.id !== edge.left && c.id !== edge.right) return null;
+    const start = c.id === edge.right ? at : c.timeline_start;
+    const end = c.id === edge.left ? at : c.timeline_end;
+    const ratio = (end - start) / (c.timeline_end - c.timeline_start);
+    const speed = (Number(c.source_end) - Number(c.source_start || 0)) / (end - start);
+    return {
+      timeline_start: start, timeline_end: end, speed: Math.max(0.25, Math.min(4, speed)),
+      ...(c.motion_keys?.length ? { motion_keys: c.motion_keys.map(k => ({ ...k, t: r3(k.t * ratio) })) } : {}),
+    };
+  });
+}
+
 /** ロール: 左のクリップ（と相方）の終わりと右のクリップ（と相方）の頭を一緒に d 秒動かす。全体の長さは変わらない。
  *  動ける範囲に収めた d を返す。 */
 export function applyRoll<S extends RSeq>(seq: S, leftIds: string[], rightIds: string[], d: number, durOf: DurOf): { seq: S; d: number } {
