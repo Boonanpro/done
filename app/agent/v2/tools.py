@@ -727,7 +727,7 @@ COMPOSE_MESSAGE_TOOL = {
             "append_text": {"type":"string","description":"revise で本文に追加する、相手に伝える完成した文"},
             "attachments": {"type": "array", "items": {"type": "string"}, "description": "email: 添付するファイルのローカルパスまたは /api/v1/files/ URL（合計20MBまで）。collab: 相手に届ける画像・動画・ファイルのローカルパスまたは配信URL。x_post: 投稿に添付する画像・動画の /api/v1/files/<名前> URL。動画をtarget_noteに書くだけでは添付されない。確認画面と送信時に同じ添付を使う。"},
             "sender": {"type": "string", "enum": ["dan", "owner"], "description": "collab用: 名義。dan=ダンとして届く（既定）/ owner=ユーザー本人として届く"},
-            "owner_reply": {"type": "string", "description": "propose時必須。本人から一緒に聞かれた質問への回答全文。本人の会話にだけ保存する。質問が無いか回答済みなら空文字。"},
+            "owner_reply": {"type": "string", "description": "propose時必須。本人から一緒に聞かれた質問への回答全文（送ってよいかの問いは最後の返事に書く）。書いた時点でカードの前に本人へ届くので、最後の返事では繰り返さない。質問が無いか回答済みなら空文字。"},
             "body": {"type": "string", "description": "propose時必須。送る本文そのもの（挨拶〜署名まで完成形）"},
             "intent": {"type": "string", "description": "何のための連絡か一言（例: 見積依頼への返信）。カードの見出しに使う"},
             "from_name": {"type": "string", "description": "email用: 差出人名（省略時は既定の会社名）"},
@@ -5049,13 +5049,15 @@ async def _execute_compose_message(
             channel = (row.get("action_data") or {}).get("channel") or channel
             sendable = channel in SERVER_SENDABLE
             revised = row.get("_revised")
+            from app.agent.reply_text import already_answered
+            answered = already_answered(params.get("owner_reply"))
             if revised == "replaced":
                 return {
                     "success": True, "proposal_id": row["id"], "updated": True,
                     "message": (
                         "この窓口には未送信の下書きがあったので、新しいカードは作らずその下書きを更新しました"
                         "（proposal_id は同じ）。ユーザーの画面のカードも新しい本文になっています。"
-                        "本文はチャットに繰り返さないこと。"
+                        "本文はチャットに繰り返さないこと。" + answered
                     ),
                 }
             if revised == "pending_update":
@@ -5063,7 +5065,7 @@ async def _execute_compose_message(
                     "success": True, "proposal_id": row["id"], "updated": True, "held": True,
                     "message": (
                         "この窓口の下書きはユーザーが手で編集中だったので、上書きせず新版を「更新あり」として"
-                        "カードの横に置きました（ユーザーが1タップで採用できます）。新しいカードは作っていません。"
+                        "カードの横に置きました（ユーザーが1タップで採用できます）。新しいカードは作っていません。" + answered
                     ),
                 }
             if params.get("approved"):
@@ -5090,7 +5092,7 @@ async def _execute_compose_message(
                 "message": gate_note + (
                     "送信案カードをこの部屋に出しました。本文はチャットに繰り返さないこと。"
                     "ユーザーはカード上で本文を直して送信ボタンを押せます。"
-                    + tail
+                    + tail + answered
                 ),
             }
 

@@ -173,3 +173,14 @@ def resolve_reply(text: Optional[str], parts: Optional[List[str]]) -> str:
             # 印が前の文の末尾に続けて書かれた時（同じ文の塊）も、印の行は落とす
             return re.sub(r"\n*\s*`*\*?" + KEEP_MARK + r"\*?`*\s*$", "", part).rstrip() or part
     return SILENT_MARKS[0]
+
+
+def already_answered(owner_reply: Optional[str]) -> str:
+    """カードと一緒に本人への回答を届けた時、道具の結果に添える一文。これが無いと、最後の返事でも同じ回答を書き、
+    本人に同じ話が2回届く（2026-12-25 本人「なんでお前2回同じことを返信してくるん」）。"""
+    if not (owner_reply or "").strip():
+        return ""
+    # 最後の返事を印だけ（何も出さない）にすると、通知も鳴らない。問いの1文を最後の返事にする。
+    return ("本人への回答（owner_reply）はカードと一緒にもう本人のチャットに届いた。最後の返事で同じ説明・要約を"
+            "繰り返さない。最後の返事は、このカードで進めてよいかを聞く1文だけにする。"
+            "届いた回答に無い新しいことや訂正がある時だけ、それを足す。")
