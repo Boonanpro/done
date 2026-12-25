@@ -74,3 +74,26 @@ def normalize(content):
     text = _FILE.sub(convert, text)
     text = re.sub(r'\x00(\d+)\x00', lambda m: kept[int(m.group(1))], text)
     return re.sub(r'\n{3,}', '\n\n', text)
+
+
+_CARD = re.compile(r'[ \t]*`?\[送信案: ([0-9a-fA-F-]{36})\]`?[ \t]*')
+
+
+def split_draft_cards(text):
+    """(text without `[送信案: <id>]` marks, the ids in order). Code blocks are kept as written.
+
+    Why (2026-12-25): the chat draws the draft card only when a message is the mark and nothing else. Dan wrote the mark
+    inside a reply three times in a row; the owner saw the raw id and no card to send from."""
+    if not text or '[送信案: ' not in text:
+        return text, []
+    ids = []
+
+    def take(match):
+        if match.group(1) not in ids:
+            ids.append(match.group(1))
+        return ''
+
+    out = ''.join(p if p.startswith('```') else _CARD.sub(take, p) for p in _FENCE_SPLIT.split(text))
+    if not ids:
+        return text, []
+    return re.sub(r'\n{3,}', '\n\n', out).strip(), ids
