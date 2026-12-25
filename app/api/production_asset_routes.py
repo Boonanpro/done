@@ -386,14 +386,18 @@ def _update_content(room_id: str, content_id: str, patch: dict[str, Any]) -> Non
         _write_contents(room_id, contents)
 
 def _update_asset(room_id: str, asset_id: str, patch: dict[str, Any]) -> None:
-    assets = _read_assets(room_id)
-    now = datetime.now(timezone.utc).isoformat()
-    for asset in assets:
-        if asset.get("id") == asset_id:
-            asset.update(patch)
-            asset["updated_at"] = now
-            break
-    _write_assets(room_id, assets)
+    # Same lock as every registration: a view copy finishing while another asset was being added
+    # must not write back the list without that asset.
+    from app.services.timeline_draft import ContentsLock
+    with ContentsLock(room_id):
+        assets = _read_assets(room_id)
+        now = datetime.now(timezone.utc).isoformat()
+        for asset in assets:
+            if asset.get("id") == asset_id:
+                asset.update(patch)
+                asset["updated_at"] = now
+                break
+        _write_assets(room_id, assets)
 
 
 def _add_generated_video_asset(

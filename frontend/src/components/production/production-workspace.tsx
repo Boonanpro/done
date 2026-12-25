@@ -344,6 +344,37 @@ export function ProductionWorkspace({
     };
   }, [roomId, selectedContentId, loadAll]);
 
+  // 作品を開いている間は素材の一覧だけを読み直す。見るための写しは開いた後にできることがあり、
+  // 前は読み直さなかったので、写しができても開き直すまで映らなかった（2026-12-25）。
+  useEffect(() => {
+    if (!roomId || !selectedContentId) return;
+    let stopped = false;
+    let last: number | null = null;
+    const signature = (rows: ProductionAsset[]) => JSON.stringify(rows.map((a) => [a.id, a.view_url, a.proxy_url, a.status, a.filename]));
+    const tick = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch(`/api/v1/production-assets/library-stamp?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' });
+        if (!res.ok || stopped) return;
+        const stamp = Number((await res.json()).assets) || 0;
+        if (stamp === last) return;
+        const list = await fetch(`/api/v1/production-assets?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' });
+        if (!list.ok || stopped) return;
+        const rows: ProductionAsset[] = await list.json();
+        if (stopped) return;
+        last = stamp;
+        setAssets((current) => (signature(current) === signature(rows) ? current : rows));
+      } catch {
+        /* 次の回で読み直す */
+      }
+    };
+    const timer = window.setInterval(() => void tick(), 3000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [roomId, selectedContentId]);
+
   // ライブラリを見ている時は、ダンに「今はライブラリ」と知らせる（作品の画面ではエディターが再生位置ごと知らせる）
   useEffect(() => {
     if (!roomId || booting || selectedContentId || !onContentChange) return;

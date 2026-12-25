@@ -8,6 +8,7 @@ def test_recovery_does_not_fail_a_live_worker(tmp_path,monkeypatch):
           {'id':'dead','status':'running','worker_pid':os.getpid(),'worker_started_at':0}]
     (room/'jobs.json').write_text(json.dumps(jobs),encoding='utf-8')
     monkeypatch.setattr(api,'ASSET_ROOT',tmp_path)
+    monkeypatch.setattr('app.services.timeline_draft.UPLOAD_ROOT',tmp_path)
     monkeypatch.setattr(api,'_repair_terminal_content_status',lambda *_:None)
     api._recover_stale_running_jobs()
     result=json.loads((room/'jobs.json').read_text(encoding='utf-8'))

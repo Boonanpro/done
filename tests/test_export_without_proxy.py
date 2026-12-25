@@ -27,6 +27,7 @@ def room(tmp_path, monkeypatch):
     root = tmp_path / "uploads"
     monkeypatch.setattr(r, "UPLOADS_DIR", root)
     monkeypatch.setattr(r, "ASSET_ROOT", root / "production-assets")
+    monkeypatch.setattr("app.services.timeline_draft.UPLOAD_ROOT", root / "production-assets")
     d = r._room_dir(ROOM)
     d.mkdir(parents=True, exist_ok=True)
     return d

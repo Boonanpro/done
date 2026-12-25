@@ -1570,6 +1570,9 @@ def _register_media_asset(draft: dict, aid: str, dest: Path, kind: str,
         })
         p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     _track_asset(draft, aid)
+    if kind == "video":
+        from app.services.editor_media import start_view_copy
+        start_view_copy(ROOM_ID, aid)
 
 
 async def main():

@@ -19,6 +19,7 @@ def client(tmp_path, monkeypatch):
     uploads.mkdir()
     monkeypatch.setattr(r, "UPLOADS_DIR", uploads)
     monkeypatch.setattr(r, "ASSET_ROOT", tmp_path / "assets")
+    monkeypatch.setattr("app.services.timeline_draft.UPLOAD_ROOT", tmp_path / "assets")
     app = FastAPI()
     app.include_router(r.router, prefix="/api/v1")
     app.dependency_overrides[get_current_user] = lambda: None

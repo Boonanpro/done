@@ -1,8 +1,23 @@
 ﻿"""Room-local media intake usable without starting a production agent."""
-import json, os, shutil, subprocess, uuid
+import json, os, shutil, subprocess, sys, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from app.services import timeline_draft as td
+
+
+def start_view_copy(room_id, asset_id):
+    """Make the editor's watching copy as soon as a video is registered. It used to start only when the owner
+    opened the timeline, so the phones and titles Dan had placed stayed blank for the first minute (2026-12-25).
+    A separate process: the caller is often a one-off script that exits right after placing the clip."""
+    if os.environ.get('PYTEST_CURRENT_TEST'):
+        return
+    root=Path(__file__).resolve().parents[2]
+    try:
+        subprocess.Popen([sys.executable,str(root/'scripts'/'make_view_copy.py'),str(room_id),str(asset_id)],cwd=str(root),
+                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True,
+                         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    except OSError:
+        pass  # opening the timeline still makes it
 
 
 def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=False, title_metadata=None, composition=None, still=False):
@@ -51,6 +66,7 @@ def import_media(room_id, path, name='', origin='editor', *, preserve_canvas=Fal
             target=folder/'assets.json';rows=json.loads(target.read_text(encoding='utf-8')) if target.exists() else []
             rows.append(row);tmp=folder/f'assets.{uuid.uuid4().hex}.tmp'
             tmp.write_text(json.dumps(rows,ensure_ascii=False),encoding='utf-8');os.replace(tmp,target)
+        if kind=='video':start_view_copy(room_id,aid)
         return {'ok':True,'asset_id':aid,'kind':kind,'path':str(dest),'metadata':meta,
                 'note':'Imported into the library, not placed yet. add_clip with with_audio=true includes linked original audio. Stream presence is not a quality review.'}
     except Exception as exc:

@@ -32,6 +32,7 @@ def _asset(room, aid, p):
 
 def test_alpha_view_copy_and_export(tmp_path, monkeypatch):
     monkeypatch.setattr(r, "ASSET_ROOT", tmp_path)
+    monkeypatch.setattr("app.services.timeline_draft.UPLOAD_ROOT", tmp_path)
     base, ov = _make_media(tmp_path)
     room = "alpharoom"
     r._room_dir(room)
