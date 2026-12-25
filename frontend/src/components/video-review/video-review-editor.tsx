@@ -73,7 +73,7 @@ import { CaptionLayer, type RenderCaption } from './caption-layer';
 import { applyOwnStep, rebaseSequence, type HistSnapshot, type HistStep } from './undo-history';
 import { retimeCaptionCuts } from './caption-cut-timing';
 import { closeMainGaps, insertPoints, mainGapAt, mainLayerOf, riderIds, rippleDeleteMain, rippleMoveGroups, rippleTrim } from './ripple-edit';
-import { applyRoll, applySlide, applySlip, editPoints, multiTrimMoved, insertBlock, overwriteMoved, resolveFree, selectionRoll, touchingNeighbor, trimRoom, withPartners, type Placement } from './timeline-ops';
+import { applyRoll, applySlide, applySlip, editPoints, graphicEdge, resizeGraphic, type GraphicEdge, multiTrimMoved, insertBlock, overwriteMoved, resolveFree, selectionRoll, touchingNeighbor, trimRoom, withPartners, type Placement } from './timeline-ops';
 
 /** A form control whose value is a timeline setting (slider, number box, select, checkbox…), not
  *  free text. `typing` = only the ones still being typed into (number boxes). */
@@ -386,7 +386,7 @@ export type SequenceAsset = {
   kind?: string | null;
   /** 透明な映像: 見るための写しが「上に色・下に透明度」を縦に重ねた形（stacked）。プレビューが透かして描く */
   alpha?: 'stacked' | null;
-  /** 素材そのものの大きさ・長さ（端を伸ばせる所まで＝素材の長さ） */
+  graphic?: boolean;
   metadata?: { width?: number | null; height?: number | null; duration?: number | null } | null;
 };
 
@@ -1238,7 +1238,7 @@ export function VideoReviewEditor({
   // 引きずる間に Ctrl/⌘ を押している＝その回だけ上書き（重なった相手を切り詰める・消す）。離していれば重ならない段へ逃がす
   const overwriteRef = useRef(false);
   // ロール・スリップ・スライドで引きずっている間の元の形
-  const toolDragRef = useRef<{ tool: 'roll' | 'slip' | 'slide'; snap: EditSequence; ids: string[]; prevIds: string[]; nextIds: string[]; room: { minStart: number; maxEnd: number } } | null>(null);
+  const toolDragRef = useRef<{ tool: 'graphic'; snap: EditSequence; edge: GraphicEdge } | { tool: 'roll' | 'slip' | 'slide'; snap: EditSequence; ids: string[]; prevIds: string[]; nextIds: string[]; room: { minStart: number; maxEnd: number } } | null>(null);
   // 写しを置く処理（後ろで作る。前で使う所のために ref で持つ）
   const placeClipCopiesRef = useRef<((src: NonNullable<ClipClipboard>, shift: number, mode: 'free' | 'insert' | 'overwrite' | 'none') => unknown) | null>(null);
   // Alt で写しを引きずってメインに割り込む間の元の形
@@ -4772,6 +4772,12 @@ export function VideoReviewEditor({
       dragSnapshotRef.current = editSequence;
       toolDragRef.current = null;
       altInsertRef.current = null;
+      if (editSequence && timelineTool === 'select' && mode !== 'move' && !inMulti && !additive
+        && sequenceAssetMap.get(String(clip.asset_id))?.graphic) {
+        const edge = graphicEdge(editSequence, clip.id, mode, clipLanes,
+          id => !!sequenceAssetMap.get(id)?.graphic, annPlacementsRef.current);
+        if (edge) toolDragRef.current = { tool: 'graphic', snap: editSequence, edge };
+      }
       // ロール（N）・スリップ（Y）・スライド（U）
       const captionEdge = timelineTool === 'select' && !inMulti && mode !== 'move'
         && (clip.track === 'caption' || typeof clip.text === 'string');
@@ -4884,7 +4890,7 @@ export function VideoReviewEditor({
       }
     },
     [editSequence, clipLanes, selectSequenceClip, mentionClip, selectedSequenceClipIds, buildCopySource, placeClipCopies, rippleOn, mainLayer, linkAV, annotations,
-      isLockedClip, timelineTool, timelineDuration, snapEnabled, fps, splitClipAtTime, timelineLanes]
+      isLockedClip, timelineTool, timelineDuration, snapEnabled, fps, splitClipAtTime, timelineLanes, sequenceAssetMap]
   );
 
   useEffect(() => {
@@ -4933,7 +4939,7 @@ export function VideoReviewEditor({
       }
       // ロール・スリップ・スライド
       const td = toolDragRef.current;
-      if (td) {
+      if (td && td.tool !== 'graphic') {
         const durOf = (c: { asset_id?: unknown; source_duration?: unknown; kind?: unknown }) => {
           const asset = sequenceAssetMap.get(String(c.asset_id || ''));
           if (asset?.kind === 'image' || c.kind === 'image') return Number.POSITIVE_INFINITY;
@@ -5043,6 +5049,10 @@ export function VideoReviewEditor({
       // Magnet: snap a time to the nearest neighbour edge / playhead / ends within ~8px. Returns the
       // time unchanged when snapping is off or nothing is close (so free movement still works).
       const exclude = new Set(dragSelectionRef.current.length > 1 ? dragSelectionRef.current : [sequenceClipDrag.id]);
+      if (td?.tool === 'graphic') {
+        if (td.edge.left) exclude.add(td.edge.left);
+        if (td.edge.right) exclude.add(td.edge.right);
+      }
       const snapTargets: number[] = snapEnabled ? [0, sequenceDuration, Number(currentTime.toFixed(3))] : [];
       if (snapEnabled) for (const c of allSequenceClips) { if (exclude.has(c.id)) continue; snapTargets.push(c.timeline_start, c.timeline_end); }
       const snapTol = (8 / rect.width) * timelineDuration;
@@ -5051,6 +5061,10 @@ export function VideoReviewEditor({
         for (const g of snapTargets) { const d = Math.abs(t - g); if (d < bd) { bd = d; best = g; } }
         return best;
       };
+      if (td?.tool === 'graphic') {
+        setEditSequence(resizeGraphic(td.snap, td.edge, snap(td.edge.at + delta)));
+        return;
+      }
       // 何本か選んで端をつかんだら、選んだ全部の同じ側の端を同じだけ伸び縮みさせる（2026-11-26 本人。Premiere と同じ）。
       // 吸い付きはつかんだクリップの端で決め、それぞれ素材の外・隣の手前で止まる（Ctrl/⌘ の間は上書き）。
       if (sequenceClipDrag.mode !== 'move' && dragSelectionRef.current.length > 1 && dragSnapshotRef.current) {

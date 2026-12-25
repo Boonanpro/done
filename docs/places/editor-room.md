@@ -18,8 +18,8 @@ watches:
   - frontend/src/components/production/production-workspace.tsx
   - frontend/src/components/production/editor-dan-chat.tsx
   - frontend/src/app/production-workspace/page.tsx
-fingerprint: fe5c81547f7d95c0
-described: 6cadb54ab3cb2cba
+fingerprint: d8b2323f6ad2771d
+described: 7beeab1d7a100fbf
 last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだときだけ右上を終了ボタン用に空ける。制作の窓の操作は同じ。"
 ---
 # エディターの中の「ダンと制作」
@@ -32,6 +32,7 @@ last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだ�
 
 - `library` 制作ライブラリ。左に「新規作成」・作品の一覧・素材のフォルダ、真ん中に作品の絵の一覧と大きな「新規作成」。作品の絵を押すと、その絵の上に「開いています」が出て、組み立て終わるとタイムラインに切り替わる（長い作品で0.1秒ほど。2026-11-19）。会話は無い（前にあったライブラリの部屋の会話は兄弟の部屋として読める）。
 - After Effectsの元ファイルから置いたテロップは、選ぶと文字の入力欄が出る。冒頭など複数の文言を含むクリップは「文字を編集」にその区間の文言が並ぶ。文字を変えて「文字を反映」を押すと、元の効果で描き直す。エディターで動きを再現できる単独テロップは文字欄に入力するとそのまま反映する。
+- ダンが作った無音の図解動画は、タイムラインで端を左右に引くと、動きの速さが変わって全体が伸び縮みする（元の長さの4分の1〜4倍）。図解が隣り合う所では境目を引くと、2本の切り替わる時刻が変わる。音声と連動する映像は従来どおり素材の範囲で切る。
 - タイムラインで複数の映像・テロップを選ぶと、プレビュー上で表示中の各クリップに枠が出る。枠をドラッグすると、選んだ物の間隔を保ったまま一緒に動く。
 - タイムラインで音声を詰めている間も、ダンは別の字幕を編集できる。ダンの手の動きは表示だけに使い、クリップを操作すると手の動きよりその操作を優先する。
 - `content-chat` 作品を開いた画面（タイムラインとプレビュー）の右の欄。作品ごとに1つの部屋。この部屋のダンはその作品のタイムラインの道具（mcp__timeline__*）を持ち、再生位置と選んだクリップが「ここ」「これ」になる。
@@ -66,5 +67,5 @@ last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだ�
 - ラベル: 「ダンと制作」、「欄の幅を変える」、「素材」、「素材のフォルダ」、「作品の一覧」、「作品の名前」、「作品の操作」
 - 試験の印: 「content-cover」
 
-<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "0a586771d8", "frontend/src/components/production/production-workspace.tsx": "66ce03537f"} -->
+<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "0a586771d8", "frontend/src/components/production/production-workspace.tsx": "8e8319071f"} -->
 <!-- place_map:auto:end -->
