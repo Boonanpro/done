@@ -9,7 +9,7 @@ export const MAX_UPLOAD = 2 * 1024 * 1024 * 1024;
 const STALL_MS = 45_000;   // これだけ1バイトも進まなければ切れたとみて送り直す
 const TRIES = 6;
 
-export type UploadProgress = { sent: number; total: number; retrying: boolean; from: number };   // from=今回送り始めた所（続きからの時は0でない）
+export type UploadProgress = { sent: number; total: number; retrying: boolean };
 export type Uploaded = { id: string; filename: string; url: string; content_type: string; size: number; created_at: string };
 type State = { id?: string; offset: number; chunk_size?: number; result?: Uploaded | null };
 
@@ -66,8 +66,8 @@ export async function uploadResumable(file: File, onProgress?: (p: UploadProgres
   if (!file.size) throw new UploadError(400, '中身を読み込めませんでした。選び直してください。');
   if (file.size > MAX_UPLOAD) throw new UploadError(413, reason(413));
   const base = '/api/v1/files/transfers', total = file.size;
-  const tell = (sent: number, retrying = false) => onProgress?.({ sent: Math.min(sent, total), total, retrying, from: begin });
-  let failures = 0, sent = 0, begin = 0;
+  const tell = (sent: number, retrying = false) => onProgress?.({ sent: Math.min(sent, total), total, retrying });
+  let failures = 0, sent = 0;
   const steady = async <T>(work: () => Promise<T>): Promise<T> => {
     for (;;) {
       try { return await work(); }
@@ -91,7 +91,7 @@ export async function uploadResumable(file: File, onProgress?: (p: UploadProgres
     started.set(file, id);
   }
   const at = `${base}/${id}`;
-  begin = sent = state.offset;
+  sent = state.offset;
   tell(sent);
   let unsure = false;   // 切れた後は、どこまで届いたかを受け側に聞いてから続ける
   while (!state.result && state.offset < total) {
@@ -117,17 +117,4 @@ export async function uploadResumable(file: File, onProgress?: (p: UploadProgres
   return result;
 }
 
-const mb = (bytes: number) => bytes >= 100 * 1048576 ? Math.round(bytes / 1048576).toString() : (bytes / 1048576).toFixed(1);
-export const percent = (p?: { sent: number; total: number }) => p && p.total ? Math.min(99, Math.floor(p.sent / p.total * 100)) : 0;
-
-/** 「42%（130 / 310MB）・あと約40秒」。startedAt は送り始めの時刻、now は今の時刻（ミリ秒） */
-export function uploadLine(p: UploadProgress | undefined, startedAt: number, now: number): string {
-  if (!p) return '準備しています';
-  const head = `${percent(p)}%（${mb(p.sent)} / ${mb(p.total)}MB）`;
-  if (p.retrying) return `${head}・つなぎ直しています`;
-  if (p.sent >= p.total) return `${head}・仕上げています`;
-  const seconds = (now - startedAt) / 1000, moved = p.sent - p.from;
-  if (seconds < 3 || moved <= 0) return head;
-  const left = Math.ceil((p.total - p.sent) / (moved / seconds));
-  return `${head}・あと約${left < 60 ? `${Math.max(5, Math.ceil(left / 5) * 5)}秒` : `${Math.ceil(left / 60)}分`}`;
-}
+export const percent = (p?: { sent: number; total: number }) => p && p.total ? Math.min(100, Math.floor(p.sent / p.total * 100)) : 0;
