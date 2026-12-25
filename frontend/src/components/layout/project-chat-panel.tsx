@@ -1,6 +1,7 @@
 'use client';
 
-import { UploadRows, type PendingUpload } from '@/components/chat/upload-rows';
+import { UploadThumb, posterOf } from '@/components/chat/upload-thumb';
+import type { UploadProgress } from '@/lib/resumable-upload';
 import { startDanFileDrag } from '@/lib/dan-file-drag';
 import { callDuration, callSide, collapseCalls, tidyRelayMessage } from '@/lib/voice-fragments';
 import { probeSiteIdbOncePerDay } from '@/lib/idb-probe';
@@ -382,6 +383,11 @@ function MarkdownImage({ src, alt, onImageClick }: { src: unknown; alt?: string;
 }
 
 // リンクの文字（自動リンクなら URL そのもの）
+type PendingUpload = { id: string; file: File; preview?: string; abort: AbortController; progress?: UploadProgress; failed?: string };
+const attachmentKind = (name: string, type = ''): 'image' | 'video' | 'file' =>
+  type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(name) ? 'image'
+    : type.startsWith('video/') || /\.(mp4|m4v|avi|mov|mkv|webm|3gp)$/i.test(name) ? 'video' : 'file';
+
 function linkText(children: ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);
   return Array.isArray(children) ? children.map(linkText).join('') : '';
@@ -401,7 +407,7 @@ function InlineDanMedia({ media, name, onImageClick }: { media: DanMedia; name?:
     <span className="not-prose my-2 block max-w-full" data-media-items={media.kind === 'video' ? JSON.stringify([{ url: media.url, kind: 'video', name }]) : undefined}>
       {title}
       {media.kind === 'video'
-        ? <video src={media.url} controls playsInline preload="metadata" className="block max-h-[360px] max-w-full rounded-xl border border-border bg-black" />
+        ? <video src={media.url} poster={posterOf(media.url)} controls playsInline preload="metadata" className="block max-h-[360px] max-w-full rounded-xl border border-border bg-black" />
         : <MarkdownImage src={media.url} alt={name} onImageClick={onImageClick} />}
     </span>
   );
@@ -1194,14 +1200,15 @@ function ChatInput({
     queryClient.invalidateQueries({ queryKey: ['chat-artifacts', roomId] });
   }, [projectId, queryClient, roomId]);
 
-  // 添付は1つずつ別々に送り、何%まで届いたかを欄の上に出す。切れたら「続きから送る」で続ける（2026-12-25）
+  // 添付は1つずつ別々に送り、欄の上の小さな絵の円が満ちていく。切れたら円を押すと続きから送る（2026-12-25）
   const startUpload = useCallback(async (item: PendingUpload) => {
     const patch = (value: Partial<PendingUpload>) => setUploads(prev => prev.map(u => u.id === item.id ? { ...u, ...value } : u));
-    patch({ failed: undefined, startedAt: Date.now() });
+    patch({ failed: undefined });
     try {
       const done = await api.files.upload(item.file, progress => patch({ progress }), item.abort.signal);
       setAttachedFiles(prev => [...prev, done]);
       setUploads(prev => prev.filter(u => u.id !== item.id));
+      if (item.preview) URL.revokeObjectURL(item.preview);
     } catch (err) {
       if (item.abort.signal.aborted) return;
       console.error('[uploadFiles] failed:', err, item.file.name, item.file.size);
@@ -1209,12 +1216,13 @@ function ChatInput({
     }
   }, []);
   const uploadFiles = useCallback(async (fileList: File[]) => {
-    const items = fileList.map((file): PendingUpload => ({ id: crypto.randomUUID(), file, abort: new AbortController(), startedAt: Date.now() }));
+    const items = fileList.map((file): PendingUpload => ({ id: crypto.randomUUID(), file, preview: attachmentKind(file.name, file.type) === 'image' ? URL.createObjectURL(file) : undefined, abort: new AbortController() }));
     setUploads(prev => [...prev, ...items]);
     for (const item of items) if (!item.abort.signal.aborted) await startUpload(item);
   }, [startUpload]);
   const dropUpload = useCallback((item: PendingUpload) => {
     item.abort.abort();
+    if (item.preview) URL.revokeObjectURL(item.preview);
     setUploads(prev => prev.filter(u => u.id !== item.id));
   }, []);
 
@@ -2169,23 +2177,14 @@ function ChatInput({
           ))}
         </div>
       )}
-      <UploadRows items={uploads} onRetry={startUpload} onRemove={dropUpload} />
-      {attachedFiles.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
+      {(attachedFiles.length > 0 || uploads.length > 0) && (
+        <div className="mb-2 flex flex-wrap gap-2" data-chat-uploads>
           {attachedFiles.map((file) => {
-            const isImg = /\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(file.filename);
-            const isVideo = /\.(mp4|avi|mov|mkv|webm)$/i.test(file.filename);
-            return isImg ? (
-              <div key={file.id} className="relative group">
-                <img src={file.url} alt={file.filename} className="h-14 w-14 object-cover rounded-md border border-border" />
-                <button onClick={() => handleRemoveFile(file.id)} className="absolute -top-1 -right-1 bg-background border border-border rounded-full p-0.5 opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity">
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            ) : isVideo ? (
-              <div key={file.id} className="relative group">
-                <video src={file.url} className="h-14 w-14 object-cover rounded-md border border-border" muted />
-                <button onClick={() => handleRemoveFile(file.id)} className="absolute -top-1 -right-1 bg-background border border-border rounded-full p-0.5 opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity">
+            const kind = attachmentKind(file.filename);
+            return kind !== 'file' ? (
+              <div key={file.id} className="relative">
+                <div className="relative h-16 w-16 overflow-hidden rounded-md border border-border"><UploadThumb kind={kind} name={file.filename} url={file.url} /></div>
+                <button type="button" aria-label="外す" onClick={() => handleRemoveFile(file.id)} className="absolute -right-1.5 -top-1.5 rounded-full border border-border bg-background p-0.5 hover:text-destructive">
                   <X className="h-3 w-3" />
                 </button>
               </div>
@@ -2193,12 +2192,23 @@ function ChatInput({
               <div key={file.id} className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-muted border border-border text-xs">
                 <File className="h-3 w-3 text-muted-foreground" />
                 <span className="max-w-[120px] truncate">{file.filename}</span>
-                <button onClick={() => handleRemoveFile(file.id)} className="ml-1 hover:text-destructive">
+                <button type="button" aria-label="外す" onClick={() => handleRemoveFile(file.id)} className="ml-1 hover:text-destructive">
                   <X className="h-3 w-3" />
                 </button>
               </div>
             );
           })}
+          {uploads.map((item) => (
+            <div key={item.id} className="relative">
+              <div className={`relative h-16 w-16 overflow-hidden rounded-md border ${item.failed ? 'border-destructive' : 'border-border'}`}>
+                <UploadThumb kind={attachmentKind(item.file.name, item.file.type)} name={item.file.name} file={item.file} preview={item.preview} progress={item.progress} failed={item.failed} onRetry={() => void startUpload(item)} />
+              </div>
+              <button type="button" aria-label="送るのをやめる" onClick={() => dropUpload(item)} className="absolute -right-1.5 -top-1.5 rounded-full border border-border bg-background p-0.5 hover:text-destructive">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          {uploads.some(u => u.failed) && <p className="basis-full text-xs text-destructive">{uploads.find(u => u.failed)?.failed}</p>}
         </div>
       )}
       {isCommentMode && inspectorElement && (
@@ -2351,7 +2361,7 @@ function ChatInput({
           <Button variant="ghost" size="icon" type="button" data-chat-plus
             className={`h-8 w-8 shrink-0 ${plusOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
             onClick={() => setPlusOpen((o) => !o)} disabled={isCommentMode} aria-label="写真・動画・ファイルを添える" title="写真・動画・ファイルを添える">
-            {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className={`h-5 w-5 transition-transform ${plusOpen ? 'rotate-45' : ''}`} />}
+            <Plus className={`h-5 w-5 transition-transform ${plusOpen ? 'rotate-45' : ''}`} />
           </Button>
           {plusOpen && (
             <div data-chat-plus-menu className="absolute bottom-full left-0 z-50 mb-2 w-48 rounded-lg border bg-popover p-1 shadow-lg">

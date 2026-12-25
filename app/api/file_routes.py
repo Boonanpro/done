@@ -3,7 +3,11 @@ File Upload API Routes
 Handles file uploads for chat attachments
 """
 
+import asyncio
 import logging
+import os
+import shutil
+import subprocess
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -135,6 +139,43 @@ async def upload_file(
         size=file_size,
         created_at=datetime.now(timezone.utc).isoformat()
     )
+
+
+def _make_poster(video: Path, poster: Path) -> bool:
+    """One small still from the video. A little way in first (the first frame is often black), then the very first."""
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        return False
+    poster.parent.mkdir(parents=True, exist_ok=True)
+    temporary = poster.with_name(f"{uuid.uuid4().hex}.tmp.jpg")
+    try:
+        for at in ("0.5", "0"):
+            try:
+                subprocess.run([exe, "-nostdin", "-v", "error", "-y", "-ss", at, "-i", str(video), "-an", "-frames:v", "1",
+                                "-vf", "scale='min(960,iw)':-2", "-q:v", "4", str(temporary)], timeout=30, capture_output=True)
+            except subprocess.TimeoutExpired:
+                return False
+            if temporary.exists() and temporary.stat().st_size:
+                os.replace(temporary, poster)
+                return True
+        return False
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@router.get("/{filename}/poster")
+async def get_poster(filename: str):
+    """A still of an uploaded video. Phones draw nothing for a video that has not been played (2026-12-25 本人「真っ白で何の動画か分からん」)."""
+    root = UPLOAD_DIR.resolve()
+    video = (UPLOAD_DIR / filename).resolve()
+    if video.parent != root:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    if video.suffix.lower() not in ALLOWED_EXTENSIONS["video"] or not video.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    poster = root / ".posters" / f"{video.name}.jpg"
+    if not poster.exists() and not await asyncio.to_thread(_make_poster, video, poster):
+        raise HTTPException(status_code=404, detail="No picture in this video")
+    return FileResponse(poster, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.get("/{filename}")
