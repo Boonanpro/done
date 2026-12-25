@@ -452,7 +452,8 @@ def complete(job_id: str, report: dict) -> dict:
     if report['outcome'] == 'case_only':   # 案件の決まり・好みだけを書き足した（判断の決まりは変えていない）
         if not report.get('commit') or not report.get('skill_paths'):
             raise ValueError('case_only には commit・skill_paths が要る')
-        if any(not (rel.startswith(SKILL + 'references/') or rel.startswith(SKILL + 'examples/') or rel == LOG)
+        if any(not (rel.startswith(SKILL + 'references/') or rel.startswith(SKILL + 'examples/')
+                    or rel in (LOG, 'app/services/suya_kata.py'))
                for rel in report['skill_paths']):
             raise ValueError('case_only で直せるのは references/・examples/ と変更記録だけ。SKILL.md を直したら比べて promoted にする')
     if report['outcome'] == 'promoted':

@@ -444,7 +444,8 @@ def draft_case(tmp_path, ledger, monkeypatch):
     monkeypatch.setattr(D.td, '_read_contents_raw', lambda _: [item])
     for case in D.CASES:
         import re
-        text = (ROOT / V.SKILL / 'references' / (case + '.md')).read_text()
+        base = ROOT / V.SKILL / 'references'
+        text = ''.join(p.read_text() for p in (base / (case + '.md'), base / 'suya-checklist.md') if p.exists())
         for ref in re.findall(r'(?<= )[a-z0-9_-]+/[^ |\n]+\.(?:md|json|txt|jpg|mp4|png)(?= )', text):
             target = tmp_path / ref
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -469,12 +470,19 @@ def test_case_sheets_open_only_the_right_examples(draft_case):
 def test_draft_must_match_the_current_edit_and_examples(draft_case, monkeypatch, gate):
     D, item = draft_case
     monkeypatch.setattr(G, 'start_sweep', lambda _: None)
+    monkeypatch.setattr(D, 'automatic', lambda case, seq=None, docs=None: {
+        k: ['0:32.0 から曲が途切れる'] if k == 'music' and seq else [] for k in kata_keys()})
     plan = D.start('asset', 'work', 'suya-youtube', 'editor')
+    assert plan['violations'] == {'music': ['0:32.0 から曲が途切れる']}
+    assert not any(k.startswith('thumb-') for k in plan['checks'])
     rows = {k: dict(clips=['v1'], refs=v['refs'], observed=k + 'の完成画面は元資料と同じ範囲')
-            for k, v in plan['checks'].items()}
+            for k, v in plan['checks'].items() if v['refs'] != ['自動']}
     report = dict(checks=rows, sequence=plan['sequence'], revision=plan['revision'])
     def check():
         D.verify('asset', 'work', report)
+    with pytest.raises(ValueError, match='途切れる'):
+        check()
+    rows['music'] = dict(skip='題の無音を本人が指定した回')
     cap = rows.pop('caption')
     with pytest.raises(ValueError, match='過不足'):
         check()
@@ -497,6 +505,58 @@ def test_draft_must_match_the_current_edit_and_examples(draft_case, monkeypatch,
     assert _run(monkeypatch, path, room='editor', last='初稿です') == ''
     with D.sources.database() as db:
         assert D.state('asset','work',db)['delivered']
+
+
+def kata_keys():
+    from app.services import suya_kata as K
+    return [*K.check({}), *K.check_thumbnails([])]
+
+
+def test_thumbnail_is_checked_on_its_own_before_the_first_handoff(draft_case, monkeypatch):
+    D, video = draft_case
+    word = lambda t: dict(id='t1', type='text', text=t)
+    def thumb(ident, text):
+        return dict(id=ident, title=ident, format='thumbnail', video_id='work',
+                    timeline=dict(thumbnail=dict(background='#000', parts=[word(text)])))
+    a, b = thumb('a', 'スヤさんのAI'), thumb('b', '全部AI')
+    monkeypatch.setattr(D.td, '_read_contents_raw', lambda _: [video, a, b])
+    assert 'サムネ' in D.thumbnail_gate('asset', a)
+    plan = D.start('asset', 'a', 'suya-youtube', 'editor')
+    assert plan['checks'] and all(k.startswith('thumb-') for k in plan['checks'])
+    assert plan['violations'] == {'thumb-name': ['スヤさんのAI']}
+    rows = {k: dict(clips=['t1'], refs=v['refs'], observed=k + 'を縮めた絵で見比べた結果')
+            for k, v in plan['checks'].items() if v['refs'] != ['自動']}
+    def check():
+        D.verify('asset', 'a', dict(checks=rows, sequence=plan['sequence'], revision=plan['revision']))
+    with pytest.raises(ValueError, match='スヤさん'):
+        check()
+    a['timeline']['thumbnail']['parts'] = [word('AI社員12体')]
+    plan = D.start('asset', 'a', 'suya-youtube', 'editor')
+    check()
+    a['timeline']['thumbnail']['parts'] = [word('AI社員は12体')]
+    assert '点検後' in D.thumbnail_gate('asset', a)
+    a['timeline']['thumbnail']['parts'] = [word('AI社員12体')]
+    assert D.thumbnail_gate('asset', a) == ''
+    a['timeline']['thumbnail']['parts'] = [word('見せた後の直し')]
+    assert D.thumbnail_gate('asset', a) == ''
+
+
+def test_kata_builds_what_its_own_check_accepts():
+    from app.services import suya_kata as K
+    names = [*K.AID.values(), *(v[0] for v in K.SE.values()), *(v[0] for v in K.BGM.values()), 'cam', 'cam2']
+    k = K.Kata({n: dict(metadata=dict(duration=9999)) for n in names}, lambda path, name: 'cam2')
+    k.media(0, 0, 32, 'cam', 'ダイジェスト'); k.bgm('open', 0, 32); k.title(32, '一', '二', '三', 'cam', 0)
+    k.media(0, 35, 400, 'cam', '本編'); k.bgm('main', 34.8, 410); k.topics([(35, '話題')], 400)
+    k.talk(36, 38, 'S', '答えは{y:これ}'); k.question(38, 40, 'q.png', '何？'); k.talk(40, 42, 'M', 'なるほど')
+    for t in (60, 120, 180):
+        k.small(t, t + 10, 'small.png')
+    seq = k.sequence({}, k.ending(400, 'band.png'))
+    assert not {n: v for n, v in K.check(seq).items() if v}
+    talk = next(c for t in seq['tracks'] for c in t['clips'] if c.get('text') == '答えはこれ')
+    talk['timeline_end'] = 39; talk['style']['color'] = '#00ff00'
+    seq['tracks'][0]['clips'][0]['timeline_end'] = 30
+    bad = K.check(seq)
+    assert bad['caption-overlap'] and bad['caption-color'] and bad['lanes']
 
 
 def test_repeat_requires_prior_and_words_count_once_per_issue(draft_case):

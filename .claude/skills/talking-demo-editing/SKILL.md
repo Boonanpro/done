@@ -13,7 +13,7 @@ description: "Edit videos where a speaker (the owner, a client, or voiced charac
 
 [初稿の点検](first-draft.md) の brief で、案件の点検表から外にある型と実例も開き、各行を今回の場面に割り当てる。
 
-- 案件の決まり（その案件の色・書体・効果音・寄り方・BGM などの好み）: 中村さんは [references/nakamura-line-gift.md](references/nakamura-line-gift.md)、スヤさんの YouTube は [references/suya-youtube.md](references/suya-youtube.md)、ポルノアンチは [references/pornanti-line-gift.md](references/pornanti-line-gift.md)、新アタックの紹介映像は [references/new-attack-video.md](references/new-attack-video.md)。今作っている案件の物だけ読む。新しい案件なら references/<案件>.md を作る。開発室の「指示文」で直された版は `python scripts/prompts.py show skill/talking-demo-editing/references/<案件名>` で読む。
+- 案件の決まり（その案件の色・書体・効果音・寄り方・BGM などの好み）: 中村さんは [references/nakamura-line-gift.md](references/nakamura-line-gift.md)、スヤさんの YouTube は [references/suya-youtube.md](references/suya-youtube.md)（初稿の点検表は [references/suya-checklist.md](references/suya-checklist.md)、組み始めはひな形 `app/services/suya_kata.py`）、ポルノアンチは [references/pornanti-line-gift.md](references/pornanti-line-gift.md)、新アタックの紹介映像は [references/new-attack-video.md](references/new-attack-video.md)。今作っている案件の物だけ読む。新しい案件なら references/<案件>.md を作る。開発室の「指示文」で直された版は `python scripts/prompts.py show skill/talking-demo-editing/references/<案件名>` で読む。
 - 場面の実例集 [examples/INDEX.md](examples/INDEX.md)。働きの見出しと各組の1行を読み、使う組の絵（examples/img/<id>.jpg）は場面を作る時に開いて見る。
 - YouTube に出す動画なら [../talk-script/youtube-growth.md](../talk-script/youtube-growth.md) の3〜4（冒頭と視聴維持）。
 - 初稿の前に、同じ案件の前作でみきさんが直した場面と採用した版を [指示と手直しの読み方](learning.md#作品ごとの指示と手直し) で照合する。今回の指摘を受けた時も、同じ場所で対象の作品を読む。
