@@ -563,8 +563,7 @@ class Stage:
 
     def back(self):
         """One picture of a gallery is up large (call_open.open_picture)."""
-        item = self.opened
-        return bool(self.gallery and item and '#' in item['id'] and item['version'] == self.scene_version)
+        return self.gallery is not None
 
     def write(self, active=True):
         try:
@@ -729,7 +728,7 @@ class Stage:
                  (scene.get('doc') or {}).get('id') or '', (scene.get('media') or {}).get('id') or '', scene.get('frame') or '', scene.get('cue'))
                 == (self.program, self.html, self.image, (self.card or {}).get('proposal_id') or '', (self.doc or {}).get('id') or '', (self.media or {}).get('id') or '', self.frame, self.cue))
 
-    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None, direct=None):
+    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None, direct=None, gallery=None):
         """A new version for the screen: a caption alone, or a new scene (exactly one of program / html / image / card /
         doc / media). A card, document or picture with the same id as the one on the stage is a revision of that scene
         (one record, newest text)."""
@@ -737,6 +736,9 @@ class Stage:
         self.caption = caption
         self.at = datetime.now(timezone.utc).isoformat()
         if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
+            # Publish the return target with the enlarged picture, before write(). A new scene
+            # replaces both, while a caption change or the call map keeps the target.
+            self.gallery = gallery
             self.direct = direct
             self.scene_version = self.version   # which scene is up (call_open.shown_id): a caption alone changes none
             if getattr(self.dialogue,'standalone_call',False):
