@@ -95,7 +95,7 @@ def serve(r):
         elif path.endswith('/open'):
             b = req.post_data_json; data = {'accepted': run(call_open.press(stage, 'local', b['rev'], b['id']))}
         else:
-            time.sleep(.05); data = stage.state()
+            time.sleep(.05); data = voice_stage.read_state(stage.room_id)
     r.fulfill(json=data)
 
 

@@ -97,12 +97,38 @@ async def test_two_equal_things_are_listed_and_a_press_or_number_opens_one(call)
 @pytest.mark.asyncio
 async def test_thumbnails_large_one_by_number_and_back(call):
     await says(call, 'サムネ見せて', choice('show'), {('thumbs', '12体'): .9})
-    assert call.stage.direct['gallery'] and not call.stage.state()['back']
+    assert call.stage.direct['gallery'] and not voice_stage.read_state('phone')['back']
     call.dialogue.add('user', '2番大きくして')
     assert '案2' in await call_direct.dispatch(call, '2番大きくして')
-    assert 'content_id=t2' in call.stage.frame and call.stage.state()['back']
+    assert 'content_id=t2' in call.stage.frame and voice_stage.read_state('phone')['back']
     assert await call_open.press(call.stage, 'owner', '', '')
-    assert call.stage.direct['gallery'] and not call.stage.state()['back']
+    assert call.stage.direct['gallery'] and not voice_stage.read_state('phone')['back']
+
+
+@pytest.mark.asyncio
+async def test_chat_pictures_can_return_from_each_enlargement(call):
+    pictures = [dict(path=f'/api/v1/files/{i}.jpg', label='', video=False) for i in (1, 2)]
+    row = dict(id='pictures:two', title='追加の候補', kind='pictures', room='phone', at='2026-12-26', pictures=pictures)
+    stage = call.stage
+    assert (await call_open.open_row(stage, 'owner', 'live', row))['shown']
+    for picture in reversed(pictures):
+        view = voice_stage.read_state('phone')['direct']
+        assert [r['path'] for r in view['rows']] == [p['path'] for p in pictures]
+        assert await call_open.press(stage, 'owner', view['rev'], picture['path'])
+        # The screen reads the file written when the scene changed, not the later in-memory state.
+        state = voice_stage.read_state('phone')
+        assert state['frame'] == picture['path'] and state['back']
+        stage._apply('新しい見出し')
+        assert voice_stage.read_state('phone')['back']
+        assert await call_open.press(stage, 'owner', '', '')
+        assert not voice_stage.read_state('phone')['back']
+        assert not await call_open.press(stage, 'owner', '', '')
+    assert voice_stage.read_state('phone')['direct']['gallery']
+    assert call_open.shown_id(stage) == row['id']
+    assert await call_open.press(stage, 'owner', stage.direct['rev'], pictures[0]['path'])
+    await call_open.open_row(stage, 'owner', 'live', SCRIPT)
+    assert not await call_open.press(stage, 'owner', '', '')
+    assert voice_stage.read_state('phone')['frame'] == SCRIPT['path']
 
 
 @pytest.mark.asyncio

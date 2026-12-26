@@ -148,8 +148,7 @@ def open_picture(stage, choice):
     view = stage.direct
     number = next((i for i, r in enumerate(view['rows'], 1) if r['id'] == choice['id']), 0)
     title = f"{view['title']}・{number}番 {choice['label']}".strip()
-    stage.gallery = view
-    stage._apply(title[:60], frame=choice['path'])
+    stage._apply(title[:60], frame=choice['path'], gallery=view)
     if item: stage.opened = {**item, 'id': item['id'] + '#' + choice['id'], 'version': stage.scene_version}
     stage.dialogue.shown = (note(item['row']) if item else '') + f'\nいま大きく出しているのは{number}番「{choice["label"]}」'
     return title
