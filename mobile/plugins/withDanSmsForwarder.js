@@ -207,7 +207,9 @@ class DanSmsForwarderReceiver : BroadcastReceiver() {
     val body = messages.joinToString("") { it.displayMessageBody ?: "" }
     // Forward numeric codes AND one-time links (Instagram password reset,
     // magic sign-in links). The server decides which links are auth links.
-    val hasCode = Regex("""\\b\\d{4,8}\\b""").containsMatchIn(body)
+    // Not \\b: Japanese letters count as word characters, so a code written as
+    // 「確認コードは536974です」 had no boundary and the SMS was dropped here (2026-12-26).
+    val hasCode = Regex("""(?<!\\d)\\d{4,8}(?!\\d)""").containsMatchIn(body)
     val hasLink = Regex("""https?://\\S+""", RegexOption.IGNORE_CASE).containsMatchIn(body)
     // With "allSms" on, every SMS goes (the server puts the ones without a code into Dan's inbox).
     if (!hasCode && !hasLink && !prefs.getBoolean("allSms", false)) return

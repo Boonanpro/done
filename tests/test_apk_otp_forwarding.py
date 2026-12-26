@@ -110,3 +110,33 @@ async def test_browser_blocks_login_link_without_target_redirect():
     assert result["success"] is False
     assert "open_target" in result["error"]
     page.go_back.assert_awaited_once()
+
+
+def _phone_code_pattern() -> str:
+    """The pattern the phone app really uses, read from the plugin that writes the Kotlin source."""
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).parent.parent / "mobile/plugins/withDanSmsForwarder.js").read_text(encoding="utf-8")
+    return re.search(r'val hasCode = Regex\("""(.+?)"""\)', src).group(1).replace("\\\\", "\\")
+
+
+@pytest.mark.parametrize("body,code", [
+    ("YouTube の確認コードは536974です", "536974"),
+    ("536974がYouTubeの確認コードです", "536974"),
+    ("G-536974 が Google の確認コードです。", "536974"),
+    ("Your YouTube verification code is 536974", "536974"),
+])
+def test_google_codes_leave_the_phone_and_are_read(body, code):
+    import re
+
+    from app.services.otp_service import OTPService
+
+    assert re.search(_phone_code_pattern(), body)
+    assert OTPService._extract_otp_from_text(OTPService.__new__(OTPService), body) == code
+
+
+def test_long_numbers_do_not_leave_the_phone():
+    import re
+
+    assert not re.search(_phone_code_pattern(), "お問い合わせは05053704545まで")
