@@ -134,9 +134,8 @@ with sync_playwright() as pw:
 
     def timeline(p):
         editor = p.frame_locator(f"[data-direct=video] iframe[src*='{stage.direct['id']}']")
-        if a.phone:
-            editor.locator('video').first.wait_for(timeout=9000); editor.get_by_text('0:05', exact=True).first.wait_for(timeout=9000); return
-        editor.locator('[data-clip-id]').first.wait_for(timeout=9000)
+        # the phone draws its lanes on one canvas, so there is no element per clip
+        editor.locator('[aria-label^="タイムライン（"]' if a.phone else '[data-clip-id]').first.wait_for(timeout=9000)
         next(f for f in p.frames if 'content_id=' + stage.direct['id'] in f.url).wait_for_function(FRAME, timeout=9000)
 
     def pictures(p):
