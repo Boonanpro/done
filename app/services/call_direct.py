@@ -654,6 +654,11 @@ async def dispatch(router, words):
                 return "選択が変わりました。もう一度番号を指定してください。"
             snapshot["at"] = moment[2]
         context = norm(" ".join(t["text"] for t in router.dialogue.history[-10:-1] if t["role"] == "user"))
+        from app.services import call_open as opener
+        steps = opener.back_words(stage, words)
+        if steps:
+            title = await opener.go_back(stage, router.user_id, (router.dialogue,), steps) if steps > 0 else ""
+            return f"「{title}」に戻した。" if title else "戻れる前の画面はない。" if steps < 0 else "前の画面を開き直せなかった。"
         if old and old.get("gallery"):
             from app.services import call_open
             choice = call_open.picked(old, words)
@@ -667,11 +672,6 @@ async def dispatch(router, words):
                 row = stage.offered[choice["id"]]
                 return (await call_open.open_row(stage, router.user_id, router.session_id, row, (router.dialogue,)))["message"]
             snapshot = None
-        elif getattr(stage, "gallery", None) and stage.frame and re.fullmatch(
-                r"(?:全部|一覧|ほかの?|他の?|さっきの一覧|元)(?:の?(?:案|サムネ|画像))?(?:も|に|を)?(?:見せて|出して|戻して|戻って)", norm(words).rstrip("。?!、")):
-            from app.services import call_open
-            if call_open.back_to_gallery(stage):
-                return "一覧に戻した。"
         try:
             v = await asyncio.to_thread(operate, router.room_id, snapshot, words, context, not getattr(router, "found", None))
         except Changed as exc:

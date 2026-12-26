@@ -127,8 +127,88 @@ async def test_chat_pictures_can_return_from_each_enlargement(call):
     assert call_open.shown_id(stage) == row['id']
     assert await call_open.press(stage, 'owner', stage.direct['rev'], pictures[0]['path'])
     await call_open.open_row(stage, 'owner', 'live', SCRIPT)
-    assert not await call_open.press(stage, 'owner', '', '')
     assert voice_stage.read_state('phone')['frame'] == SCRIPT['path']
+    assert await call_open.press(stage, 'owner', '', '')
+    assert voice_stage.read_state('phone')['frame'] == pictures[0]['path'] and voice_stage.read_state('phone')['back']['list']
+
+
+async def through(call):
+    """A list, a video, a script and another video, one after the other."""
+    for words, target in (('サムネ見せて', ('thumbs', '12体')), ('5本目の動画出して', ('video', '12体')), ('AI社員の台本出して', ('script', '台本')), ('4本目の動画出して', ('video', '中華'))):
+        await says(call, words, choice('show'), {target: .9})
+
+
+@pytest.mark.asyncio
+async def test_every_screen_can_be_left_for_the_one_before_by_press_or_words(call):
+    await through(call)
+    stage = call.stage
+    assert stage.direct['id'] == 'four' and not voice_stage.read_state('phone')['back']['list']
+    back = voice_stage.read_state('phone')['back']
+    assert await call_open.press(stage, 'owner', back['rev'], '')
+    assert stage.frame == SCRIPT['path'] and not stage.direct
+    assert not await call_open.press(stage, 'owner', back['rev'], '')   # the same button pressed twice
+    assert '戻した' in await call_direct.dispatch(call, '前の画面に戻して')
+    assert stage.direct['id'] == 'five' and call.dialogue.focus_room == 'editor-five' and 'five' in call.dialogue.shown
+    assert await call_direct.dispatch(call, '元に戻して') is None   # over a timeline this may be about an edit
+    assert '戻した' in await call_direct.dispatch(call, 'あ、一つ前の画面に戻ってもらっていい？')
+    assert stage.direct['gallery'] and call_open.shown_id(stage) == THUMBS['id']
+    assert not voice_stage.read_state('phone')['back']
+    assert '前の画面はない' in await call_direct.dispatch(call, '前の画面に戻して')
+    assert '案2' in await call_direct.dispatch(call, '2番大きくして')   # the list that came back still works
+
+
+@pytest.mark.asyncio
+async def test_back_to_the_kind_he_names(call):
+    await through(call)
+    assert '戻した' in await call_direct.dispatch(call, 'さっきのサムネに戻して')
+    assert call.stage.direct['gallery'] and not call.stage.past
+    await says(call, 'AI社員の台本出して', choice('show'), {('script', '台本'): .9})
+    assert call_open.back_words(call.stage, 'さっきの動画に戻して') == 0
+
+
+@pytest.mark.asyncio
+async def test_the_playhead_and_new_edits_are_there_on_return_and_an_unsaved_change_is_not(call):
+    await says(call, '5本目の動画出して', choice('show'), {('video', '12体'): .9})
+    call.stage.direct.update(at=3.5, selected='shot', pending={'message': 'x'})
+    await says(call, 'AI社員の台本出して', choice('show'), {('script', '台本'): .9})
+    assert '戻した' in await call_direct.dispatch(call, 'さっきのやつに戻して')
+    view = call.stage.direct
+    assert (view['at'], view['selected']) == (3.5, 'shot') and 'pending' not in view and not view['visible']
+
+
+@pytest.mark.asyncio
+async def test_a_message_draft_returns_in_its_present_state(call, monkeypatch):
+    row = dict(id='p', status='pending', body='本文', title='', action_details={})
+    call.stage._put_card(row)
+    await says(call, 'AI社員の台本出して', choice('show'), {('script', '台本'): .9})
+    monkeypatch.setattr(voice_stage, '_message_service', lambda: SimpleNamespace(get=lambda pid, user: dict(row, status='sent')))
+    assert await call_open.press(call.stage, 'owner', '', '')
+    assert call.stage.card['status'] == 'sent' and not call.stage.past
+
+
+@pytest.mark.asyncio
+async def test_the_map_closes_first_and_a_word_card_is_no_place_to_return_to(call):
+    from app.services import call_flow
+    await says(call, 'サムネ見せて', choice('show'), {('thumbs', '12体'): .9})
+    call.stage._apply('値段', cue={'label': '値段', 'value': '5ドル', 'detail': ''})
+    await says(call, 'AI社員の台本出して', choice('show'), {('script', '台本'): .9})
+    assert call_flow.set_open(call.stage, True, call.stage.version)
+    assert '戻した' in await call_direct.dispatch(call, '前の画面に戻して')
+    assert not call.stage.direct and call.stage.frame == SCRIPT['path']
+    assert '戻した' in await call_direct.dispatch(call, '前の画面に戻して')
+    assert call.stage.direct['gallery']
+
+
+@pytest.mark.asyncio
+async def test_a_picture_finished_meanwhile_is_there_on_return(call, monkeypatch):
+    from app.services import voice_stage_media
+    monkeypatch.setattr(voice_stage_media, 'make', AsyncMock(return_value=('/api/v1/files/a.png', 9, 0)))
+    media = dict(id='pic', prompt='絵', status='generating', image='', previous='')
+    call.stage._put_media(media)
+    await says(call, 'AI社員の台本出して', choice('show'), {('script', '台本'): .9})
+    await call.stage._make_picture(media, '絵', None, None)
+    assert await call_open.press(call.stage, 'owner', '', '')
+    assert call.stage.media['status'] == 'done' and call.stage.media['image']
 
 
 @pytest.mark.asyncio

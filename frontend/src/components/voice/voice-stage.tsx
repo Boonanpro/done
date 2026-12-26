@@ -56,7 +56,7 @@ export type StageCue = { label: string; value: string; detail: string; choices?:
 
 export type StageState = {
   direct?: import('./call-direct').Direct;
-  back?: boolean;   // one picture of a list is up large
+  back?: import('./call-direct').Back | null;   // the screen shown before this one
   results?: {path: string; label: string}[]; view_id?: string; version: number; caption: string; program: string; html?: string; image?: string; page_url?: string; frame?: string; card?: StageCard | null;
   cue?: StageCue | null; doc?: StageDoc | null; media?: StageMedia | null; command?: StageCommand | null;
   at: string | null; active: boolean; scenes?: number; session_id?: string;
@@ -269,7 +269,6 @@ export function VoiceStage({ roomId, active, className = '', onShown, session: e
   const pageFill = fill && (page || scene?.kind === 'cue');
   const content = !shown || (expectedSession && !drawable) ? null : (
     <div ref={viewportRef} className={`flex flex-col gap-2 ${pageFill ? 'min-h-0 flex-1' : ''} ${className}`} data-voice-stage={state?.version} data-stage-scene-key={key}>
-      {expectedSession && state?.back && <CallBack room={roomId} session={expectedSession} />}
       {state?.caption && !pageFill && !expectedSession ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground" data-stage-caption>
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
@@ -334,6 +333,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, session: e
     <CallMapButton room={roomId} session={expectedSession} version={state.version}
       opened={!!flow} compact={!flow && direct?.kind === 'video'} />
     <div data-call-editor={!flow && direct?.kind === 'video' ? '' : undefined} className={flow ? 'hidden' : 'contents'} inert={!!flow}>
+      {state.back && !flow && <CallBack room={roomId} session={expectedSession} back={state.back} />}
       {direct ? <CallDirect key={direct.kind === 'video' ? direct.id : direct.rev}
         view={direct} room={roomId} session={expectedSession} covered={!!flow} /> : content}
     </div>

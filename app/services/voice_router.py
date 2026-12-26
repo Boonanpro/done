@@ -762,7 +762,7 @@ class Router:
         route, sure = chosen(answers, 'route')
         target, right = chosen(answers, 'target')
         row = short.get(target)
-        if not row or route not in ('show', 'editor') or sure < .8 or right < .75 or DECLINED.search(text): return
+        if not row or route not in ('show', 'editor') or sure < .8 or right < .75 or DECLINED.search(text) or '戻' in text: return   # 「さっきの…に戻して」: call_open.go_back
         if (self.early or {}).get('id') == row['id'] and (self.early or {}).get('words', '')[:6] == text[:6]: return
         self.early = {'id': row['id'], 'words': text}
         from app.services import call_open
