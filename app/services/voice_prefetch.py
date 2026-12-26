@@ -32,11 +32,12 @@ Switch: DAN_VOICE_PREFETCH=0. Logged as metadata only (counts and times, no word
 """
 import asyncio
 import json
-import os
+import re
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+TO_SEE = re.compile(r'出し|出て|見せ|見たい|みせ|開い|開け|映し|表示|画面|エディタ|タイムライン|サムネ|台本|動画|案')
 MIN_CHARS = 6          # 「えーと」「あのさ」 are not judged
 STEP_CHARS = 3         # judge again once the words grew by this much
 RESEARCH_CHARS = 4     # a turn known to be a search is searched again once its words grew by this much
@@ -77,6 +78,14 @@ def is_ending(text):
             if text.startswith(word, i):
                 reach[i + len(word)] = True
     return reach[-1]
+
+
+def starts_early():
+    """Searches and reads begun before he finishes. Counted on 2026-12-26 over the calls since October: 13,606 judgements,
+    223 started, 3 used, none since 12/1. While Jev routes the call it judges only the route and what to show."""
+    from app.services import voice_router
+    from app.services.web_search import _env
+    return (_env('DAN_VOICE_PREFETCH_START') or '0').strip() == '1' or not voice_router.enabled()
 
 
 def enabled():
@@ -263,7 +272,8 @@ class Prefetch:
         if editor is not None:   # the same place the delegation's route is chosen with (voice_router.route)
             state['call_place'] = await asyncio.to_thread(editor.place)
         opener, short = getattr(self.dialogue, 'opener', None), {}
-        if 'route' in asked and opener is not None:
+        if 'route' in asked and not starts_early(): asked.pop('read')
+        if 'route' in asked and opener is not None and TO_SEE.search(text):
             # What he wants to see, asked in the same call: it is on the screen while he is still speaking (12/26)
             short = opener.candidates(text, most=16)
             if short:
@@ -377,7 +387,9 @@ class Prefetch:
             # This only enables reasoning on the settled, latest words. Tools still
             # decide authorization and share the native/fallback admission gate.
             dialogue.intake.work_hint = True
-        if kind == 'search' and not self.closed and untouched and self.latest(dialogue.turns)[0] is turn:
+        if not starts_early():
+            pass   # Jev's answer opens the screen (open_early) and is taken by the finished request (route_answer)
+        elif kind == 'search' and not self.closed and untouched and self.latest(dialogue.turns)[0] is turn:
             self.search_turn = turn
             self.start(text, turn)
         elif kind in ('read', 'work') and current and self.room_id:

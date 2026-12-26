@@ -42,7 +42,7 @@ async def main():
             route, p = vr.decide(got['answers'], [])
             route, row, sure, many = vr.settle(got['answers'], short, case['say'], route)
             shows = route in ('show', 'editor')
-            opened = row['id'] if shows and row and sure >= vr.CONFIDENT else 'offer' if shows and len(many) > 1 else 'none'
+            opened = row['id'] if shows and row and sure >= vr.CONFIDENT else 'offer' if shows and many else 'none'
             early = shows and row and p >= .8 and sure >= .75
             ok = any(opened.startswith(w) for w in case['open'].split('|')) or (opened == 'offer' and case.get('offer'))
             wrong += not ok

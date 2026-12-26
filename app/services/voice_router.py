@@ -215,6 +215,10 @@ def settle(answers, short, words, route):
         if top >= .7 or (fits and MADE_BEFORE.search(words)): route = 'show'
     if route in ('show', 'editor') and fits: return route, short[key], max(top, CONFIDENT), []
     maybe = [short[k] for p, k in near if p >= .08][:6] if nothing < .65 else []
+    if not maybe and ASKS_TO_SEE.search(words) and top >= .15 and (route in ('show', 'editor', 'other') or MADE_BEFORE.search(words)):
+        route, maybe = 'show', [short[k] for p, k in near if p >= .05][:6]   # what is near is listed, not looked for over minutes
+    elif maybe and route == 'other' and ASKS_TO_SEE.search(words) and top >= .15: route = 'show'
+    elif maybe and route in TO_CHAT_DAN and ASKS_TO_SEE.search(words) and MADE_BEFORE.search(words) and top >= .15: route = 'show'
     return route, (short[key] if top >= CONFIDENT else None), top, maybe
 
 
@@ -605,7 +609,7 @@ class Router:
             if route in ('show', 'editor') and self.found:
                 if row and sure >= CONFIDENT:
                     return await window.open_target(row, delegation_id, created)
-                if len(window.maybe) > 1:
+                if window.maybe:
                     return await window.offer(window.maybe, delegation_id, created)
             elif route in TO_CHAT_DAN and row and sure >= .85 and not getattr(self.stage, 'card', None):
                 await window.open_target(row)   # he asks for work on it: he sees it, and the work runs in its room

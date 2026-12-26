@@ -128,8 +128,8 @@ async def test_another_matter_goes_back_to_the_calls_own_room(call, monkeypatch)
 
 
 def test_nothing_fits_shows_nothing():
-    answers = {'target': {'choice': 'none', 'probabilities': {'none': .8, 'video1': .15}}}
-    assert voice_router.settle(answers, {'video1': VIDEO}, 'こすもすさんの動画出して', 'show') == ('show', None, .15, [])
+    answers = {'target': {'choice': 'none', 'probabilities': {'none': .85, 'video1': .1}}}
+    assert voice_router.settle(answers, {'video1': VIDEO}, 'こすもすさんの動画出して', 'show') == ('show', None, .1, [])
 
 
 def test_making_new_ones_is_still_work():
@@ -151,3 +151,10 @@ async def test_without_the_list_the_editor_choice_stays(call, monkeypatch):
     try: await call.find_all()
     except OSError: pass
     assert 'editor' in voice_router.route_options(call.dialogue)
+
+
+def test_the_call_reads_only_the_work_it_opens():
+    from app.api.production_asset_routes import one_work
+    works = [dict(id='v'), dict(id='t', video_id='v'), dict(id='other'), dict(id='x', video_id='other')]
+    assert [c['id'] for c in one_work(works, 'v')] == [c['id'] for c in one_work(works, 't')] == ['v', 't']
+    assert one_work(works, 'gone') == works

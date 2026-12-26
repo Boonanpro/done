@@ -70,10 +70,10 @@ def _read(user_id):
             clips = any(t.get('clips') for t in ((td._content_sequence(c) or {}).get('tracks') or []))
             if clips:
                 out.append({'id': 'video:' + c['id'], 'kind': 'video', 'title': title, 'room': room, 'content': c['id'], 'at': at})
-            mine = sorted(thumbs.get(c['id'], []), key=lambda t: str(t.get('updated_at') or ''), reverse=True)
+            mine = sorted(thumbs.get(c['id'], []), key=lambda t: (t.get('pattern_order', 99), str(t.get('created_at') or '')))   # as the editor lists them
             if mine:
                 out.append({'id': 'thumbs:' + c['id'], 'kind': 'thumbs', 'title': title, 'room': room, 'content': c['id'],
-                            'at': max(at, str(mine[0].get('updated_at') or '')),
+                            'at': max([at] + [str(t.get('updated_at') or '') for t in mine]),
                             'pictures': [{'id': t['id'], 'label': str(t.get('title') or 'サムネ'), 'updated': str(t.get('updated_at') or '')} for t in mine[:12]]})
     for p in projects:
         script = (p.get('metadata') or {}).get('script') if isinstance(p.get('metadata'), dict) else None
@@ -175,7 +175,21 @@ async def warm(user_id):
         try: await name_rows(user_id, found)
         except Exception as exc:  # noqa: BLE001
             logger.info('call names not made: %s', type(exc).__name__)
+    try: await asyncio.to_thread(draw_covers, found)
+    except Exception as exc:  # noqa: BLE001
+        logger.info('thumbnails not drawn ahead: %s', type(exc).__name__)
     return found
+
+
+def draw_covers(found, works=6):
+    """The newest works' thumbnails, one at a time: one changed since its last picture takes about a second to draw, and
+    six of them were 7 seconds of empty frames when he asked to see them."""
+    from app.services import thumbnail_doc
+    for row in [r for r in found if r['kind'] == 'thumbs'][:works]:
+        for picture in row['pictures']:
+            try: thumbnail_doc.cover(row['room'], picture['id'])
+            except Exception as exc:  # noqa: BLE001
+                logger.info('thumbnail not drawn ahead: %s', type(exc).__name__)
 
 
 async def name_rows(user_id, found):
