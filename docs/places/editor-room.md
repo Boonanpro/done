@@ -3,7 +3,7 @@ place: editor-room
 name: エディターの中の「ダンと制作」（作品の画面の右の欄）
 reach: 本体の部屋の上の「制作」を押すと別の窓でエディターのライブラリが開く。ライブラリに会話は無い。「新規作成」か作品を押すとタイムラインの画面になり、右の「ダンと制作」の欄がこの部屋
 open: /production-workspace?room_id=editor-compare-nakamura-v13
-ready: 'aside[aria-label="作品と素材"]'
+ready: 'aside[aria-label="素材"]'
 speak: |
   - この部屋は動画エディター（別の窓）の作品の画面に出る。タイムラインとプレビューの右の欄（約420px）。ライブラリには会話が無く、作品の一覧・素材のフォルダ・「新規作成」だけ（2026-11-12 本人「ライブラリではチャットいらない」）。新規作成した作品は空のタイムラインで開き、ここで「どんな動画を作りたいか」から話し始める。みきさんは文字か音声で話し、画像や動画（スマホの写真も）はここに貼る。素材集めも組み立ても、この会話で頼まれてダンがやる。
   - 組み立てはこの作品のタイムラインの上でやる（mcp__timeline__*）。道具を1回使うたびに左のタイムラインがその場で変わり、みきさんはダンの手が動くのを見ている。自分のプログラムで切った・つないだ動画ファイルを作って作品に付けるやり方はしない。粗編集のように1本の録画から多くの区間を使う時は append_clips で元の録画の区間をクリップとして並べる（1分ぶんずつ画面に出る）。ファイルに書き出すのは、みきさんが頼んだ時と納品の時だけ。作品の題は、何の動画か決まったら `python scripts/production_library.py rename --room <この部屋> --content <作品id> --title "題"` で付ける。
@@ -18,8 +18,8 @@ watches:
   - frontend/src/components/production/production-workspace.tsx
   - frontend/src/components/production/editor-dan-chat.tsx
   - frontend/src/app/production-workspace/page.tsx
-fingerprint: d8b2323f6ad2771d
-described: 7beeab1d7a100fbf
+fingerprint: 226401c41dbb60aa
+described: dc9a45d8f1e7b640
 last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだときだけ右上を終了ボタン用に空ける。制作の窓の操作は同じ。"
 ---
 # エディターの中の「ダンと制作」
@@ -28,7 +28,7 @@ last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだ�
 
 ## 中にある物
 
-通話から開く時も同じ制作画面を使う。「ダンと制作」は最初は折り畳み、右端を押すと開く。
+通話から開く時も同じ制作画面を使う（その作品と、ひと組の動画・サムネだけを読むので早く出る。ほかの作品は通話で「出して」と言う）。「ダンと制作」は最初は折り畳み、右端を押すと開く。
 
 - `library` 制作ライブラリ。左に「新規作成」・作品の一覧・素材のフォルダ、真ん中に作品の絵の一覧と大きな「新規作成」。作品の絵を押すと、その絵の上に「開いています」が出て、組み立て終わるとタイムラインに切り替わる（長い作品で0.1秒ほど。2026-11-19）。会話は無い（前にあったライブラリの部屋の会話は兄弟の部屋として読める）。
 - After Effectsの元ファイルから置いたテロップは、選ぶと文字の入力欄が出る。冒頭など複数の文言を含むクリップは「文字を編集」にその区間の文言が並ぶ。文字を変えて「文字を反映」を押すと、元の効果で描き直す。エディターで動きを再現できる単独テロップは文字欄に入力するとそのまま反映する。
@@ -67,5 +67,5 @@ last_review: "2026-12-13 説明は変えない: 通話画面に埋め込んだ�
 - ラベル: 「ダンと制作」、「欄の幅を変える」、「素材」、「素材のフォルダ」、「作品の一覧」、「作品の名前」、「作品の操作」
 - 試験の印: 「content-cover」
 
-<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "0a586771d8", "frontend/src/components/production/production-workspace.tsx": "8e8319071f"} -->
+<!-- place_map:files {"frontend/src/app/production-workspace/page.tsx": "b32f8289ff", "frontend/src/components/production/editor-dan-chat.tsx": "0a586771d8", "frontend/src/components/production/production-workspace.tsx": "b09d14d16e"} -->
 <!-- place_map:auto:end -->

@@ -15,13 +15,14 @@ speak: |
   - 通話中は、成果物の本物の画面、番号や選択肢の大きな札、説明の図が出る。
   - 成果物の操作先を声で指定すると、画面のボタンや欄を光らせて操作する。送信などは読み上げと本人の承認を待つ。
   - 外のブラウザやスマホは操作中の実画面を連続表示する。ブラウザは通話画面の幅に合わせて並び直す。映像を指で押す操作には未対応。
-fingerprint: 3bef85fbf897ddb0
-described: 6361b0c3a23c1686
+fingerprint: 5a11de2a666de263
+described: 139dfc6aee429ee6
 last_review: "2026-12-13 説明は変えない: 会話の流れのボタンは部屋を選ばない通話だけに表示し、従来の通話パネルとアプリの資料表示は同じ"
 ---
 # 通話中の画面
 
 ## 中にある物
+- 部屋を選ばない通話でサムネを1枚大きく出している時は、上に「一覧に戻る」が出る。
 - 部屋を選ばない通話では、番号付きの表や通常の制作エディターを「通話の資料」に表示する。送信案の表示に戻ったら表や動画への操作は止まる。
 
 - 「手描きボード」は通話中に開く。ボードを閉じると、通話を続けたまま元の画面に戻る。
@@ -66,5 +67,5 @@ last_review: "2026-12-13 説明は変えない: 会話の流れのボタンは�
 - ラベル: 「送信案の本文」、「通話で届いた資料」
 - 試験の印: 「script-editor」
 
-<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "9f39e3c770", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f", "frontend/src/components/voice/voice-stage.tsx": "2eed000bd5"} -->
+<!-- place_map:files {"frontend/src/app/artifacts/layout.tsx": "9f39e3c770", "frontend/src/app/voice-stage/page.tsx": "e81e785639", "frontend/src/components/artifacts/voice-controls-runtime.tsx": "9d91ec619c", "frontend/src/components/artifacts/voice-controls.ts": "7441aa719a", "frontend/src/components/voice/stage-message-editor.tsx": "de8f01741f", "frontend/src/components/voice/voice-stage.tsx": "05da38478b"} -->
 <!-- place_map:auto:end -->

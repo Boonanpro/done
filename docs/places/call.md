@@ -15,8 +15,9 @@ speak: |
   - 通話前と終了後は黒い画面の中央に「ダンに電話する」だけがある。通話中は右上に「会話の流れ」と「通話を終了」が並ぶ。動画編集中はどちらもアイコンだけになる。
   - 「会話の流れ」を押すか、声で頼むと今の通話の指示文の地図が開く。もう一度押すと元の画面に戻る。「最新の発言を追う」から以前の発言を選べる。箱を押すとその発言で止まり、「そこどうなってんの」で説明を聞ける。「1本道と比べる」で過去の比較、「構成図全体」でほかの指示文も開ける。
   - 動画は画面の上端から下端まで制作エディターで開き、右上の赤い受話器で通話を終了できる。クリックしたクリップや再生位置を声で指定できる。表は行番号で選ぶ。
-fingerprint: 80cba13f50993acd
-described: f9113191e34df561
+  - どの部屋の動画・サムネ・台本・成果物・チャットの絵も「〜出して」で画面に出る。サムネは番号つきで並び、「2番大きくして」か押すと1枚が大きく開く。「一覧に戻る」で並びに戻る。近い物が複数ある時は「どれを出しますか」に並び、番号か押して選ぶ。
+fingerprint: 38d49382e3315d28
+described: c3a70383a7b34f2f
 last_review: "2026-12-12 説明は変えない: 声で移動した時、指定した秒に合わせる"
 ---
 # 通話画面
@@ -24,6 +25,7 @@ last_review: "2026-12-12 説明は変えない: 声で移動した時、指定�
 
 ## 中にある物
 - 「会話の流れ」は赤い受話器の左の緑のボタン。発言と判断をその場で追える。地図を閉じると編集中の作品や表の選択に戻る。別の資料が届くと地図から切り替わる。
+- サムネの一覧と「どれを出しますか」の一覧。押すのも番号を言うのも同じ動き。話している途中で開くこともある。
 - 「通話の資料」は今の通話で見せる物が来た時に使う。表、送信案、動画エディターなどを表示する。過去の仕事一覧や完了の札は出さない。
 
 ## 行き方（みきさんから見て）
@@ -49,5 +51,5 @@ last_review: "2026-12-12 説明は変えない: 声で移動した時、指定�
 - 見張るファイル: `frontend/src/app/call/call.module.css`, `frontend/src/app/call/page.tsx`, `frontend/src/components/prompts/call-map.tsx`, `frontend/src/components/video-review/use-call-editor.ts`, `frontend/src/components/voice/call-direct.tsx`, `frontend/src/components/voice/voice-session.tsx`
 - ラベル: 「ダンとの通話」、「表示する発言」、「指示文の地図」、「会話の流れ」、「音声モードを閉じる」、「通話の資料」
 
-<!-- place_map:files {"frontend/src/app/call/call.module.css": "fbd5539ce4", "frontend/src/app/call/page.tsx": "8b4750d130", "frontend/src/components/prompts/call-map.tsx": "7e442d7d43", "frontend/src/components/video-review/use-call-editor.ts": "8522739ded", "frontend/src/components/voice/call-direct.tsx": "e97286618a", "frontend/src/components/voice/voice-session.tsx": "9381df0baf"} -->
+<!-- place_map:files {"frontend/src/app/call/call.module.css": "fbd5539ce4", "frontend/src/app/call/page.tsx": "8b4750d130", "frontend/src/components/prompts/call-map.tsx": "7e442d7d43", "frontend/src/components/video-review/use-call-editor.ts": "8522739ded", "frontend/src/components/voice/call-direct.tsx": "bbea2b359a", "frontend/src/components/voice/voice-session.tsx": "9707af6871"} -->
 <!-- place_map:auto:end -->
