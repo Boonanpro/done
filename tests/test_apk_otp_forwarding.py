@@ -100,6 +100,10 @@ async def test_browser_blocks_login_link_without_target_redirect():
     _browser_auth_state["login_url"] = None
     page = AsyncMock()
     page.url = "https://example.com/login"
+    # This case tests a main-tab login, not a sign-in popup.
+    page.window_info.return_value = {"popup": False}
+    page.guarded_click.return_value = {"success": True, "dispatched": True}
+    page.evaluate.return_value = False
     page.get_tab_count.side_effect = [{"count": 1}, {"count": 1}]
     with (
         patch("app.tools.browser.get_executor_page", return_value=page),
