@@ -133,6 +133,8 @@ class Dialogue:
         # /live/backend/focus), each of his turns keeps it ('room'), and work he asks for goes there (voice_router.work_room).
         self.focus_room = ''
         self.focus_title = ''
+        self.shown = ''           # what the call's screen shows, for the work he asks for (call_open.note)
+        self.opener = None        # voice_router.Router: opens what he names while he is still saying it
         self.owner_screen = None  # voice_owner_screen.Screen: the screen he shows in the call, looked at only when needed
         self.screen_seen = ''     # the pictures the router fetched for the request being worked on, as files for its work
         self.looking = None       # Jev said this request needs his screen (True/False); None outside a routed request

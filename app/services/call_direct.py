@@ -51,10 +51,11 @@ def focus(stage, body):
             return {"accepted": False}
         if body.get("editor_rev") != view["editor_rev"]:
             view.update(visible=False, index=body["index"])
-            content, seq = tl.live_sequence(stage.room_id, view["id"])
+            home = view.get("room") or stage.room_id
+            content, seq = tl.live_sequence(home, view["id"])
             if not seq or rev_of(seq) != body.get("editor_rev"):
                 return {"accepted": False}
-            view = video(stage.room_id, content)
+            view = video(home, content)
     key = body.get("selected", "")
     if key and not any(r["id"] == key for r in view["rows"]):
         if view["kind"] == "video":
@@ -106,6 +107,7 @@ def video(room, content):
     return {
         "kind": "video",
         "id": content["id"],
+        "room": room,   # the work may live in another room than the call (call_open)
         "title": content["title"],
         "rows": rows,
         "editor_rev": rev_of(seq),
@@ -436,9 +438,11 @@ def editor_view(room, old, words, context, content_id=""):
                 "rows": [{"id": c["id"], "label": c["title"]} for c in works]}
 
 
-def operate(room, old, words, context):
+def operate(room, old, words, context, named=True):
+    """named=False: which video or timeline is meant is decided over every room (call_catalog), not here by this room's titles."""
     # The request can span transcript boundaries and include filler or a trailing question.
     if editor_request(words, context):
+        if not named: return
         return editor_view(room, old, words, context)
     text = (
         re.sub(r"^(?:(?:えっと|じゃあ|あの|ダン|ちょっと)[、 ]*)+", "", norm(words))
@@ -497,7 +501,7 @@ def operate(room, old, words, context):
             ]
             view["filter"] = "日時確定・連絡日の記録なし"
         return view
-    if re.search(r"動画|\d+本目|作品", text) and re.search(
+    if named and re.search(r"動画|\d+本目|作品", text) and re.search(
         r"見せて$|様子(?:は|どう)?$|進捗(?:は|どう)?$|どうなった$|出して$|開いて$|どんな感じ$", text
     ):
         works = videos(room)
@@ -558,7 +562,7 @@ def operate(room, old, words, context):
     if view["kind"] == "table" and any(s["title"] == view["title"] for s in sources):
         return change_table(view, next(s for s in sources if s["title"] == view["title"]), text)
     if view["kind"] == "video":
-        return change_video(view, room, text)
+        return change_video(view, view.get("room") or room, text)
 
 
 def owner_context(history):
@@ -650,8 +654,26 @@ async def dispatch(router, words):
                 return "選択が変わりました。もう一度番号を指定してください。"
             snapshot["at"] = moment[2]
         context = norm(" ".join(t["text"] for t in router.dialogue.history[-10:-1] if t["role"] == "user"))
+        if old and old.get("gallery"):
+            from app.services import call_open
+            choice = call_open.picked(old, words)
+            if choice:
+                return f"「{call_open.open_picture(stage, choice)}」を大きく出した。"
+            if snapshot: snapshot = None
+        elif old and old.get("offer"):
+            from app.services import call_open
+            choice = call_open.picked(old, words)
+            if choice:
+                row = stage.offered[choice["id"]]
+                return (await call_open.open_row(stage, router.user_id, router.session_id, row, (router.dialogue,)))["message"]
+            snapshot = None
+        elif getattr(stage, "gallery", None) and stage.frame and re.fullmatch(
+                r"(?:全部|一覧|ほかの?|他の?|さっきの一覧|元)(?:の?(?:案|サムネ|画像))?(?:も|に|を)?(?:見せて|出して|戻して|戻って)", norm(words).rstrip("。?!、")):
+            from app.services import call_open
+            if call_open.back_to_gallery(stage):
+                return "一覧に戻した。"
         try:
-            v = await asyncio.to_thread(operate, router.room_id, snapshot, words, context)
+            v = await asyncio.to_thread(operate, router.room_id, snapshot, words, context, not getattr(router, "found", None))
         except Changed as exc:
             return str(exc)
         except Exception as exc:  # noqa: BLE001 - never retry a possibly committed edit

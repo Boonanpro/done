@@ -262,6 +262,16 @@ class Prefetch:
         editor = getattr(self.dialogue, 'editor', None) if self.dialogue is not None else None
         if editor is not None:   # the same place the delegation's route is chosen with (voice_router.route)
             state['call_place'] = await asyncio.to_thread(editor.place)
+        opener, short = getattr(self.dialogue, 'opener', None), {}
+        if 'route' in asked and opener is not None:
+            # What he wants to see, asked in the same call: it is on the screen while he is still speaking (12/26)
+            short = opener.candidates(text, most=16)
+            if short:
+                from app.services import call_catalog
+                asked['target'] = {'type': 'choice', 'criteria': {**call_catalog.options(short), 'none': '上のどれでもない・分からない'},
+                                   'instructions': voice_router.prompt_store.text('call/show-target')}
+                if len(json.dumps([state, asked], ensure_ascii=False).encode()) > voice_router.JEV_BYTES:
+                    asked.pop('target'); short = {}
         if 'route' in asked:
             threshold = float(voice_router.prompt_store.text('call/router-threshold'))
             model = voice_router.prompt_store.text('call/router-model').strip()
@@ -270,6 +280,9 @@ class Prefetch:
             got['route_criteria'] = asked['route']['criteria']
             got['route_question'] = asked['route']['instructions']
             got['look_question'] = asked['look']
+            if short and got.get('available'):
+                task = asyncio.ensure_future(opener.open_early(got['answers'], short, text))
+                opener.tasks.add(task); task.add_done_callback(opener.tasks.discard)
             if turn >= 0:
                 answers = got.get('answers') or {}
                 choice, probability = voice_router.chosen(answers, 'route')

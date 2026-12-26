@@ -610,6 +610,9 @@ async def receive_focus(body: LiveFocus, request: Request):
     dialogue = state.get('dialogue')
     if dialogue is None:
         return {'accepted': False}
+    if getattr(dialogue, 'shown', '') and body.room_id == state.get('room_id'):
+        # The call screen tells its own room again whenever the window comes back; what he had opened there still holds.
+        return {'accepted': True, 'changed': False}
     title = ''
     try:
         from app.services.project_service import ProjectService
