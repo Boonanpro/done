@@ -147,6 +147,18 @@ def is_stray_reaction(text: Optional[str], last_sender_type: Optional[str]) -> b
 KEEP_MARK = "REPLY_UNCHANGED"
 
 
+class _Interim(str):
+    """道具を使う前に書いた途中の文（「〜を確かめます」）。返事としては終わっていない。"""
+
+
+def mark_interim(parts: Optional[List[str]]) -> None:
+    """道具が使われた時に呼ぶ。直前の文は返事の終わりではなく途中の文だったと印を付ける。
+    12/26、関所に3回止められた間の「確認を走らせます」が、印で戻す「最後の返事」に選ばれ、質問への答えの代わりに
+    本人へ届いた。どのモデルの経路も、道具の呼び出しでこれを通す。"""
+    if parts and not is_marker_only(parts[-1]):
+        parts[-1] = _Interim(parts[-1])
+
+
 def _inner(text: Optional[str]) -> str:
     t = (text or "").strip()
     m = _WRAP.match(t)
@@ -168,7 +180,9 @@ def resolve_reply(text: Optional[str], parts: Optional[List[str]]) -> str:
     それ以外はそのまま。どのモデルの経路も、保存と画面への result の手前でこれを通す。"""
     if not is_keep_reply(text):
         return text or ""
-    for part in reversed(parts or []):
+    # 返事として書き終えた文を先に探す。1つも無い時だけ、道具の前に書いた途中の文から選ぶ
+    written = list(reversed(parts or []))
+    for part in [p for p in written if not isinstance(p, _Interim)] + [p for p in written if isinstance(p, _Interim)]:
         if part and part.strip() and not is_marker_only(part):
             # 印が前の文の末尾に続けて書かれた時（同じ文の塊）も、印の行は落とす
             return re.sub(r"\n*\s*`*\*?" + KEEP_MARK + r"\*?`*\s*$", "", part).rstrip() or part

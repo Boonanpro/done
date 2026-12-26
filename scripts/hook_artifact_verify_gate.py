@@ -75,9 +75,10 @@ REL_RE = re.compile(r"(?:^|[\s'\"=(:])((?:frontend|mobile|app|docs|scripts)/[^\s
 CD_RE = re.compile(r"(?:^|[;&|]\s*|\n\s*)cd\s+(?:/d\s+)?['\"]?([^\s'\";&|]+)")
 ART_RE = re.compile(r"^frontend/src/app/artifacts/([\w-]+)(/.*)?$", re.I)
 NOT_SCREEN_TAIL = re.compile(r"^/(?:_server/.*|MAP\.md|PRODUCT\.md|[^/]*\.gen\.json)$", re.I)
+# 変数の $RM は消す命令の rm ではない（12/26 読んだだけの成果物を書き換えと数えて止め、本人への答えが消えた）
 WRITE_MARK = re.compile(
     r"(?<![<>0-9&])>{1,2}(?![>&=])|\bwrite_text\b|\bwrite_bytes\b|\.write\(|open\([^)]*['\"][wa]b?\+?['\"]|\bsed\s+-i\b|"
-    r"\b(?:cp|mv|rm|rsync|tee|touch|install)\s|\bcopy(?:file|tree|2)?\(|\bshutil\.|\bSet-Content\b|\bAdd-Content\b|"
+    r"(?<!\$)\b(?:cp|mv|rm|rsync|tee|touch|install)\s|\bcopy(?:file|tree|2)?\(|\bshutil\.|\bSet-Content\b|\bAdd-Content\b|"
     r"\bOut-File\b|\bCopy-Item\b|\bMove-Item\b|\bRemove-Item\b|\bNew-Item\b|writeFileSync|\bunlink\(|\brename\(|"
     r"\bos\.replace\(|apply_patch|\*\*\* (?:Add|Update|Delete) File:|(?:write|edit)_file\s*\(", re.I)
 SEEN_RE = re.compile(r"\[artifact_seen\] slug=([\w*-]+) result=(OK|NG|UNCHECKED)")

@@ -621,6 +621,7 @@ def run_codex_process(
             return
         if tid:
             emitted_tool_ids.add(tid)
+        cr._mark_interim(final_text_parts)
         try:
             from app.services.chat_artifact_registration import add_written_path, written_paths_from_tool
             for written in written_paths_from_tool(ev.get("name", ""), ev.get("input", {})):

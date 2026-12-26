@@ -714,6 +714,15 @@ def _resolve_reply(text: str, parts: Optional[list]) -> str:
         return text
 
 
+def _mark_interim(parts: Optional[list]) -> None:
+    """道具の前に書いた文を、返事ではなく途中の文と印を付ける（app/agent/reply_text.py）。"""
+    try:
+        from app.agent.reply_text import mark_interim
+        mark_interim(parts)
+    except Exception as exc:  # noqa: BLE001
+        _cli_debug(f"[REPLY] mark failed: {exc}")
+
+
 def _tidy_reply(text: str, blocks: Optional[list], user_text: Optional[str]) -> tuple:
     """保存の手前で、返事の頭に付いた途中の英語の独り言を外す（app/agent/reply_text.py）。失敗しても本文はそのまま。"""
     try:
@@ -3032,6 +3041,8 @@ def _run_cli_process(
                     else:
                         _task_active[0] = False
                 _cli_debug(f"  Event: type={ev['type']}, name={ev.get('name', '')}, text_len={len(ev.get('text', ''))}")
+                if ev["type"] == "tool_use":
+                    _mark_interim(final_text_parts)
                 silent_text = ev["type"] == "text" and _is_silent_text(ev.get("text"))
                 if ev["type"] == "text":
                     final_text_parts.append(ev["text"])
@@ -3600,6 +3611,7 @@ def _make_autonomous_sink(room_id: str, user_id: str, project_id: Optional[str],
                             if project_id:
                                 _save_execution_event_sync(room_id, "reasoning", project_id=project_id, run_id=state["run_id"], turn_id=state["turn_id"], content=txt.strip())
                     elif ev["type"] == "tool_use":
+                        _mark_interim(state["final_text_parts"])
                         from app.api.project_routes import _format_tool_label
                         tool_label = _format_tool_label(ev.get("name", ""), ev.get("input", {}))
                         state["turn_blocks"].append({"type": "tool", "name": ev.get("name", ""), "label": tool_label, "detail": _tool_detail(ev.get("input", {}))})
@@ -3945,6 +3957,7 @@ async def _process_via_streaming_session(
                             state["reasoning_steps_acc"].append(txt.strip())
                             state["reasoning_full_acc"].append(txt.strip())
                     elif ev["type"] == "tool_use":
+                        _mark_interim(state["final_text_parts"])
                         # A real tool call = genuine progress, not a text-only
                         # degeneration. Reset the text-repetition streak so a
                         # legitimate "narrate the same line → act → repeat" loop
