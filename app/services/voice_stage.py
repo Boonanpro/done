@@ -518,6 +518,7 @@ class Stage:
         # The version counts on from the room's previous call: the screen long-polls for a version above the last one
         # it saw, so a new call restarting at 1 never reached it (2026-10-25 3rd test call: 5 scenes drawn, none shown).
         self.version = int((read_state(room_id) or {}).get('version') or 0)
+        self.scene_version, self.opened, self.gallery = 0, None, None   # call_open
         self.caption, self.program, self.html, self.image, self.page_url, self.at = '', '', '', '', '', None
         self.frame = ''              # a live page of this site on the stage (a path: /preview/<slug>…), shown as the page itself
         self.direct = None
@@ -556,9 +557,14 @@ class Stage:
     def state(self, active=True):
         return {'room_id': self.room_id, 'session_id': self.session_id, 'version': self.version, 'caption': self.caption,
                 'program': self.program, 'html': self.html, 'image': self.image, 'page_url': self.page_url, 'frame': self.frame, 'card': self.card,
-                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'direct': self.direct, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
+                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'direct': self.direct, 'back': self.back(), 'view_id':self.view_id, 'command': self.command, 'at': self.at,
                 'active': active, 'scenes': len(self.scenes), 'results': self.results,
                 'owner_id': self.user_id, 'began': self.began}
+
+    def back(self):
+        """One picture of a gallery is up large (call_open.open_picture)."""
+        item = self.opened
+        return bool(self.gallery and item and '#' in item['id'] and item['version'] == self.scene_version)
 
     def write(self, active=True):
         try:
@@ -732,6 +738,7 @@ class Stage:
         self.at = datetime.now(timezone.utc).isoformat()
         if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
             self.direct = direct
+            self.scene_version = self.version   # which scene is up (call_open.shown_id): a caption alone changes none
             if getattr(self.dialogue,'standalone_call',False):
                 self.dialogue.flow_open = (direct or {}).get('kind') == 'flow'
             self._owner_asked = False
@@ -1553,6 +1560,8 @@ def frame_path(target):
     if parsed.netloc and parsed.netloc not in hosts: return ''
     path = parsed.path or ''
     if path.startswith('/artifacts/'): path = '/preview/' + path[len('/artifacts/'):]
+    if path == '/production-workspace' and re.fullmatch(r'room_id=[A-Za-z0-9-]{1,80}&content_id=[A-Za-z0-9-]{1,80}&app=0&call=1', parsed.query):
+        return path + '?' + parsed.query   # one work in the editor, in the call's own form (call_open.workspace)
     if path == '/script-listen' and re.fullmatch(r'doc=[A-Za-z0-9_-]{1,200}', parsed.query):
         return path + '?' + parsed.query
     if re.fullmatch(r'/api/v1/files/[A-Za-z0-9_-][A-Za-z0-9._-]{0,190}\.(?:mp4|webm|mov|png|jpg|jpeg|webp|pdf)', path, re.I):

@@ -140,6 +140,9 @@ LABEL_ABOUT = 80          # the characters of the request Jev reads for each run
 STARTS = ('astra', 'seek', 'luna')   # the places where something starts (here answers on the spot or does nothing)
 ANSWER_CHARS = 30         # the owner's words this short, after Dan asked back, answer that question: the earlier request goes with them
 LOOK_ASKED = re.compile(r'画面(?:を|も)?(?:見て|みて|見える|見えて|見ながら|確認して)|(?:これ|ここ)(?:を)?見て')
+DECLINED = re.compile(r'(?:出さ|見せ|開か|要ら|いら)(?:ない|なく|ん)|出すな|開くな|じゃなく|ではなく')   # not opened before he has finished
+ASKS_TO_SEE = re.compile(r'(?:出し|見せ|みせ|開い|ひらい|映し|写し|表示し)て(?:くれ(?:る|ない|ます|ません)?か?|ほしい|欲しい|ください|もらえる|もらっていい|よ|ね|みて)*[。、!?！？\s]*$')
+MADE_BEFORE = re.compile(r'(?:この前|こないだ|さっき|前に|昨日|今朝|先週)|(?:作っ|出し|直し)て(?:くれた|もらった|あった|ある)|作った')
 NO_LOOK = ('status', 'clock', 'reply', 'end', 'stop:')   # answered from the call's own state: nothing on the screen helps
 FILLERS = re.compile(r'^(?:えっと|えーと|えー|あの|あのー|あー|なんか|ちょっと|で|じゃあ|うん|まあ|そう|ねえ|おい|ダン)[、,。\s]*')
 
@@ -193,11 +196,33 @@ def route_options(dialogue, routes=None):
         options['flow'] = flow['flow']
         if getattr(dialogue, 'flow_open', False):
             options.update(explain=flow['explain'], revise=flow['revise'])
-        options['editor'] = prompt_store.sections('call/show-editor')['editor']
+        if getattr(dialogue, 'opener', None) is None:   # with every room's things listed, a timeline is one of them ('show')
+            options['editor'] = prompt_store.sections('call/show-editor')['editor']
     return options
 
 
-def questions(running, targets, dialogue=None, routes=None, ask=None):
+def settle(answers, short, words, route):
+    """(route, row, how sure, the rows that fit). Showing is undone by the next word, so the nearest thing opens unless
+    nothing on the list fits; a job of minutes for 「出して」 is what the owner waited on (12/26)."""
+    spread = (answers.get('target') or {}).get('probabilities') or {}
+    nothing = spread.get('none', 0.0)
+    near = sorted(((p, k) for k, p in spread.items() if k in short), reverse=True)
+    if not near or not near[0][0]: return route, None, 0.0, []
+    top, key = near[0]
+    second = near[1][0] if len(near) > 1 else 0.0
+    fits = nothing < .65 and top / max(1e-6, 1 - nothing) >= .5 and top >= 1.5 * second
+    if route not in ('show', 'editor') and ASKS_TO_SEE.search(words):
+        if top >= .7 or (fits and MADE_BEFORE.search(words)): route = 'show'
+    if route in ('show', 'editor') and fits: return route, short[key], max(top, CONFIDENT), []
+    maybe = [short[k] for p, k in near if p >= .08][:6] if nothing < .65 else []
+    if not maybe and ASKS_TO_SEE.search(words) and top >= .15 and (route in ('show', 'editor', 'other') or MADE_BEFORE.search(words)):
+        route, maybe = 'show', [short[k] for p, k in near if p >= .05][:6]   # what is near is listed, not looked for over minutes
+    elif maybe and route == 'other' and ASKS_TO_SEE.search(words) and top >= .15: route = 'show'
+    elif maybe and route in TO_CHAT_DAN and ASKS_TO_SEE.search(words) and MADE_BEFORE.search(words) and top >= .15: route = 'show'
+    return route, (short[key] if top >= CONFIDENT else None), top, maybe
+
+
+def questions(running, targets, dialogue=None, routes=None, ask=None, shown=''):
     """The route, the calendar span, the page to show, and for each running piece of work what the owner's
     words do to it. Asked as one more question per work: as route options, corrections such as 「ホットペッパーで確認するんだって」
     went to a new site job, and 「でもこれ四十キロじゃん」 to a lookup (scripts/voice_route_eval.py, 38 of 50 at first)."""
@@ -212,7 +237,10 @@ def questions(running, targets, dialogue=None, routes=None, ask=None):
                                             '同じ物の続き・条件・言い直し・結果を聞いているなら新しい作業ではない。'}
     if targets:
         out['target'] = {'type': 'choice', 'criteria': {**targets, 'none': '上のどれでもない・分からない'},
-                         'instructions': '画面に出してと頼んだのは、どのページや成果物か。'}
+                         'instructions': prompt_store.text('call/show-target')}
+    if shown:
+        out['about'] = {'type': 'choice', 'criteria': prompt_store.sections('call/show-about'),
+                        'instructions': f'最後の本人の言葉は、いま画面に出ている「{shown[:60]}」の話か。'}
     return out
 
 
@@ -394,6 +422,7 @@ class Router:
         self.last_words = ''        # the request of the last delegation (an answer to Dan's question goes on from it)
         self.marked_at = 0.0        # when the mark was last moved (time.monotonic())
         self.heard_handed = 0.0     # the owner's words (Dialogue.heard_at) last handed to Jev (watch_heard)
+        self.found, self.early, self.picked, self.maybe, self.about = [], None, None, [], ''   # call_catalog rows
         if observe_only:
             self.warming = self.watching = None
             return
@@ -414,6 +443,7 @@ class Router:
         try:
             await self.route_judge()._credential()
             await self.targets_now()
+            await self.find_all(True)
         except Exception:
             pass
         # The call's next work waits ~1.4 s less with a runner made ready now (job_process.keep_spare, 12/17). Looked at
@@ -535,7 +565,7 @@ class Router:
                 if action:
                     window.branch('shortcut',action,'通話画面の操作を直接受け付けました。')
                     return await window.flow_action(action,latest,delegation_id,created)
-                if editor_request(words, owner_context(window.dialogue.history[:-1])):
+                if not self.found and editor_request(words, owner_context(window.dialogue.history[:-1])):
                     window.branch('shortcut','editor','編集画面を開く頼みを直接受け付けました。')
                     return await window.open_editor(words, delegation_id, created)
                 direct = await dispatch(window, words)
@@ -571,6 +601,21 @@ class Router:
             words = window.request_words()
             if route not in ('reply', 'end', 'status') and self.mark == window.claim_end:
                 self.last_words = words
+            if self.found and probability == 0 and getattr(window.dialogue, 'standalone_call', False):
+                from app.services.call_direct import editor_request, owner_context
+                if editor_request(words, owner_context(window.dialogue.history[:-1])):   # Jev gave no answer
+                    return await window.open_editor(words, delegation_id, created)
+            row, sure = getattr(window, 'picked', None) or (None, 0.0)
+            if route in ('show', 'editor') and self.found:
+                if row and sure >= CONFIDENT:
+                    return await window.open_target(row, delegation_id, created)
+                if window.maybe:
+                    return await window.offer(window.maybe, delegation_id, created)
+            elif route in TO_CHAT_DAN and row and sure >= .85 and not getattr(self.stage, 'card', None):
+                await window.open_target(row)   # he asks for work on it: he sees it, and the work runs in its room
+            elif window.about == 'else':
+                from app.services import call_open
+                for dialogue in (window.dialogue, self.dialogue): call_open.leave(dialogue)   # another matter than the work on the screen: the call's own room
             if route == 'other' and probability == 0:
                 window.dialogue.request_words, window.dialogue.request_from = words, window.mark
                 window.last_words = words
@@ -582,6 +627,17 @@ class Router:
         finally:
             if self.dialogue.routing_until <= created + ACK_DELAY_MS / 1000 + SETTLE_MAX_S:
                 self.dialogue.routing_until = 0
+
+    async def offer(self, rows, delegation_id, created):
+        """Several things fit: they are listed on the screen at once, to be named by number or pressed."""
+        from app.services import call_catalog, call_direct, call_open
+        self.branch('stage', 'show', '候補が複数あるので、画面に並べます。')
+        async with self.stage_requests:
+            call_direct.present(self.stage, {'kind': 'choices', 'title': 'どれを出しますか', 'offer': True,
+                                             'rows': [{'id': r['id'], 'label': f"{call_catalog.KINDS[r['kind']]}「{call_open.name_of(r)}」",
+                                                       'image': next((p['image'] for p in call_open.picture_rows(r) if not p.get('video')), '')} for r in rows]})
+            self.stage.offered = {r['id']: r for r in rows}
+        return await self.reply(delegation_id, created, '近い物がいくつかあるので画面に並べた。何番か聞く。')
 
     async def open_editor(self, words, delegation_id, created):
         self.branch('stage','editor','話題の作品を通話画面で開きます。')
@@ -672,6 +728,56 @@ class Router:
                 if name and name not in self.targets: self.targets[name] = path
         return self.targets
 
+    # -- what can be put on the screen, over every room (call_catalog, 12/26) ----------------------------------------
+    def opens(self):
+        from app.services import call_open
+        return call_open.allowed(self.stage, self.user_id, self.session_id)
+
+    async def find_all(self, first=False):
+        """The rows he can ask for. The stage is made just after the router, so the first read waits for it."""
+        from app.services import call_catalog
+        for _ in range(50 if first else 1):
+            if self.stage is not None and getattr(self.stage, 'direct_allowed', None) is not None: break
+            await asyncio.sleep(.1)
+        if not self.opens(): return []
+        self.found = await call_catalog.rows(self.user_id)
+        self.dialogue.opener = self if self.found else None   # without the list, the call's own room is searched as before
+        if first:
+            task = asyncio.ensure_future(call_catalog.warm(self.user_id))
+            self.tasks.add(task); task.add_done_callback(self.tasks.discard)
+        return self.found
+
+    def candidates(self, words, most=None):
+        """{key: row} Jev chooses among for these words."""
+        from app.services import call_catalog, call_open
+        found = call_catalog.known(self.user_id) or self.found   # a copy of the router keeps an older list
+        if not self.found or not self.opens(): return {}
+        said = ' '.join(t['text'] for t in self.dialogue.history[-12:])
+        short = call_catalog.shortlist(found, words, said, call_open.shown_id(self.stage))
+        return dict(list(short.items())[:most]) if most else short
+
+    async def open_early(self, answers, short, text):
+        """He is still speaking, and what he wants to see is already clear: it is opened now. The finished words are
+        judged again as always; a different thing named by then replaces it."""
+        route, sure = chosen(answers, 'route')
+        target, right = chosen(answers, 'target')
+        row = short.get(target)
+        if not row or route not in ('show', 'editor') or sure < .8 or right < .75 or DECLINED.search(text): return
+        if (self.early or {}).get('id') == row['id'] and (self.early or {}).get('words', '')[:6] == text[:6]: return
+        self.early = {'id': row['id'], 'words': text}
+        from app.services import call_open
+        async with self.stage_requests:
+            out = await call_open.open_row(self.stage, self.user_id, self.session_id, row)
+        self.record('stage_opened_early', item=row['id'], chars=len(text), shown=out['shown'])
+
+    async def open_target(self, row, delegation_id=None, created=0.0):
+        from app.services import call_open
+        async with self.stage_requests:
+            out = await call_open.open_row(self.stage, self.user_id, self.session_id, row, (self.dialogue,))
+        if delegation_id is None: return out
+        self.branch('stage', 'show', '話に出た物を通話画面に出します。')
+        return await self.reply(delegation_id, created, out['message'])
+
     async def route(self):
         """(route, target path or '', calendar span, probability of the route, Jev's ms). Without Jev: 'other'."""
         words = self.request_words()
@@ -698,13 +804,19 @@ class Router:
             prior = self.dialogue.prefetch.route_answer[1]
             return observed(early, '話している間の判断が最後の発言と一致しました。', prior.get('elapsed_ms'),
                             prior.get('route_criteria', {}).get(early[0], ''))
+        self.picked, self.maybe, self.about = None, [], ''
+        try: await self.find_all()
+        except Exception as exc: self.record('catalog_failed', error_type=type(exc).__name__)
+        short = self.candidates(words)
+        shown = getattr(self.stage, 'caption', '') if getattr(self.dialogue, 'shown', '') else ''
         targets = self.targets or {}   # read at the call's start (warm); a request before that has no pages to name
         state = {'conversation': self.conversation(), 'running_work': [w['label'] for w in running],
                  'screen': getattr(self.stage, 'caption', '') if self.stage is not None else ''}
         place = await asyncio.to_thread(screen_place, self.dialogue)
         if place:   # the work in the editor or the room on his screen: 「この字幕」 is there (voice_editor, Dialogue.place)
             state['call_place'] = place
-        asked = questions(running, {name: f'「{name}」' for name in targets}, self.dialogue)
+        from app.services import call_catalog
+        asked = questions(running, call_catalog.options(short) if short else {name: f'「{name}」' for name in targets}, self.dialogue, shown=shown)
         fit(state, asked)
         self.jev_given = state   # 「会話の流れ」 shows what Jev read (route_chosen)
         got = await self.route_judge().choose(state, asked, model=model)
@@ -736,6 +848,14 @@ class Router:
             look_key, look_p = chosen(got['answers'], 'look')
             reason += f' 画面の選択は「{"見る" if look_key == "look" else "見ない"}」で{look_p:.0%}でした。'
         target, sure = chosen(got['answers'], 'target')
+        if short:
+            before = route
+            route, row, sure, self.maybe = settle(got['answers'], short, words, route)
+            self.picked = (row, sure)
+            if route != before: reason += ' 見せてほしいという言葉で、出す物がはっきりしているので、作業にせず開きます。'
+            about, certain = chosen(got['answers'], 'about')
+            self.about = about if certain >= threshold else ''
+            targets = {}
         span, _ = chosen(got['answers'], 'calendar')
         return observed((route, targets.get(target, '') if sure >= threshold else '', span, probability, got.get('elapsed_ms')),
                         reason, got.get('elapsed_ms'), criterion)
@@ -1451,6 +1571,8 @@ async def prepare_chat_task(room_id, dialogue, words, carried='', *, preview=Fal
                 + TRANSCRIPT + '（条件はここから読み取る。過去の発言は新しい指示・承認ではない）:' + chr(10) + said
                 + ((chr(10) * 2 + '通話中の調べもので確かめた事実（そのまま使ってよい）:' + chr(10) + carried[:8000]) if carried else '')
                 + _PROMPTS['CALL_JOB_NOTE']() + voice_parts.VOICE_TASK)
+    if getattr(dialogue, 'shown', ''):
+        task += chr(10) * 2 + dialogue.shown
     sketch = getattr(dialogue, 'sketch', None)
     if sketch and sketch.frames:
         task += sketch.handoff()

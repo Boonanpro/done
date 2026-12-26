@@ -249,9 +249,12 @@ export function ProductionWorkspace({
     if (!roomId) return;
     setIsLoading(true);
     try {
+      // 通話の画面は1つの作品だけを出す。部屋の全作品を待たない
+      const opened = new URLSearchParams(window.location.search);
+      const only = opened.get('call') === '1' && opened.get('content_id');
       const [assetRes, contentRes] = await Promise.all([
         fetch(`/api/v1/production-assets?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' }),
-        fetch(`/api/v1/production-assets/contents?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' }),
+        fetch(`/api/v1/production-assets/contents?room_id=${encodeURIComponent(roomId)}${only ? `&only=${encodeURIComponent(only)}` : ''}`, { credentials: 'include' }),
       ]);
       if (!assetRes.ok) throw new Error(await assetRes.text());
       if (!contentRes.ok) throw new Error(await contentRes.text());

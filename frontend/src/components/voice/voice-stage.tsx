@@ -1,6 +1,6 @@
 'use client';
 
-import { CallDirect, CallMapButton } from './call-direct';
+import { CallBack, CallDirect, CallMapButton } from './call-direct';
 
 /**
  * The stage of a call: the caption 「今の話: …」 and the scene the server draws while Dan talks (app/services/voice_stage.py).
@@ -56,6 +56,7 @@ export type StageCue = { label: string; value: string; detail: string; choices?:
 
 export type StageState = {
   direct?: import('./call-direct').Direct;
+  back?: boolean;   // one picture of a list is up large
   results?: {path: string; label: string}[]; view_id?: string; version: number; caption: string; program: string; html?: string; image?: string; page_url?: string; frame?: string; card?: StageCard | null;
   cue?: StageCue | null; doc?: StageDoc | null; media?: StageMedia | null; command?: StageCommand | null;
   at: string | null; active: boolean; scenes?: number; session_id?: string;
@@ -118,6 +119,7 @@ type Scene = {kind:'cue'; cue:StageCue} | { kind: 'program'; program: string } |
 export function stageFramePath(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const s = v.trim();
+  if (/^\/production-workspace\?room_id=[A-Za-z0-9_%.~-]{1,200}&content_id=[A-Za-z0-9_%.~-]{1,200}&app=0&call=1$/.test(s)) return s;
   if (/^\/script-listen\?doc=[A-Za-z0-9_-]{1,200}$/.test(s)) return s;
   if (/^\/api\/v1\/files\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,190}\.(mp4|webm|mov|png|jpg|jpeg|webp|pdf)$/i.test(s)) return s;
   return /^\/preview\/[A-Za-z0-9_-][^\s"'<>\\]{0,1800}$/.test(s) && !s.includes('..') && !s.includes('//') ? s : null;
@@ -267,6 +269,7 @@ export function VoiceStage({ roomId, active, className = '', onShown, session: e
   const pageFill = fill && (page || scene?.kind === 'cue');
   const content = !shown || (expectedSession && !drawable) ? null : (
     <div ref={viewportRef} className={`flex flex-col gap-2 ${pageFill ? 'min-h-0 flex-1' : ''} ${className}`} data-voice-stage={state?.version} data-stage-scene-key={key}>
+      {expectedSession && state?.back && <CallBack room={roomId} session={expectedSession} />}
       {state?.caption && !pageFill && !expectedSession ? (
         <div className="flex items-center gap-2 text-xs text-muted-foreground" data-stage-caption>
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />

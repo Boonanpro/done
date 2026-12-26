@@ -199,6 +199,58 @@
    "keys": ["speech", "editor", "tool", "backend"]
   },
   {
+   "id": "call/show-names",
+   "title": "動画や台本の呼び名（「スヤさんの5本目」など）を付ける",
+   "reader": "DeepSeek Flash",
+   "when": "通話を始めた時、作品か記録の索引が変わっていれば1回",
+   "source": "app/services/call_catalog.py",
+   "why": "12/26 みきさん「これ出してと言ってもすぐ出てこなかったり、エディターを出してと言っても出てこなかったり」。通話をかけた部屋の動画と成果物しか一覧に無かった。",
+   "kind": "text",
+   "place": "router",
+   "code_history": [
+    {
+     "date": "2026-12-26",
+     "what": "通話: どの部屋の動画・サムネ・台本・成果物・貼った絵でも、言えばすぐ画面に出す"
+    }
+   ]
+  },
+  {
+   "id": "call/show-target",
+   "title": "どの物の話かを、出せる物の一覧から選ぶ",
+   "reader": "Jev",
+   "when": "通話で本人が話している間と、話し終えた時",
+   "source": "app/services/voice_router.py",
+   "why": "12/26 みきさん「これ出してと言ってもすぐ出てこなかったり、エディターを出してと言っても出てこなかったり」。通話をかけた部屋の動画と成果物しか一覧に無かった。",
+   "kind": "text",
+   "place": "router",
+   "code_history": [
+    {
+     "date": "2026-12-26",
+     "what": "通話: どの部屋の動画・サムネ・台本・成果物・貼った絵でも、言えばすぐ画面に出す"
+    }
+   ]
+  },
+  {
+   "id": "call/show-about",
+   "title": "画面に出ている物の話か、別の話か",
+   "reader": "Jev",
+   "when": "通話画面に作品が出ている時に、本人が話し終えたら",
+   "source": "app/services/voice_router.py",
+   "why": "画面の作品を直す頼みはその作品の部屋で、関係の無い頼みは通話の部屋で進めるため。",
+   "kind": "sections",
+   "keys": [
+    "shown",
+    "else"
+   ],
+   "place": "router",
+   "code_history": [
+    {
+     "date": "2026-12-26",
+     "what": "通話: どの部屋の動画・サムネ・台本・成果物・貼った絵でも、言えばすぐ画面に出す"
+    }
+   ]
+  },
+  {
    "id": "call/router-routes",
    "title": "頼みの行き先の一覧（Jev の選択肢）",
    "place": "router",

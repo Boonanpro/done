@@ -7584,12 +7584,22 @@ async def import_chat_file(
     return asset
 
 
+def one_work(contents, content_id):
+    mine = next((c for c in contents if c.get('id') == content_id), None)
+    if mine is None: return contents
+    video = mine.get('video_id') or content_id
+    return [c for c in contents if c is mine or c.get('id') == video or c.get('video_id') == video]
+
+
 @router.get("/contents", response_model=list[ProductionContent])
 async def list_contents(
     room_id: str = Query(...),
+    only: str = Query('', max_length=200),
     current_user: TokenData = Depends(get_current_user),
 ):
     contents = _read_contents(room_id)
+    if only:   # 通話の画面: 開く作品と、ひと組の動画・サムネだけ（部屋の全作品は10MBを超えることがある。2026-12-26）
+        contents = one_work(contents, only)
     # 渡すタイムラインには版（_rev）を付けて控える。エディターは保存の時にどの版から直したかを言い、
     # 古い画面の保存でもダンの直しを消さない（app/services/timeline_revs.py）
     from app.services import timeline_revs
