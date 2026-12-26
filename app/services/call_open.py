@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import uuid
 from urllib.parse import quote
 
 from app.services import call_catalog, call_direct
@@ -148,26 +149,104 @@ def open_picture(stage, choice):
     view = stage.direct
     number = next((i for i, r in enumerate(view['rows'], 1) if r['id'] == choice['id']), 0)
     title = f"{view['title']}・{number}番 {choice['label']}".strip()
-    stage._apply(title[:60], frame=choice['path'], gallery=view)
+    stage._apply(title[:60], frame=choice['path'])
     if item: stage.opened = {**item, 'id': item['id'] + '#' + choice['id'], 'version': stage.scene_version}
     stage.dialogue.shown = (note(item['row']) if item else '') + f'\nいま大きく出しているのは{number}番「{choice["label"]}」'
     return title
 
 
-def back_to_gallery(stage):
-    view, item = getattr(stage, 'gallery', None), getattr(stage, 'opened', None)
-    if not view or not item: return False
-    call_direct.present(stage, view)
-    stage.opened = {**item, 'id': item['row']['id'], 'version': stage.scene_version}
-    stage.dialogue.shown = note(item['row'])
-    return True
+FILLER = re.compile(r'^(?:えっと|えーと|じゃあ|あの|あ|うん|ごめん|ちょっと|ダン|やっぱり?|で|もう(?:一回|1回|一度)|、| )+')
+ASK = r'(?:ください|くれる|くれない|もらえる|もらえますか|もらっていい|もらっていいですか|ほしい|欲しい|よ|ね|かな)*'
+GO = r'(?:に|へ|を|まで)?(?:もう(?:一回|1回|一度))?(?:戻って|戻して|戻る|戻りたい|戻れる|出して|見せて|開いて)' + ASK
+BEFORE = r'(?:(?:一つ|1つ|ひとつ)?前|さっき|直前|元)の'
+SCREEN = re.compile(BEFORE + r'(?:画面|ページ|一覧|資料)' + GO + r'|(?:全部|一覧)(?:に|へ)?戻(?:って|して)' + ASK)
+# Said over something he edits, these may mean an edit taken back.
+LOOSE = re.compile(BEFORE + r'(?:やつ|もの|物|方)?' + GO + r'|(?:元に)?戻(?:って|して)' + ASK
+                   + r'|(?:全部|一覧|(?:ほか|他)の?)(?:の?(?:案|サムネ|画像))?(?:も|に|を)?(?:見せて|出して|戻して|戻って)')
+NAMED = re.compile(r'(?:さっき|さっき見て(?:い)?た|さっき出して(?:い)?た|前に(?:見て|出して)(?:い)?た)の?(動画|エディター|タイムライン|サムネ|画像|台本|一覧|表|下書き|文面)(?:の一覧|の画面)?' + GO)
+
+
+def _is(scene, word):
+    kind = scene['key'][0]
+    row = ((scene['opened'] or {}).get('row') or {}).get('kind')
+    if word in ('動画', 'エディター', 'タイムライン'): return kind == 'video'
+    if word == 'サムネ': return row == 'thumbs'
+    if word == '画像': return row in ('thumbs', 'pictures') or kind in ('image', 'media')
+    if word == '台本': return row == 'script' or (scene['frame'] or '').startswith('/script-listen')
+    if word == '一覧': return kind == 'choices'
+    if word == '表': return kind == 'table'
+    return kind in ('card', 'doc')
+
+
+def back_words(stage, words):
+    """How many screens back these words ask for; 0 when they ask for something else; -1 when there is none to go to."""
+    text = FILLER.sub('', call_direct.norm(words).rstrip('。?!、 '))
+    named = NAMED.fullmatch(text)
+    if named:
+        return next((n for n, scene in enumerate(reversed(stage.past), 1) if _is(scene, named[1])), 0)
+    now = (stage.scene_key() or ('',))[0]
+    if SCREEN.fullmatch(text): return 1 if stage.past or (stage.direct or {}).get('kind') == 'flow' else -1 if '戻' in text else 0
+    if stage.past and now not in ('video', 'table', 'card', 'doc', 'media') and LOOSE.fullmatch(text): return 1
+    return 0
+
+
+async def go_back(stage, user_id, dialogues=(), steps=1):
+    """The title of the earlier scene now on the screen again, or ''. What may have changed since is read anew."""
+    from app.services import call_flow, voice_stage as vs
+    if (stage.direct or {}).get('kind') == 'flow':   # the map lies over the scene: it only closes
+        return stage.caption if call_flow.set_open(stage, False, stage.version) else ''
+    if not 1 <= steps <= len(stage.past): return ''
+    scene, version = stage.past[-steps], stage.scene_version
+    view, card = scene['direct'], scene['card']
+    try:
+        if view and view['kind'] == 'video':
+            content, seq = await asyncio.to_thread(tl.live_sequence, view['room'], view['id'])
+            if not seq: return ''
+            fresh = await asyncio.to_thread(call_direct.video, view['room'], content)
+            chosen = view.get('selected', '')
+            view = {**fresh, 'at': min(view.get('at', 0), fresh['duration']), 'selected': chosen if any(r['id'] == chosen for r in fresh['rows']) else ''}
+        elif card:
+            row = await asyncio.to_thread(vs._message_service().get, card['proposal_id'], user_id)
+            if not row: return ''
+    except Exception as exc:  # noqa: BLE001 - what is on the screen stays
+        stage.record('stage_back_failed', error_type=type(exc).__name__)
+        return ''
+    if stage.scene_version != version: return ''
+    del stage.past[-steps:]
+    if view:
+        # A change he had not yet saved is not carried over: he would say yes to something he no longer sees.
+        view = {k: v for k, v in view.items() if k not in ('pending', 'notice', 'seen')}
+        view.update(rev=uuid.uuid4().hex, visible=False, index=0, playing=False)
+        stage._apply(scene['caption'], direct=view, returning=True)
+        stage.offered = scene['offered']
+    elif card: stage._put_card(row, caption=scene['caption'], returning=True)
+    elif scene['doc']:
+        doc = stage._put_doc(scene['doc'], caption=scene['caption'], returning=True)
+        task = asyncio.ensure_future(stage._refresh_doc(doc['id'], doc['kind']))
+        stage._tasks.add(task); task.add_done_callback(stage._tasks.discard)
+    elif scene['media']: stage._put_media(scene['media'], caption=scene['caption'], returning=True)
+    else:
+        stage._apply(scene['caption'], returning=True, page_url=scene['page_url'],
+                     **{k: scene[k] or None for k in ('program', 'html', 'image', 'frame')})
+        if scene['image']: stage._external_source = scene['external']
+    item = scene['opened']
+    if item:
+        stage.opened = {**item, 'version': stage.scene_version}
+        await follow(stage, user_id, item['row'], dialogues)
+    for dialogue in (stage.dialogue, *dialogues):
+        if item: dialogue.shown = scene['shown'] or dialogue.shown
+        else: leave(dialogue)
+    stage.record('stage_returned', steps=steps, version=stage.version)
+    return scene['caption'] or '前の画面'
 
 
 async def press(stage, user_id, rev, choice_id):
-    """A press on the list or on one of its pictures: the same as naming its number. No id goes back to the list."""
+    """A press on the list or on one of its pictures: the same as naming its number. No id goes back one screen."""
     opener = getattr(stage.dialogue, 'opener', None)
     async with opener.stage_requests if opener else asyncio.Lock():
-        if not choice_id: return back_to_gallery(stage)
+        if not choice_id:
+            if rev and rev != str(stage.scene_version): return False   # a second press while the first was on its way
+            return bool(await go_back(stage, user_id))
         view = stage.direct or {}
         if view.get('rev') != rev: return False
         choice = next((r for r in view.get('rows') or [] if r['id'] == choice_id), None)

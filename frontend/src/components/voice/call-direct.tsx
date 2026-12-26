@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { Workflow, X } from 'lucide-react';
+import { ArrowLeft, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CallEditorCommand } from '../video-review/use-call-editor';
 import { stageHeaders } from './voice-stage';
@@ -221,7 +221,7 @@ export function CallDirect(props: Props) {
   return props.view.kind === 'video' ? <CallVideo {...props} /> : <CallList {...props} />;
 }
 
-/** The server opens what is pressed, exactly as when it is asked for by number; '' goes back to the list. */
+/** The server opens what is pressed, exactly as when it is asked for by number; '' goes back one screen. */
 async function openPressed(room: string, session: string, rev: string, id: string) {
   const response = await fetch('/api/v1/voicelog/live/backend/stage/' + encodeURIComponent(room) + '/open', {
     method: 'POST',
@@ -232,14 +232,24 @@ async function openPressed(room: string, session: string, rev: string, id: strin
   if (!response.ok || !(await response.json()).accepted) throw new Error('画面が変わりました。もう一度押してください。');
 }
 
-export function CallBack({ room, session }: { room: string; session: string }) {
+export type Back = { list: boolean; title: string; rev: string };
+
+export function CallBack({ room, session, back }: { room: string; session: string; back: Back }) {
   const [error, setError] = useState('');
-  return <div className="flex shrink-0 items-center gap-3">
-    <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-medium ring-1 ring-inset ring-current/30 hover:bg-muted"
-      onClick={() => { setError(''); openPressed(room, session, '', '').catch(() => setError('一覧に戻れませんでした。もう一度押してください。')); }}>
-      一覧に戻る
+  const [going, setGoing] = useState('');
+  const name = back.list ? '一覧に戻る' : '前の画面に戻る';
+  useEffect(() => { setError(''); setGoing(''); }, [back.rev]);
+  // The right end stays free: over the editor the call's own buttons are there.
+  return <div className="flex min-h-12 shrink-0 items-center gap-3 bg-black py-0.5 pl-2 pr-28 text-white">
+    <button type="button" disabled={going === back.rev} title={back.title}
+      className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium ring-1 ring-inset ring-white/30 hover:bg-white/10 disabled:opacity-60"
+      onClick={() => {
+        setError(''); setGoing(back.rev);
+        openPressed(room, session, back.rev, '').catch(() => { setGoing(''); setError('戻れませんでした。もう一度押してください。'); });
+      }}>
+      <ArrowLeft aria-hidden className="size-4" />{name}
     </button>
-    {error && <p role="alert" className="text-sm">{error}</p>}
+    {error ? <p role="alert" className="text-sm">{error}</p> : <span className="truncate text-sm text-white/60">{back.title}</span>}
   </div>;
 }
 

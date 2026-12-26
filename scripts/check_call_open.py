@@ -134,7 +134,8 @@ with sync_playwright() as pw:
 
     def timeline(p):
         editor = p.frame_locator(f"[data-direct=video] iframe[src*='{stage.direct['id']}']")
-        editor.locator('[data-clip-id]').first.wait_for(timeout=9000)
+        # the phone draws its lanes on one canvas, so there is no element per clip
+        editor.locator('[aria-label^="タイムライン（"]' if a.phone else '[data-clip-id]').first.wait_for(timeout=9000)
         next(f for f in p.frames if 'content_id=' + stage.direct['id'] in f.url).wait_for_function(FRAME, timeout=9000)
 
     def pictures(p):
@@ -156,5 +157,28 @@ with sync_playwright() as pw:
     page.get_by_role('button', name='一覧に戻る').click(); pictures(page); print('OK 一覧に戻る')
     ask('offer', 'スヤさんの4本目か5本目の動画出して', [('video', '12体'), ('video', '買ったのは')], lambda p: p.locator('[data-direct=offer] li').first.wait_for(timeout=9000))
     page.locator('[data-direct=offer] button').nth(0).click(); began = time.monotonic(); timeline(page); print(f'OK 押して開く {time.monotonic() - began:.2f}秒')
-    ask('script', 'AI社員の台本出して', [('script', 'AI社員')], lambda p: p.locator('iframe[data-call-script]').wait_for(timeout=9000))
+    script = lambda p: p.locator('iframe[data-call-script]').wait_for(timeout=9000)
+    ask('script', 'AI社員の台本出して', [('script', 'AI社員')], script)
+
+    # 前の画面へ: press, words, press; each lands on the screen shown before and the call goes on
+    def back(tag, seen, words=''):
+        button, leaving, began = page.locator('button', has_text='に戻る').first, stage.scene_version, time.monotonic()
+        try:
+            box = button.bounding_box(); wide = page.viewport_size
+            assert box['x'] >= 0 and box['y'] >= 0 and box['x'] + box['width'] <= wide['width'] and box['y'] + box['height'] <= wide['height'], box
+            if words:
+                d.add('user', words); router.mark = (len(d.history) - 1, 0); d.heard_at = began
+                run(router.answer('back-' + tag, began))
+            else: button.click()
+            seen(page)
+            assert stage.scene_version != leaving and page.get_by_role('button', name='通話を終了').is_visible()
+            print(f'OK 戻る {tag} 見えるまで {time.monotonic() - began:.2f}秒', flush=True)
+        except Exception as exc:
+            print(f'NG 戻る {tag} {type(exc).__name__} {str(exc)[:200]} {router.reply.await_args}', flush=True)
+        d.add('assistant', 'うん、戻したよ')
+        page.wait_for_timeout(600); page.screenshot(path=str(out / f'{a.tag}-back-{tag}.png'))
+    offered = lambda p: p.locator('[data-direct=offer] li').first.wait_for(timeout=9000)
+    back('timeline', timeline); back('offer', offered, '前の画面に戻して'); back('gallery', pictures); back('video2', timeline, 'さっきの動画に戻して')
+    back('video', timeline)
+    print('OK' if not page.locator('button', has_text='に戻る').count() else 'NG', '最初の画面では戻るが出ない')
     b.close()

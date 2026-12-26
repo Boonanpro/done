@@ -518,7 +518,8 @@ class Stage:
         # The version counts on from the room's previous call: the screen long-polls for a version above the last one
         # it saw, so a new call restarting at 1 never reached it (2026-10-25 3rd test call: 5 scenes drawn, none shown).
         self.version = int((read_state(room_id) or {}).get('version') or 0)
-        self.scene_version, self.opened, self.gallery = 0, None, None   # call_open
+        self.scene_version, self.opened, self.offered = 0, None, None   # call_open
+        self.past = []               # the scenes shown before this one, newest last (call_open.go_back)
         self.caption, self.program, self.html, self.image, self.page_url, self.at = '', '', '', '', '', None
         self.frame = ''              # a live page of this site on the stage (a path: /preview/<slug>…), shown as the page itself
         self.direct = None
@@ -528,6 +529,7 @@ class Stage:
         self._command_seq = 0
         self._screen_lock = asyncio.Lock()
         self._screen_pending = None
+        self._external_source = None
         self._doc_pages = {}         # doc id -> the site's own screen for it (voice_stage_docs.page)
         self.card = None             # a message draft on the stage (card_of), with the transcript's mark when it was last put there
         self._card_mark, self._card_refused = None, None
@@ -562,8 +564,30 @@ class Stage:
                 'owner_id': self.user_id, 'began': self.began}
 
     def back(self):
-        """One picture of a gallery is up large (call_open.open_picture)."""
-        return self.gallery is not None
+        """What 「前の画面に戻る」 leads to, or None. `rev` lets a second press of the same button be told from a new one."""
+        if not self.past: return None
+        last = self.past[-1]
+        return {'list': last['key'][0] == 'choices', 'title': last['caption'], 'rev': str(self.scene_version)}
+
+    def scene_key(self):
+        """What is on the screen, the same through its revisions; None for what is not worth returning to."""
+        view = self.direct
+        if view and view.get('kind') == 'flow': view = view.get('underlay')
+        if view:
+            if view['kind'] == 'choices': return 'choices', view.get('title'), tuple(r['id'] for r in view['rows'])
+            return view['kind'], view.get('room'), view.get('id') or view.get('title')
+        if self.image and self._external_source: return 'external', self._external_source
+        kind, body = self._current()
+        return None if kind == 'cue' or not body else (kind, body)
+
+    def scene_now(self):
+        """The scene as it can be put back."""
+        view = self.direct
+        if view and view.get('kind') == 'flow': view = view.get('underlay')
+        kept = self.opened if self.opened and self.opened['version'] == self.scene_version else None
+        return {'key': self.scene_key(), 'caption': self.caption, 'direct': view, 'opened': kept, 'offered': self.offered,
+                'shown': getattr(self.dialogue, 'shown', '') if kept else '', 'external': self._external_source,
+                **{k: getattr(self, k) for k in ('program', 'html', 'image', 'page_url', 'frame', 'card', 'doc', 'media')}}
 
     def write(self, active=True):
         try:
@@ -728,17 +752,17 @@ class Stage:
                  (scene.get('doc') or {}).get('id') or '', (scene.get('media') or {}).get('id') or '', scene.get('frame') or '', scene.get('cue'))
                 == (self.program, self.html, self.image, (self.card or {}).get('proposal_id') or '', (self.doc or {}).get('id') or '', (self.media or {}).get('id') or '', self.frame, self.cue))
 
-    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None, direct=None, gallery=None):
+    def _apply(self, caption, program=None, html=None, image=None, page_url='', card=None, doc=None, media=None, frame=None, cue=None, direct=None, returning=False):
         """A new version for the screen: a caption alone, or a new scene (exactly one of program / html / image / card /
         doc / media). A card, document or picture with the same id as the one on the stage is a revision of that scene
         (one record, newest text)."""
+        before = None if returning else self.scene_now()   # with its own caption
         self.version += 1
         self.caption = caption
         self.at = datetime.now(timezone.utc).isoformat()
         if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
-            # Publish the return target with the enlarged picture, before write(). A new scene
-            # replaces both, while a caption change or the call map keeps the target.
-            self.gallery = gallery
+            # The scene that leaves joins `past` before write(), so the way back is on the screen with the new scene.
+            external = self._external_source
             self.direct = direct
             self.scene_version = self.version   # which scene is up (call_open.shown_id): a caption alone changes none
             if getattr(self.dialogue,'standalone_call',False):
@@ -752,6 +776,10 @@ class Stage:
             self.program, self.html, self.image, self.page_url, self.frame = program or '', html or '', image or '', page_url or '', frame or ''
             self.card, self.doc, self.media = card or None, doc or None, media or None
             self.cue = cue
+            now = ('external', external) if image and external else self.scene_key()   # its source is set after this
+            if before and before['key'] and before['key'] != now:
+                self.past.append(before)
+                del self.past[:-MAX_SCENES]
             last = self.scenes[-1] if self.scenes else {}
             same = ((card and (last.get('card') or {}).get('proposal_id') == card.get('proposal_id'))
                     or (doc and (last.get('doc') or {}).get('id') == doc.get('id'))
@@ -1015,9 +1043,9 @@ class Stage:
         return None
 
     # -- a message on the stage: drafted, revised and sent by voice ------------------------------------------------
-    def _put_card(self, row, caption=None):
+    def _put_card(self, row, caption=None, returning=False):
         card = card_of(row)
-        self._apply((caption or card.get('intent') or card.get('subject') or ('メッセージ: ' + (card.get('to_name') or card.get('to') or '')))[:40], card=card)
+        self._apply((caption or card.get('intent') or card.get('subject') or ('メッセージ: ' + (card.get('to_name') or card.get('to') or '')))[:40], card=card, returning=returning)
         self._card_mark = transcript_mark(self.dialogue.history if self.dialogue is not None else [])
         self._card_refused, self._flow_mark = None, None
         self._last_replace = time.monotonic()
@@ -1081,14 +1109,14 @@ class Stage:
     # site declares how to create, revise and publish it), so what the owner sees in the call is what the room shows
     # afterwards. Publishing goes through the site's own send path and only after the read-back and the owner's spoken
     # approval, judged on the transcript the way a message is (approval_heard with mention_of_doc).
-    def _put_doc(self, doc, caption=None):
+    def _put_doc(self, doc, caption=None, returning=False):
         from app.services import voice_stage_docs
         info = voice_stage_docs.kinds().get(doc.get('kind') or '', {})
         keep = {k: (self.doc or {}).get(k) for k in ('assist',) if self.doc and self.doc.get('id') == doc.get('id')}
         doc = dict(keep, **doc)
         doc = dict(doc, label=str(info.get('label') or doc.get('kind') or ''), publish_label=str(info.get('publish') or ''), publishable=bool(info.get('publishable')),
                    assistant=bool(info.get('assistant')), page=self._doc_pages.get(doc.get('id') or '', ''))
-        self._apply((caption or doc.get('title') or doc['label'] or '文書')[:40], doc=doc, frame=doc['page'] or None)
+        self._apply((caption or doc.get('title') or doc['label'] or '文書')[:40], doc=doc, frame=doc['page'] or None, returning=returning)
         self._doc_mark = transcript_mark(self.dialogue.history if self.dialogue is not None else [])
         self._doc_refused, self._flow_mark = None, None
         self._last_replace = time.monotonic()
@@ -1389,10 +1417,10 @@ class Stage:
     # -- a picture made for the stage, redone on the owner's words (2026-10-27) ------------------------------------------
     # The waiting is shown too: the picture's place (or the previous picture) with 「作っています」 while the request runs;
     # the finished picture replaces it, and a revision (「もっと明るく」) edits that picture, so the owner watches it change.
-    def _put_media(self, media, caption=None, mark=True):
+    def _put_media(self, media, caption=None, mark=True, returning=False):
         """The picture's state on the stage. `mark` (a new request): the owner's words from here on are about this
         picture; a result landing keeps the mark, so words said while it was made are judged once it is there."""
-        self._apply((caption or media.get('prompt') or '画像')[:40], media=media)
+        self._apply((caption or media.get('prompt') or '画像')[:40], media=media, returning=returning)
         if mark:
             self._media_mark = transcript_mark(self.dialogue.history if self.dialogue is not None else [])
             self._flow_mark = None
@@ -1441,9 +1469,11 @@ class Stage:
             self.record('stage_media_failed', error_type=type(exc).__name__, detail=str(exc)[:160], elapsed_ms=round((time.monotonic() - started) * 1000))
             if self.media and self.media.get('id') == media['id']:
                 self._put_media(dict(self.media, status='failed', image=self.media.get('previous') or '', error=str(exc)[:120]), caption=self.caption, mark=False)
+            self._past_media(media['id'], status='failed', image=media.get('previous') or '', error=str(exc)[:120])
             if speak is not None: await speak('画像を作れませんでした。')
             return None
         if not self.media or self.media.get('id') != media['id']:
+            self._past_media(media['id'], status='done', image=url, seconds=seconds, error='')
             self.record('stage_media_dropped', elapsed_ms=round((time.monotonic() - started) * 1000))
             return None
         done = dict(self.media, status='done', image=url, seconds=seconds, error='')
@@ -1453,6 +1483,11 @@ class Stage:
         if self.dialogue is not None and any(t['role'] == 'user' and t['text'].strip() for t in words_since(self.dialogue.history, self._flow_mark or self._media_mark)):
             self._schedule_flow()   # what the owner said while the picture was made is about it
         return done
+
+    def _past_media(self, media_id, **result):
+        """The picture came after he turned to something else: it is there when he goes back."""
+        for scene in self.past:
+            if scene['media'] and scene['media'].get('id') == media_id: scene['media'] = dict(scene['media'], **result)
 
     async def media_flow(self):
         """The owner's words about the picture on the stage: a revision is started by the server itself."""
