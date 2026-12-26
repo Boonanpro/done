@@ -134,6 +134,8 @@ with sync_playwright() as pw:
 
     def timeline(p):
         editor = p.frame_locator(f"[data-direct=video] iframe[src*='{stage.direct['id']}']")
+        if a.phone:
+            editor.locator('video').first.wait_for(timeout=9000); editor.get_by_text('0:05', exact=True).first.wait_for(timeout=9000); return
         editor.locator('[data-clip-id]').first.wait_for(timeout=9000)
         next(f for f in p.frames if 'content_id=' + stage.direct['id'] in f.url).wait_for_function(FRAME, timeout=9000)
 
@@ -174,6 +176,7 @@ with sync_playwright() as pw:
             print(f'OK 戻る {tag} 見えるまで {time.monotonic() - began:.2f}秒', flush=True)
         except Exception as exc:
             print(f'NG 戻る {tag} {type(exc).__name__} {str(exc)[:200]} {router.reply.await_args}', flush=True)
+        d.add('assistant', 'うん、戻したよ')
         page.wait_for_timeout(600); page.screenshot(path=str(out / f'{a.tag}-back-{tag}.png'))
     offered = lambda p: p.locator('[data-direct=offer] li').first.wait_for(timeout=9000)
     back('timeline', timeline); back('offer', offered, '前の画面に戻して'); back('gallery', pictures); back('video2', timeline, 'さっきの動画に戻して')

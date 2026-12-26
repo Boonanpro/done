@@ -144,6 +144,7 @@ async def test_every_screen_can_be_left_for_the_one_before_by_press_or_words(cal
     stage = call.stage
     assert stage.direct['id'] == 'four' and not voice_stage.read_state('phone')['back']['list']
     back = voice_stage.read_state('phone')['back']
+    assert back['title'] == SCRIPT['title']
     assert await call_open.press(stage, 'owner', back['rev'], '')
     assert stage.frame == SCRIPT['path'] and not stage.direct
     assert not await call_open.press(stage, 'owner', back['rev'], '')   # the same button pressed twice

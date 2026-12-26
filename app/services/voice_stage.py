@@ -756,12 +756,12 @@ class Stage:
         """A new version for the screen: a caption alone, or a new scene (exactly one of program / html / image / card /
         doc / media). A card, document or picture with the same id as the one on the stage is a revision of that scene
         (one record, newest text)."""
+        before = None if returning else self.scene_now()   # with its own caption
         self.version += 1
         self.caption = caption
         self.at = datetime.now(timezone.utc).isoformat()
         if program is not None or html is not None or image is not None or card is not None or doc is not None or media is not None or frame is not None or cue is not None or direct is not None:
             # The scene that leaves joins `past` before write(), so the way back is on the screen with the new scene.
-            before = None if returning else self.scene_now()
             external = self._external_source
             self.direct = direct
             self.scene_version = self.version   # which scene is up (call_open.shown_id): a caption alone changes none
