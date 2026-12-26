@@ -698,7 +698,8 @@ class OTPService:
         ).order("extracted_at", desc=True).limit(1)
 
         if service == "youtube":
-            query = query.eq("service", "youtube")
+            # YouTube's phone check is sent by Google; the text may name only Google.
+            query = query.in_("service", ["youtube", "google"])
         elif service:
             # A code whose service could not be guessed from the text (service NULL) is still a candidate: the filter used to
             # drop it, and a forwarded Smart EX SMS (「【スマートEX】…」) sat unused for five minutes (2026-09-23).
