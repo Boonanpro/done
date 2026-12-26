@@ -303,3 +303,11 @@ def test_place_with_a_map_in_docs_places_is_a_common_place():
     assert G._place("script-room") == "script-room"
     assert G._place("chat") == "chat"
     assert G._place("dev-lead") == "artifact:dev-lead"
+
+
+def test_shell_variable_named_rm_is_not_a_write(tmp_path):
+    """12/26: 変数 $RM を rm と読み、成果物を読んだだけのターンを止めた。"""
+    read = [claude_tool('Bash', {'command': f'RM=abc\n$P list $RM 1c24\nsed -n 1,60p {LIVE}/x-operation/page.tsx'}, 't1'), claude_text('答えです。')]
+    assert run(tmp_path, read) is None
+    gone = [claude_tool('Bash', {'command': f'rm {LIVE}/x-operation/page.tsx'}, 't1'), claude_text('消しました。')]
+    assert run(tmp_path, gone)['decision'] == 'block'

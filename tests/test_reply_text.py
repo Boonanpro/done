@@ -156,3 +156,27 @@ def test_stray_reaction_only_when_last_message_is_not_owner():
     assert not is_stray_reaction("👍", None)
     assert not is_stray_reaction("👍", "human")
     assert not is_stray_reaction("了解です👍", "ai")
+
+
+def test_keep_mark_skips_the_line_written_before_a_tool():
+    """12/26: 答えの後に「確認を走らせます」と書いて道具を使い、印で終えたら、その一言だけが本人に届いた。"""
+    from app.agent.reply_text import mark_interim, resolve_reply
+    parts = ["調べています。"]
+    mark_interim(parts)
+    parts += [BODY, "REPLY_UNCHANGED", "確認を、そのまま走らせます。"]
+    mark_interim(parts)
+    parts += ["REPLY_UNCHANGED", "REPLY_UNCHANGED"]
+    assert resolve_reply("REPLY_UNCHANGED", parts) == BODY
+    # 書き終えた返事が無い時は、途中の文でも空にはしない
+    only = [BODY]
+    mark_interim(only)
+    assert resolve_reply("REPLY_UNCHANGED", only + ["REPLY_UNCHANGED"]) == BODY
+    mark_interim([])
+    mark_interim(None)
+
+
+def test_every_model_path_marks_interim_text():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "app" / "agent"
+    assert (root / "cli_runner.py").read_text(encoding="utf-8").count(" _mark_interim(") == 4   # 定義と3つの経路
+    assert "cr._mark_interim(final_text_parts)" in (root / "codex_runner.py").read_text(encoding="utf-8")
