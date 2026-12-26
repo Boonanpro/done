@@ -59,19 +59,25 @@ def _current_package(serial):
     return next((i.get('package') for i in items.values() if i.get('package')), '')
 
 
-def _fast(serial):
+def _fast(serial, *, port=None):
     """The uiautomator2 device for this serial, or None (not installed / not reachable: plain adb is used)."""
     import threading
     try:
         import uiautomator2 as u2
     except ImportError:
         return None
-    dev = _u2.get(serial)
+    key = (port, serial) if port else serial
+    dev = _u2.get(key)
     if dev is None:
         try:
             os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + str(Path(ADB).parent)
-            dev = u2.connect(serial)
-            _u2[serial] = dev
+            if port:
+                from adbutils import AdbClient
+                device = AdbClient(host="127.0.0.1", port=port).device(serial=serial)
+                dev = u2.connect(device)
+            else:
+                dev = u2.connect(serial)
+            _u2[key] = dev
         except Exception:
             return None
     # The server's UiAutomation suppresses every accessibility service on the phone while it runs (Android's
@@ -88,7 +94,7 @@ def _fast(serial):
             dev.dump_hierarchy(compressed=True)
     except Exception:
         pass
-    old = _idle.pop(serial, None)
+    old = _idle.pop(key, None)
     if old:
         old.cancel()
     def stop():
@@ -96,11 +102,11 @@ def _fast(serial):
             dev.stop_uiautomator()
         except Exception:
             pass
-        _u2.pop(serial, None)
+        _u2.pop(key, None)
     timer = threading.Timer(IDLE_STOP * 60, stop)
     timer.daemon = True
     timer.start()
-    _idle[serial] = timer
+    _idle[key] = timer
     return dev
 SENSITIVE = re.compile(r'購入|支払|決済|注文|送信|削除|確定|申し込|申込|契約|振込|送金|退会|解約|Pay|Buy|Order|Purchase|Send|Delete|Confirm|Subscribe', re.I)
 KEYS = {'back': 'KEYCODE_BACK', 'home': 'KEYCODE_HOME', 'enter': 'KEYCODE_ENTER', 'recents': 'KEYCODE_APP_SWITCH',
@@ -262,6 +268,32 @@ def _quiet(serial, sound=False):
 def _bounds(text):
     m = re.findall(r'\d+', text or '')
     return tuple(map(int, m[:4])) if len(m) >= 4 else (0, 0, 0, 0)
+
+
+def foreground_parts(serial, port, package):
+    """Read only a visible app on an already awake phone. Never unlock, store refs, or fall back to a dump file."""
+    import socket
+    with socket.create_connection(("127.0.0.1", port), timeout=.3):
+        pass
+    from adbutils import AdbClient
+    client = AdbClient(host="127.0.0.1", port=port, socket_timeout=2)
+    if not any(d.serial == serial and d.state == 'device' for d in client.list()):
+        return None
+    phone = client.device(serial=serial)
+    def visible():
+        window = phone.shell("dumpsys window | grep mCurrentFocus", timeout=2)
+        return (" " + package + "/") in window
+    if not visible():
+        return None
+    dev = _fast(serial, port=port)
+    if dev is None or dev.jsonrpc.getConfigurator().get('uiAutomationFlags') != 1:
+        return None
+    root = ET.fromstring(dev.dump_hierarchy(compressed=True))
+    if not visible():
+        return None
+    return [(n.get('resource-id', '').split('/')[-1], n.get('text', '').strip())
+            for n in root.iter('node') if n.get('package') == package
+            and n.get('visible-to-user') != 'false' and n.get('password') != 'true']
 
 
 def read(serial, query=""):

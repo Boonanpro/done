@@ -491,6 +491,7 @@ BROWSER_TOOL = {
             },
             "url": {"type": "string", "description": "開くURL（action=open）。action=fill_credentialではログイン先URLで保存済み認証情報を照合するのに使える"},
             "ref": {"type": "string", "description": "操作対象の要素ref（例: @e1）"},
+            "youtube_phone_serial": {"type": "string", "description": "YouTubeの電話番号確認で、本人が許可した接続中の端末のシリアル。Google メッセージの一覧を開き、コード送信のclick(ref)に指定すると、次のwait_for_otp_from_appで今回の新着RCSも受け取る。"},
             "text": {"type": "string", "description": "入力テキスト（action=type）"},
             "reason": {"type": "string", "maxLength": 500, "description": "hold: 画面を保持して何を待つか。ユーザー操作を依頼して回答を終える前に登録する"},
             "fields": {"type": "array", "minItems": 1, "maxItems": 20,
@@ -3948,6 +3949,12 @@ async def _execute_browser_tool_impl(action: str, params: Dict[str, Any]) -> Dic
                 params["ref"] = ref  # 操作の記録が対象を特定できるように
             login_was_authorized = bool(_browser_auth_state.get("login_url"))
 
+            if params.get("youtube_phone_serial"):
+                from app.services import youtube_messages
+                if not ref or not await youtube_messages.prepare(page, params["youtube_phone_serial"]):
+                    return {"success": False, "dispatched": False,
+                            "error": "確認コードは未送信です。接続した端末のGoogle メッセージ一覧とYouTubeの電話番号欄を確認してください。"}
+
             # クリック前のタブ数を記録
             try:
                 tab_before = await page.get_tab_count()
@@ -4350,13 +4357,9 @@ async def _execute_browser_tool_impl(action: str, params: Dict[str, Any]) -> Dic
                 return {"success": False, "error": "ref is required"}
 
             challenge_url = page.url
-            target = urlparse(challenge_url)
-            youtube_sms = (
-                source == "sms" and target.scheme == "https"
-                and target.hostname in {"www.youtube.com", "youtube.com"}
-                and target.path.rstrip("/") == "/verify"
-            )
-            otp_code = await otp_service.wait_for_otp(
+            from app.services import youtube_messages
+            youtube_sms = source == "sms" and youtube_messages.verify_url(challenge_url)
+            pending_code = otp_service.wait_for_otp(
                 user_id=user_id,
                 service="youtube" if youtube_sms else params.get("service"),
                 source=source,
@@ -4366,6 +4369,10 @@ async def _execute_browser_tool_impl(action: str, params: Dict[str, Any]) -> Dic
                 poll_interval=0.5 if source == "sms" else 2,
             )
 
+            otp_code = (await youtube_messages.wait(page, challenge_url, pending_code, timeout_seconds)
+                        if youtube_sms else await pending_code)
+            if youtube_sms and not otp_code:
+                return {"success": False, "error": "YouTubeの新しい確認コードを取得できませんでした。確認画面を開いたまま、再送せずに今回の6桁を本人に確認してください。"}
             if not otp_code:
                 state = await _get_browser_state(page)
                 state["success"] = False
@@ -4401,6 +4408,9 @@ async def _execute_browser_tool_impl(action: str, params: Dict[str, Any]) -> Dic
                 except Exception:
                     await page.wait_for_timeout(1000)
 
+            if youtube_sms:
+                # A normal observation (DOM or screenshot) can include the filled code.
+                return {"success": True, "content": [{"type": "text", "text": "YouTubeの確認コードを入力しました。"}]}
             state = await _get_browser_state(page)
             state["content"].insert(0, {
                 "type": "text",
