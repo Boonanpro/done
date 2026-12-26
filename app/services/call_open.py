@@ -162,3 +162,18 @@ def back_to_gallery(stage):
     stage.opened = {**item, 'id': item['row']['id'], 'version': stage.scene_version}
     stage.dialogue.shown = note(item['row'])
     return True
+
+
+async def press(stage, user_id, rev, choice_id):
+    """A press on the list or on one of its pictures: the same as naming its number. No id goes back to the list."""
+    opener = getattr(stage.dialogue, 'opener', None)
+    async with opener.stage_requests if opener else asyncio.Lock():
+        if not choice_id: return back_to_gallery(stage)
+        view = stage.direct or {}
+        if view.get('rev') != rev: return False
+        choice = next((r for r in view.get('rows') or [] if r['id'] == choice_id), None)
+        if not choice: return False
+        if view.get('gallery'):
+            open_picture(stage, choice); return True
+        row = (getattr(stage, 'offered', None) or {}).get(choice_id) if view.get('offer') else None
+        return bool(row and (await open_row(stage, user_id, stage.session_id, row))['shown'])

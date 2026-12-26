@@ -224,6 +224,23 @@ async def call_map_view(room_id: str, request: Request, body: CallMapView):
     return {'accepted': call_flow.set_open(stage, body.opened, body.version)}
 
 
+class CallOpen(BaseModel):
+    session_id: str = Field(min_length=1, max_length=100)
+    rev: str = Field(default='', max_length=100)
+    id: str = Field(default='', max_length=400)
+
+
+@router.post('/live/backend/stage/{room_id}/open')
+@router.post('/stage/{room_id}/open')
+async def call_open_pressed(room_id: str, request: Request, body: CallOpen):
+    from app.services import voice_stage, call_open
+    user = _get_user(request)
+    stage = voice_stage.for_room(room_id)
+    if not call_open.allowed(stage, user.user_id, body.session_id):
+        raise HTTPException(403, 'この通話を確認できません。')
+    return {'accepted': await call_open.press(stage, user.user_id, body.rev, body.id)}
+
+
 class StageViewport(BaseModel):
     presented: str | None = Field(default=None, max_length=2000)
     session_id: str = Field(max_length=100)

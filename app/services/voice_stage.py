@@ -557,9 +557,14 @@ class Stage:
     def state(self, active=True):
         return {'room_id': self.room_id, 'session_id': self.session_id, 'version': self.version, 'caption': self.caption,
                 'program': self.program, 'html': self.html, 'image': self.image, 'page_url': self.page_url, 'frame': self.frame, 'card': self.card,
-                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'direct': self.direct, 'view_id':self.view_id, 'command': self.command, 'at': self.at,
+                'doc': self.doc, 'media': self.media, 'cue': self.cue, 'direct': self.direct, 'back': self.back(), 'view_id':self.view_id, 'command': self.command, 'at': self.at,
                 'active': active, 'scenes': len(self.scenes), 'results': self.results,
                 'owner_id': self.user_id, 'began': self.began}
+
+    def back(self):
+        """One picture of a gallery is up large (call_open.open_picture)."""
+        item = self.opened
+        return bool(self.gallery and item and '#' in item['id'] and item['version'] == self.scene_version)
 
     def write(self, active=True):
         try:

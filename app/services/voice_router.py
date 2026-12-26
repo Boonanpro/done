@@ -611,7 +611,7 @@ class Router:
                 await window.open_target(row)   # he asks for work on it: he sees it, and the work runs in its room
             elif window.about == 'else':
                 from app.services import call_open
-                call_open.leave(window.dialogue)   # another matter than the work on the screen: the call's own room
+                for dialogue in (window.dialogue, self.dialogue): call_open.leave(dialogue)   # another matter than the work on the screen: the call's own room
             if route == 'other' and probability == 0:
                 window.dialogue.request_words, window.dialogue.request_from = words, window.mark
                 window.last_words = words
@@ -626,11 +626,12 @@ class Router:
 
     async def offer(self, rows, delegation_id, created):
         """Several things fit: they are listed on the screen at once, to be named by number or pressed."""
-        from app.services import call_catalog, call_direct
+        from app.services import call_catalog, call_direct, call_open
         self.branch('stage', 'show', '候補が複数あるので、画面に並べます。')
         async with self.stage_requests:
             call_direct.present(self.stage, {'kind': 'choices', 'title': 'どれを出しますか', 'offer': True,
-                                             'rows': [{'id': r['id'], 'label': call_catalog.label(r)} for r in rows]})
+                                             'rows': [{'id': r['id'], 'label': f"{call_catalog.KINDS[r['kind']]}「{call_open.name_of(r)}」",
+                                                       'image': next((p['image'] for p in call_open.picture_rows(r) if not p.get('video')), '')} for r in rows]})
             self.stage.offered = {r['id']: r for r in rows}
         return await self.reply(delegation_id, created, '近い物がいくつかあるので画面に並べた。何番か聞く。')
 
@@ -735,8 +736,8 @@ class Router:
             if self.stage is not None and getattr(self.stage, 'direct_allowed', None) is not None: break
             await asyncio.sleep(.1)
         if not self.opens(): return []
-        self.dialogue.opener = self
         self.found = await call_catalog.rows(self.user_id)
+        self.dialogue.opener = self if self.found else None   # without the list, the call's own room is searched as before
         if first:
             task = asyncio.ensure_future(call_catalog.warm(self.user_id))
             self.tasks.add(task); task.add_done_callback(self.tasks.discard)

@@ -7,9 +7,12 @@ import type { CallEditorCommand } from '../video-review/use-call-editor';
 import { stageHeaders } from './voice-stage';
 
 const PromptsScreen = dynamic(()=>import('../prompts/prompts-screen').then(m=>m.PromptsScreen),{ssr:false});
-type Row = { id: string; cells: string[]; start: number; end: number; caption: boolean; label: string };
+type Row = { id: string; cells: string[]; start: number; end: number; caption: boolean; label: string; image?: string; video?: boolean };
 export type Direct = {
   underlay?: Direct;
+  room?: string;      // the room of the work, when it is not the call's own
+  gallery?: boolean;  // pictures to look at, large
+  offer?: boolean;    // things to open
   rev: string;
   kind: 'table' | 'video' | 'choices' | 'flow';
   title: string;
@@ -82,7 +85,8 @@ function useFocus({ view, room, session, covered }: Props, focus: Focus | null) 
 }
 
 function CallVideo(props: Props) {
-  const { room, view } = props;
+  const { view } = props;
+  const room = view.room || props.room;
   const frame = useRef<HTMLIFrameElement>(null);
   const [state, setState] = useState<{ rev: string; focus: Focus } | null>(null);
   const offline = useFocus(props, state?.rev === view.rev ? state.focus : null);
@@ -213,7 +217,104 @@ export function CallMapButton({ room, session, version, opened, compact }: {
 
 export function CallDirect(props: Props) {
   if (props.view.kind==='flow') return <CallMap {...props}/>;
+  if (props.view.gallery || props.view.offer) return <CallGallery {...props} />;
   return props.view.kind === 'video' ? <CallVideo {...props} /> : <CallList {...props} />;
+}
+
+/** The server opens what is pressed, exactly as when it is asked for by number; '' goes back to the list. */
+async function openPressed(room: string, session: string, rev: string, id: string) {
+  const response = await fetch('/api/v1/voicelog/live/backend/stage/' + encodeURIComponent(room) + '/open', {
+    method: 'POST',
+    headers: { ...stageHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: session, rev, id }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok || !(await response.json()).accepted) throw new Error('画面が変わりました。もう一度押してください。');
+}
+
+export function CallBack({ room, session }: { room: string; session: string }) {
+  const [error, setError] = useState('');
+  return <div className="flex shrink-0 items-center gap-3">
+    <button type="button" className="min-h-11 rounded-lg px-3 text-sm font-medium ring-1 ring-inset ring-current/30 hover:bg-muted"
+      onClick={() => { setError(''); openPressed(room, session, '', '').catch(() => setError('一覧に戻れませんでした。もう一度押してください。')); }}>
+      一覧に戻る
+    </button>
+    {error && <p role="alert" className="text-sm">{error}</p>}
+  </div>;
+}
+
+/** A private picture needs the owner's sign-in, so it is fetched, not linked. */
+function CallPicture({ src, alt }: { src: string; alt: string }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const stop = new AbortController();
+    let made = '';
+    setFailed(false);
+    fetch(src, { headers: stageHeaders(), credentials: 'include', signal: stop.signal })
+      .then((r) => { if (!r.ok) throw new Error(); return r.blob(); })
+      .then((blob) => { if (stop.signal.aborted) return; made = URL.createObjectURL(blob); setUrl(made); })
+      .catch(() => { if (!stop.signal.aborted) setFailed(true); });
+    return () => { stop.abort(); if (made) URL.revokeObjectURL(made); };
+  }, [src]);
+  if (failed) return <span className="flex size-full items-center justify-center p-3 text-sm text-stone-600">絵を読み込めませんでした</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return url ? <img src={url} alt={alt} className="size-full object-contain" /> : <span className="block size-full animate-pulse bg-stone-200" />;
+}
+
+function CallGallery(props: Props) {
+  const { view, room, session } = props;
+  const [opening, setOpening] = useState('');
+  const [error, setError] = useState('');
+  const [focus] = useState<Focus>({ selected: '', at: 0, playing: false });
+  const offline = useFocus(props, focus);
+  const press = (id: string) => {
+    setOpening(id);
+    setError('');
+    openPressed(room, session, view.rev, id)
+      .catch((e: Error) => setError(e.message.startsWith('画面') ? e.message : '開けませんでした。もう一度押してください。'))
+      .finally(() => setOpening(''));
+  };
+  const number = (i: number) => (
+    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-base font-bold tabular-nums text-white">{i + 1}</span>
+  );
+  return (
+    <article data-direct={view.gallery ? 'gallery' : 'offer'} className="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4 sm:p-6">
+      <h2 className="text-balance pr-14 text-lg font-semibold sm:text-xl">{view.title}</h2>
+      {offline && <p role="alert">通話との接続を確認しています。</p>}
+      {error && <p role="alert">{error}</p>}
+      {view.gallery ? (
+        <ol className={`grid gap-4 ${view.rows.length > 4 ? 'grid-cols-2 lg:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
+          {view.rows.map((row, i) => (
+            <li key={row.id}>
+              <button type="button" disabled={!!opening} onClick={() => press(row.id)} aria-label={`${i + 1}番 ${row.label} を大きく見る`}
+                className="block w-full overflow-hidden rounded-xl bg-white text-left text-stone-900 ring-1 ring-stone-300 hover:ring-2 hover:ring-emerald-600 disabled:opacity-60">
+                <span className="block aspect-video bg-stone-100">
+                  {row.video
+                    ? <video src={row.image} muted playsInline preload="metadata" className="size-full object-contain" />
+                    : <CallPicture src={row.image || ''} alt={row.label} />}
+                </span>
+                <span className="flex items-center gap-3 p-3 text-sm">{number(i)}<span className="line-clamp-2">{row.label}</span></span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <ol className="space-y-2">
+          {view.rows.map((row, i) => (
+            <li key={row.id}>
+              <button type="button" disabled={!!opening} onClick={() => press(row.id)}
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-white p-3 text-left text-stone-900 ring-1 ring-stone-300 hover:ring-2 hover:ring-emerald-600 disabled:opacity-60">
+                {number(i)}
+                {row.image && <span className="block aspect-video w-28 shrink-0 overflow-hidden rounded bg-stone-100"><CallPicture src={row.image} alt="" /></span>}
+                <span>{row.label}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </article>
+  );
 }
 
 function CallList(props: Props) {
