@@ -62,6 +62,9 @@ class Kata:
         j=text.index('}',i);w=text[i+3:j];sp.append(dict(HI[text[i+1]],s=len(t),e=len(t)+len(w)));t+=w;i=j+1
       else:t+=text[i];i+=1
     c=s.cap(7,a,b,t,who)
+    if who=='M':   # 聞き手の字幕は白いふち。黄色い語だけは黒いふち1つにする（外に白を重ねない）
+      for x in sp:
+        if x['color']==HI['y']['color']:x['shadow']=dict(ST['S']['shadow'])
     if sp:c['style']['colorSpans']=sp
     if '\n' in t and mid and a+.25<mid<b-.1:
       x,y=t.split('\n',1);c['style']['animation']='typewriter';c['words']=[dict(text=x+'\n',start=r3(a),end=r3(mid),timelineTimed=True),dict(text=y,start=r3(mid),end=r3(b),timelineTimed=True)]
