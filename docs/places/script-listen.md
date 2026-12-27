@@ -2,16 +2,17 @@
 place: script-listen
 name: 台本室（台本を聞いて直す画面）
 open: /script-listen?doc=1YrEXisxuge_SOmcFNJ_7ecPjTxGQSVwOice25RYBfbA
-ready: '[data-testid="script-editor"] [data-para]'
-watches: [frontend/src/app/script-listen/page.tsx, frontend/src/components/script-listen/listen-screen.tsx, frontend/src/components/script-listen/editor-dom.ts, frontend/src/components/script-listen/listen-cards.tsx, frontend/src/lib/script-listen-api.ts, app/api/script_listen_screen.py, app/services/script_listen.py]
+ready: '[data-testid="script-editor"] [data-para], [data-testid="script-reader"] [data-para]'
+watches: [frontend/src/components/script-listen/reader.tsx, frontend/src/components/script-listen/listen-share.tsx, frontend/src/app/script-listen/layout.tsx, app/services/script_reader.py, frontend/src/app/script-listen/page.tsx, frontend/src/components/script-listen/listen-screen.tsx, frontend/src/components/script-listen/editor-dom.ts, frontend/src/components/script-listen/listen-cards.tsx, frontend/src/lib/script-listen-api.ts, app/api/script_listen_screen.py, app/services/script_listen.py]
 errors: [このドキュメントを開けませんでした, 読む文がありません]
 speak: |
   - 台本室。台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
+  - 「閲覧リンク」で許可した台本は、その台本室のURLを渡せば誰でもログインせずに本文を読めます。「閲覧の共有を停止」で止められます。「編集用の共有」は相手が直せるGoogleドキュメントの写しです。
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
-fingerprint: 11e17c0a751ea377
-described: b8811d9ad783928f
-last_review: "2026-12-14 説明は変えない: サムネイルの中央からも再生できるよう、動画の長さは事前に読み込む。"
+fingerprint: 924063b5442f56e8
+described: 3a130d487cb841d5
+last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が開くように通信の待ち時間を調整"
 ---
 # 台本室（台本を聞いて直す画面）
 
@@ -19,7 +20,7 @@ last_review: "2026-12-14 説明は変えない: サムネイルの中央から�
 
 ## 中にある物
 
-- 上の帯: 台本の題、「コメント N」（PC は解決済みの出し入れ、スマホは全部のコメントと提案の欄）、声の選び、「共有」（`[data-testid="share-copy"]`。相手に送るリンクをコピーする。リンク先は作業用ではなくお客さん用の写しで、リンクを知る人は誰でも編集・コメントできる。初めて押した時に写しができ、台本が写しより進んでいれば欄に「今の台本に更新する」が出る。app/services/script_share.py、2026-11-20 本人）、「ドキュメント」（元の Google ドキュメントを開く）。右の「ダンと台本」の会話の欄は白い地（`.theme-light`、11/20 本人「黒じゃなくて白に」）。
+- 上の帯: 台本の題、「コメント N」（PC は解決済みの出し入れ、スマホは全部のコメントと提案の欄）、声の選び、「閲覧リンク」（許可すると同じURLでログインなしで確定した台本の本文を読める。15秒ごとに更新。編集、コメント、提案、画像やチャットは出さない）、「編集用の共有」（`[data-testid="share-copy"]`。相手に送るリンクをコピーする。リンク先は作業用ではなくお客さん用の写しで、リンクを知る人は誰でも編集・コメントできる。初めて押した時に写しができ、台本が写しより進んでいれば欄に「今の台本に更新する」が出る。app/services/script_share.py、2026-11-20 本人）、「ドキュメント」（元の Google ドキュメントを開く）。右の「ダンと台本」の会話の欄は白い地（`.theme-light`、11/20 本人「黒じゃなくて白に」）。
 - 本文（`[data-testid="script-editor"]`）: タイトル、白い枠の中のサムネ・タイトル・前提と狙い（読まない）、「◎台本」から下の本文。全体が1枚の編集面で、文や段落ごとの枠は無い（2026-11-19 本人「黄色い枠…余計なものを付けるな。Googleドキュメントと同じくらいの使い勝手にしろ」）。
   - 本文の動画は再生前から映像の一場面が大きく見える。再生しても同じ大きさで、読み上げは止まる。
   - PCでは本文の右端のスクロールバーを上下にドラッグして読む。チャットの幅を変える時は、境目のチャット側を左右にドラッグする。
@@ -46,11 +47,11 @@ last_review: "2026-12-14 説明は変えない: サムネイルの中央から�
 
 `python scripts/place_map.py stamp script-listen` が書き直す。手で直さない。
 
-- 見張るファイル: `app/api/script_listen_screen.py`, `app/services/script_listen.py`, `frontend/src/app/script-listen/page.tsx`, `frontend/src/components/script-listen/editor-dom.ts`, `frontend/src/components/script-listen/listen-cards.tsx`, `frontend/src/components/script-listen/listen-screen.tsx`, `frontend/src/lib/script-listen-api.ts`
-- ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」
-- 試験の印: 「thread-gone」、「card-dan-line」、「script-editor」、「listen-topbar」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」
+- 見張るファイル: `app/api/script_listen_screen.py`, `app/services/script_listen.py`, `app/services/script_reader.py`, `frontend/src/app/script-listen/layout.tsx`, `frontend/src/app/script-listen/page.tsx`, `frontend/src/components/script-listen/editor-dom.ts`, `frontend/src/components/script-listen/listen-cards.tsx`, `frontend/src/components/script-listen/listen-screen.tsx`, `frontend/src/components/script-listen/listen-share.tsx`, `frontend/src/components/script-listen/reader.tsx`, `frontend/src/lib/script-listen-api.ts`
+- ラベル: 「書き方」、「ドキュメント」、「ダンの作業の様子を見る」、「前の文」、「次の文」、「ダンと台本」、「閉じる」、「ダンが直している所へ」、「コメントを追加」、「編集用の共有」、「台本室の閲覧リンク」、「閲覧用URL」
+- 試験の印: 「thread-gone」、「card-dan-line」、「script-editor」、「listen-topbar」、「chat-toggle」、「compare-toggle」、「play-para」、「dan-bar」、「ref-panel」、「now-speaker」、「listen-thumb」、「dan-glow」、「share-copy」、「share-panel」、「share-follow」、「script-reader」、「reader-link」
 - ボタンの字: 「開く」、「やめる」
-- 見出し: 「台本室」
+- 見出し: 「台本室」、「台本室の閲覧リンク」
 
-<!-- place_map:files {"app/api/script_listen_screen.py": "d50e4cd674", "app/services/script_listen.py": "068b22706a", "frontend/src/app/script-listen/page.tsx": "a474f9a76f", "frontend/src/components/script-listen/editor-dom.ts": "49d2226335", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "d6a7946599", "frontend/src/lib/script-listen-api.ts": "9f3930ed62"} -->
+<!-- place_map:files {"app/api/script_listen_screen.py": "0dd8efa190", "app/services/script_listen.py": "222229a260", "app/services/script_reader.py": "44c2ee7c5f", "frontend/src/app/script-listen/layout.tsx": "a7d090996c", "frontend/src/app/script-listen/page.tsx": "6fe389e2f9", "frontend/src/components/script-listen/editor-dom.ts": "49d2226335", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "6bb180326b", "frontend/src/components/script-listen/listen-share.tsx": "7f098b2e21", "frontend/src/components/script-listen/reader.tsx": "4a314815a3", "frontend/src/lib/script-listen-api.ts": "897d5ca2cb"} -->
 <!-- place_map:auto:end -->

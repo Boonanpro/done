@@ -160,6 +160,8 @@ export interface ShareState { url: string | null; auto?: boolean; synced_at?: st
 export interface ThumbItem { order: number; object: string; content_id: string; synced_rev: number; rev: number; stale: boolean }
 
 export const listenApi = {
+  access: (id: string) => json<{ editor: boolean; enabled: boolean }>(`/access/${encodeURIComponent(id)}`),
+  setReader: (id: string, enabled: boolean) => json<{ enabled: boolean }>(`/access/${encodeURIComponent(id)}`, { enabled }),
   thumbOpen: (id: string, object: string | null, order: number | null) =>
     json<{ room_id: string; content_id: string }>(`/doc/${encodeURIComponent(id)}/thumb/open`, { object, order }),
   thumbs: (id: string) => json<{ items: ThumbItem[] }>(`/doc/${encodeURIComponent(id)}/thumbs`),
