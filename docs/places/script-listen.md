@@ -7,11 +7,11 @@ watches: [frontend/src/components/script-listen/reader.tsx, frontend/src/compone
 errors: [このドキュメントを開けませんでした, 読む文がありません]
 speak: |
   - 台本室。台本の Google ドキュメントを読み上げで聞き、その場で直し、コメントでダンとやり取りする画面です。
-  - 「閲覧リンク」で許可した台本は、その台本室のURLを渡せば誰でもログインせずに本文を読めます。「閲覧の共有を停止」で止められます。「編集用の共有」は相手が直せるGoogleドキュメントの写しです。
+  - 「閲覧リンク」で許可した台本は、その台本室のURLを渡せば誰でもログインせずに本文を読めます。「閲覧の共有を停止」で止められます。開いたままでも直しは数秒以内に出て、話し手は色分けされます。提案は承認するまで出ません。「編集用の共有」は相手が直せるGoogleドキュメントの写しです。
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
-fingerprint: 924063b5442f56e8
-described: 3a130d487cb841d5
+fingerprint: 7779c051c41119c1
+described: 51bba88c6e2b3680
 last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が開くように通信の待ち時間を調整"
 ---
 # 台本室（台本を聞いて直す画面）
@@ -20,7 +20,7 @@ last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が�
 
 ## 中にある物
 
-- 上の帯: 台本の題、「コメント N」（PC は解決済みの出し入れ、スマホは全部のコメントと提案の欄）、声の選び、「閲覧リンク」（許可すると同じURLでログインなしで確定した台本の本文を読める。15秒ごとに更新。編集、コメント、提案、画像やチャットは出さない）、「編集用の共有」（`[data-testid="share-copy"]`。相手に送るリンクをコピーする。リンク先は作業用ではなくお客さん用の写しで、リンクを知る人は誰でも編集・コメントできる。初めて押した時に写しができ、台本が写しより進んでいれば欄に「今の台本に更新する」が出る。app/services/script_share.py、2026-11-20 本人）、「ドキュメント」（元の Google ドキュメントを開く）。右の「ダンと台本」の会話の欄は白い地（`.theme-light`、11/20 本人「黒じゃなくて白に」）。
+- 上の帯: 台本の題、「コメント N」（PC は解決済みの出し入れ、スマホは全部のコメントと提案の欄）、声の選び、「閲覧リンク」（許可すると同じURLでログインなしで確定した台本の本文を読める。開いたまま、台本室で直すと保存から約1秒、Google ドキュメントで直すと3〜4秒で変わる。話し手は「＃名前」の札と横の線と字が人物の色。色は名前の順で決まり、台本室と同じ。編集、コメント、提案、画像やチャットは出さない）、「編集用の共有」（`[data-testid="share-copy"]`。相手に送るリンクをコピーする。リンク先は作業用ではなくお客さん用の写しで、リンクを知る人は誰でも編集・コメントできる。初めて押した時に写しができ、台本が写しより進んでいれば欄に「今の台本に更新する」が出る。app/services/script_share.py、2026-11-20 本人）、「ドキュメント」（元の Google ドキュメントを開く）。右の「ダンと台本」の会話の欄は白い地（`.theme-light`、11/20 本人「黒じゃなくて白に」）。
 - 本文（`[data-testid="script-editor"]`）: タイトル、白い枠の中のサムネ・タイトル・前提と狙い（読まない）、「◎台本」から下の本文。全体が1枚の編集面で、文や段落ごとの枠は無い（2026-11-19 本人「黄色い枠…余計なものを付けるな。Googleドキュメントと同じくらいの使い勝手にしろ」）。
   - 本文の動画は再生前から映像の一場面が大きく見える。再生しても同じ大きさで、読み上げは止まる。
   - PCでは本文の右端のスクロールバーを上下にドラッグして読む。チャットの幅を変える時は、境目のチャット側を左右にドラッグする。
@@ -42,6 +42,10 @@ last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が�
 - 読む・直す・コメントの裏側: app/services/script_listen.py（read・replace・decide・comments）。
 - 通しの確かめ: `python scripts/check_script_listen.py --base https://dan.paina.info --doc <ID> --edit-doc <消してよい写し> [--phone] [--comment]`。写しの作り方と片付けは記憶 project-script-listen-screen-20261118。
 
+## 落とし穴
+
+- 撮る道具のテスト用アカウントは持ち主ではないので、編集画面は出ない（共有していない台本は「共有されていません」）。閲覧ページは閲覧を許可した台本を `--path` で開いて撮り、編集画面はダンのブラウザ（本人のログイン）で見る。
+
 <!-- place_map:auto:start -->
 ## コードから（自動）
 
@@ -53,5 +57,5 @@ last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が�
 - ボタンの字: 「開く」、「やめる」
 - 見出し: 「台本室」、「台本室の閲覧リンク」
 
-<!-- place_map:files {"app/api/script_listen_screen.py": "0dd8efa190", "app/services/script_listen.py": "222229a260", "app/services/script_reader.py": "44c2ee7c5f", "frontend/src/app/script-listen/layout.tsx": "a7d090996c", "frontend/src/app/script-listen/page.tsx": "6fe389e2f9", "frontend/src/components/script-listen/editor-dom.ts": "49d2226335", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "6bb180326b", "frontend/src/components/script-listen/listen-share.tsx": "7f098b2e21", "frontend/src/components/script-listen/reader.tsx": "4a314815a3", "frontend/src/lib/script-listen-api.ts": "897d5ca2cb"} -->
+<!-- place_map:files {"app/api/script_listen_screen.py": "08fedf3c4c", "app/services/script_listen.py": "aded935320", "app/services/script_reader.py": "8c9eed2529", "frontend/src/app/script-listen/layout.tsx": "a7d090996c", "frontend/src/app/script-listen/page.tsx": "6fe389e2f9", "frontend/src/components/script-listen/editor-dom.ts": "401fb636f6", "frontend/src/components/script-listen/listen-cards.tsx": "0377607853", "frontend/src/components/script-listen/listen-screen.tsx": "6bb180326b", "frontend/src/components/script-listen/listen-share.tsx": "7f098b2e21", "frontend/src/components/script-listen/reader.tsx": "61bbdbae06", "frontend/src/lib/script-listen-api.ts": "897d5ca2cb"} -->
 <!-- place_map:auto:end -->
