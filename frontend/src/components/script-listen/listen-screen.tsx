@@ -28,6 +28,7 @@ import { buildHtml, castColor, diffLines, extract, getPos, isOwnSuggestion, leav
 import { Composer, SuggestionCard, ThreadCard } from './listen-cards';
 import { DanLiveContext, isLive } from './listen-dan';
 import { RefsPanel, type SectionHead } from './listen-refs';
+import { ReaderLink } from './reader';
 import { ListenShare } from './listen-share';
 import { ListenChat, ListenThumb, type ThumbContext, type ThumbTarget } from './listen-side';
 import { SideResizeHandle, useSideWidth } from '@/components/ui/side-resize';
@@ -386,7 +387,7 @@ function flashCard(id: string) {
   ], { duration: FLASH_MS, easing: 'ease-out' });
 }
 
-export function ListenScreen({ docId }: { docId: string }) {
+export function ListenScreen({ docId, shared }: { docId: string; shared: boolean }) {
   const [doc, setDoc] = useState<ListenDoc | null>(null);
   const [loadError, setLoadError] = useState('');
   // The doc as it was last time, shown at once while the doc is read again (11/20 本人「速くできる余地があるなら早く」).
@@ -2121,6 +2122,7 @@ export function ListenScreen({ docId }: { docId: string }) {
             }}
           />
           <VoiceButton voices={doc.voices} cast={cast} voice={voice} onNarration={changeVoice} onCast={(n, v) => void setCastVoice(n, v)} />
+          <ReaderLink docId={doc.doc_id} shared={shared} />
           <ListenShare docId={doc.doc_id} />
           {(
             <a

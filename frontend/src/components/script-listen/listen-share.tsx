@@ -16,7 +16,7 @@ function when(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* 下の方法へ */ }
   try {
     const area = document.createElement('textarea');
@@ -83,12 +83,12 @@ export function ListenShare({ docId }: { docId: string }) {
       <button
         type="button"
         data-testid="share-copy"
-        title="相手に送るリンクをコピーします（相手が編集・コメントできるドキュメント）"
+        aria-label="編集用の共有" title="相手に送るリンクをコピーします（相手が編集・コメントできるドキュメント）"
         onMouseDown={e => e.preventDefault()}
         onClick={() => void press()}
         className="flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[12px] text-stone-700"
       >
-        <Link2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">共有</span>
+        <Link2 className="h-3.5 w-3.5" /><span className="hidden sm:inline">編集用の共有</span>
       </button>
       {open && place && createPortal(
         <div data-testid="share-panel" ref={panel} style={{ top: place.top, right: place.right }}
