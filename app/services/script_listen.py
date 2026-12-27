@@ -533,7 +533,6 @@ def view(doc_id, doc=None):
 CAST = STATE / 'cast'
 
 
-
 def _cast_file(doc_id):
     if not re.fullmatch(r'[\w-]{10,100}', doc_id or ''): raise ListenError('台本が分かりません。')
     return CAST / f'{doc_id}.json'
