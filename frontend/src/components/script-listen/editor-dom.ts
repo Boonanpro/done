@@ -51,17 +51,18 @@ const P_CLASS = {
   speaker: 'mb-0.5 mt-3 w-fit rounded-md px-2 text-[13px] font-bold leading-6',
 } as const;
 
-/** The colour of each character of the script, in the order they first speak: their tag and a line beside their words. */
+/** The colour of each character of the script: their tag and a line beside their words. By name order, so the same two
+ * people keep their colours in every script, whoever speaks first. */
 export const CAST_COLORS = [
-  { chip: 'bg-sky-100 text-sky-800', bar: 'border-sky-300', dot: 'bg-sky-500' },
-  { chip: 'bg-rose-100 text-rose-800', bar: 'border-rose-300', dot: 'bg-rose-500' },
-  { chip: 'bg-amber-100 text-amber-900', bar: 'border-amber-300', dot: 'bg-amber-500' },
-  { chip: 'bg-emerald-100 text-emerald-800', bar: 'border-emerald-300', dot: 'bg-emerald-500' },
-  { chip: 'bg-violet-100 text-violet-800', bar: 'border-violet-300', dot: 'bg-violet-500' },
-  { chip: 'bg-teal-100 text-teal-800', bar: 'border-teal-300', dot: 'bg-teal-500' },
+  { chip: 'bg-sky-100 text-sky-800', bar: 'border-sky-300', text: 'text-sky-950', dot: 'bg-sky-500' },
+  { chip: 'bg-rose-100 text-rose-800', bar: 'border-rose-300', text: 'text-rose-950', dot: 'bg-rose-500' },
+  { chip: 'bg-amber-100 text-amber-900', bar: 'border-amber-300', text: 'text-amber-950', dot: 'bg-amber-500' },
+  { chip: 'bg-emerald-100 text-emerald-800', bar: 'border-emerald-300', text: 'text-emerald-950', dot: 'bg-emerald-500' },
+  { chip: 'bg-violet-100 text-violet-800', bar: 'border-violet-300', text: 'text-violet-950', dot: 'bg-violet-500' },
+  { chip: 'bg-teal-100 text-teal-800', bar: 'border-teal-300', text: 'text-teal-950', dot: 'bg-teal-500' },
 ] as const;
 export const castColor = (names: string[], name?: string | null) =>
-  CAST_COLORS[Math.max(0, name ? names.indexOf(name) : 0) % CAST_COLORS.length];
+  CAST_COLORS[Math.max(0, name ? [...names].sort().indexOf(name) : 0) % CAST_COLORS.length];
 
 /** The whole doc as one editable piece of HTML, paragraph by paragraph in the doc's order. ``cast`` gives each
  * character its colour and the short name of its voice, shown on its tag. */

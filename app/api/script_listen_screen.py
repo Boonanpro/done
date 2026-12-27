@@ -62,11 +62,11 @@ def set_access(doc_id: str, body: ReaderAccess, user: TokenData = Depends(requir
 
 
 @router.get('/reader/{doc_id}')
-def reader(doc_id: str, response: Response):
+async def reader(doc_id: str, response: Response, since: str = Query('', max_length=40)):
     response.headers['Cache-Control'] = 'private, no-store'
     response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     try:
-        return script_reader.read(doc_id)
+        return await script_reader.wait(doc_id, since)
     except S.ListenError as exc:
         if exc.status == 404:
             raise HTTPException(404, 'この台本は共有されていません。', headers={'Cache-Control': 'no-store'})
