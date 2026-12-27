@@ -194,8 +194,8 @@ THUMB=dict(
 
 
 def thumb_width(p):
-  """サムネの文字の横幅の見積もり。半角は全角の約0.62倍。"""
-  t=p.get('text','').strip();n=sum(1 if unicodedata.east_asian_width(c) in 'WFA' else .62 for c in t)
+  """サムネの文字の横幅の見積もり。半角は全角の約0.68倍。"""
+  t=p.get('text','').strip();n=sum(1 if unicodedata.east_asian_width(c) in 'WFA' else .68 for c in t)
   return n*p.get('size',0)+max(0,len(t)-1)*(p.get('letter_spacing') or 0)
 
 
@@ -215,12 +215,12 @@ def _thumb_layout(d):
   if (a.get('fill','').lower(),b.get('fill','').lower())!=('#ffe400','#ffffff'):bad.append('色が上=黄・下=白でない')
   if a.get('font')!='hiragino-w8' or b.get('font')!='hiragino-w8':bad.append('書体が hiragino-w8 でない')
   if a['size']>=b['size']*.85:bad.append('上の文字が下と同じくらい大きい')
-  if not any(p.get('type')=='image' and not p.get('hidden') for p in d.get('parts',[])):  # 文字だけの案は左右の端をそろえる
+  if not (a.get('stroke_width') or b.get('stroke_width')):  # 黒地に文字だけの案（縁なし）は左右の端をそろえる
     if abs(a.get('x',0)-b.get('x',0))>40 or abs(thumb_width(a)-thumb_width(b))>120:bad.append('2行の左右の端がそろっていない')
     return bad
   for n,p,k in (('上',a,.06),('下',b,.08)):
     if (p.get('stroke_width') or 0)>p['size']*k:bad.append(n+'の文字の黒縁が太い')
-    if abs(p.get('x',0)+thumb_width(p)/2-960)>90:bad.append(n+'の文字が真ん中にない')
+    if abs(p.get('x',0)+thumb_width(p)/2-960)>110:bad.append(n+'の文字が真ん中にない')
   if a.get('y',0)>260 or b.get('y',0)<900:bad.append('上下の文字の位置が型と違う')
   return bad
 
