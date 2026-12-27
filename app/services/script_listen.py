@@ -31,6 +31,7 @@ ENGINE = os.environ.get('DAN_AIVIS_URL', 'http://127.0.0.1:10101')
 IRODORI = os.environ.get('DAN_IRODORI_URL', 'http://127.0.0.1:10102')
 IRODORI_LABEL = 'com.dan.irodori-voice'     # scripts/install_irodori_voice.py
 STATE = Path.home() / '.dan' / 'script-listen'
+CHANGED = STATE / 'changed'   # one mark per doc, rewritten at every write (the reading pages watch it)
 CACHE = STATE / 'cache'
 ACCOUNTS = ('shub6923',)
 VOICES = [
@@ -113,7 +114,22 @@ def _docs(method, path, account, body=None, params=None):
     if r.status_code == 400 and ('requiredRevisionId' in r.text or 'does not match the latest revision' in r.text):
         raise Stale()
     r.raise_for_status()
+    if method == 'POST': _changed(path.partition(':')[0])
     return r.json()
+
+
+def _changed(doc_id):
+    """Tell open reading pages, in whatever process serves them, that Dan just wrote to this doc."""
+    try:
+        CHANGED.mkdir(parents=True, exist_ok=True)
+        (CHANGED / doc_id).write_text(str(time.time_ns()))
+    except OSError:
+        pass   # the readers still see it at their next look at the doc
+
+
+def change_mark(doc_id):
+    try: return (CHANGED / doc_id).read_text()
+    except OSError: return ''
 
 
 def fetch(doc_id):
@@ -515,6 +531,7 @@ def view(doc_id, doc=None):
 
 
 CAST = STATE / 'cast'
+
 
 
 def _cast_file(doc_id):

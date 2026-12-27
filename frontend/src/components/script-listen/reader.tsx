@@ -4,45 +4,71 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, Link2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { listenApi } from '@/lib/script-listen-api';
+import { cn } from '@/lib/utils';
+import { castColor } from './editor-dom';
 import { copyText } from './listen-share';
 
-type Script = { title: string; lines: { text: string; heading: boolean }[] };
+type Line = { text: string; heading: boolean; tag?: boolean; who?: string };
+type Script = { title: string; lines: Line[]; cast: string[]; tag: string };
+
+/** Keys that follow the words, so a line added above does not move the place being read (the browser holds on to the
+ * same element). */
+function keyed(lines: Line[]) {
+  const seen = new Map<string, number>();
+  return lines.map(line => {
+    const n = seen.get(line.text) || 0;
+    seen.set(line.text, n + 1);
+    return { ...line, key: `${n}:${line.text}` };
+  });
+}
 
 export function Reader({ docId }: { docId: string }) {
   const [script, setScript] = useState<Script | null>(null);
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    let live = true, busy = false;
+    let live = true, running = false, tag = '';
     let controller: AbortController | undefined;
-    const read = async () => {
-      if (busy || document.hidden) return;
-      busy = true;
-      controller = new AbortController();
-      const timeout = window.setTimeout(() => controller?.abort(), 20000);
-      try {
-        const response = await fetch('/api/v1/script-listen/reader/' + encodeURIComponent(docId), {
-          cache: 'no-store', credentials: 'omit', signal: controller.signal,
-        });
-        if (response.status === 404) {
-          if (live) { setScript(null); setNotice('この台本は共有されていません。'); }
-          return;
-        }
-        if (!response.ok) throw new Error();
-        const data: Script = await response.json();
-        if (live) { setScript(data); setNotice(''); }
-      } catch {
-        if (live) setNotice('台本を更新できませんでした。');
-      } finally { window.clearTimeout(timeout); busy = false; }
+    // The server holds each request until the script changes, so an edit shows at once.
+    const follow = async () => {
+      if (running) return;
+      running = true;
+      while (live && !document.hidden) {
+        const mine = controller = new AbortController();
+        const timeout = window.setTimeout(() => mine.abort(), 40000);
+        let pause = 0;
+        try {
+          const response = await fetch(`/api/v1/script-listen/reader/${encodeURIComponent(docId)}?since=${tag}`, {
+            cache: 'no-store', credentials: 'omit', signal: mine.signal,
+          });
+          if (response.status === 404) {
+            tag = ''; pause = 15000;
+            if (live) { setScript(null); setNotice('この台本は共有されていません。'); }
+          } else {
+            if (!response.ok) throw new Error();
+            const data: Script = await response.json();
+            if (live) {
+              if (data.tag !== tag) setScript(data);
+              setNotice('');
+            }
+            tag = data.tag;
+            pause = 200;
+          }
+        } catch {
+          pause = 3000;
+          if (live && !document.hidden) setNotice('台本を更新できませんでした。');
+        } finally { window.clearTimeout(timeout); }
+        await new Promise(done => window.setTimeout(done, pause));
+      }
+      running = false;
     };
-    void read();
-    const timer = window.setInterval(read, 15000);
-    document.addEventListener('visibilitychange', read);
+    const seen = () => { if (document.hidden) controller?.abort(); else void follow(); };
+    void follow();
+    document.addEventListener('visibilitychange', seen);
     return () => {
       live = false;
       controller?.abort();
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', read);
+      document.removeEventListener('visibilitychange', seen);
     };
   }, [docId, retry]);
   return (
@@ -58,11 +84,12 @@ export function Reader({ docId }: { docId: string }) {
         {script && <>
           <h1 className="mt-3 mb-6 border-b border-stone-300 pb-5 text-xl leading-relaxed font-bold">{script.title}</h1>
           <article className="text-[17px] leading-[1.85] whitespace-pre-wrap sm:text-lg">
-            {script.lines.map(({ text, heading }, i) => heading
-              ? <h2 data-para={i} key={i} className="mt-8 mb-3 border-l-4 border-amber-600 pl-3 text-lg font-bold">{text}</h2>
-              : /^[＃#][^ ＃#]{1,16}$/.test(text)
-                ? <p data-para={i} key={i} className="mt-6 mb-1 text-sm font-bold text-amber-900">{text}</p>
-                : <p data-para={i} key={i} className="mb-3">{text}</p>)}
+            {keyed(script.lines).map(({ key, text, heading, tag, who }, i) => {
+              const color = who ? castColor(script.cast, who) : null;
+              if (heading) return <h2 data-para={i} key={key} className="mt-8 mb-3 border-l-4 border-stone-400 pl-3 text-lg font-bold">{text}</h2>;
+              if (tag) return <p data-para={i} data-who={who} key={key} className={cn('mt-6 mb-1 w-fit rounded-md px-2 py-0.5 text-sm font-bold', color?.chip)}>{who}</p>;
+              return <p data-para={i} data-who={who} key={key} className={cn('py-1.5', color ? ['border-l-4 pl-3', color.bar, color.text] : 'text-stone-600')}>{text}</p>;
+            })}
           </article>
         </>}
       </div>
