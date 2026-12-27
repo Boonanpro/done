@@ -512,6 +512,20 @@ def kata_keys():
     return [*K.check({}), *K.check_thumbnails([])]
 
 
+def test_two_line_thumbnail_follows_the_published_one():
+    from app.services import suya_kata as K
+    pic = dict(id='c', type='image')
+    layout = lambda parts: K.check_thumbnails([dict(parts=parts)])['thumb-layout']
+    assert layout([pic, *K.thumb_text('この8体いれば', '何でもできる')]) == []
+    # 公開した2本目の実際の値
+    real = [dict(K.THUMB['top'], type='text', text='予算100万', x=514.1), dict(K.THUMB['main'], type='text', text='会社を買う', x=361.7)]
+    assert layout([pic, *real, dict(type='text', text='↓', size=134.3)]) == []
+    # みきさんに「全然違う」と言われた5本目の案
+    old = [dict(type='text', text='この8体いれば', x=62, y=258, size=274, font='hiragino-w9', fill='#FFFFFF', stroke_width=33, letter_spacing=-12.33),
+           dict(type='text', text='何でもできる', x=48, y=1026, size=316, font='hiragino-w9', fill='#FFE400', stroke_width=38, letter_spacing=-14.22)]
+    assert len(layout([pic, *old])) >= 4
+
+
 def test_thumbnail_is_checked_on_its_own_before_the_first_handoff(draft_case, monkeypatch):
     D, video = draft_case
     word = lambda t: dict(id='t1', type='text', text=t)

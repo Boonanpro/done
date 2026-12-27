@@ -189,11 +189,51 @@ def check(seq):
   return bad
 
 
+# サムネ（1920x1080）。公開した2本目「予算100万／会社を買う」をみきさんが仕上げた時の値。y は文字の下の線。
+THUMB=dict(
+ top=dict(font='hiragino-w8',size=145.5,fill='#ffe400',stroke='#000000',stroke_width=4.91,letter_spacing=-2.03,y=173.7,shadow=dict(blur=8.5,opacity=.75)),
+ main=dict(font='hiragino-w8',size=263.4,fill='#ffffff',stroke='#000000',stroke_width=15.22,letter_spacing=-25.97,y=1004.9,shadow=dict(blur=14.5,opacity=.75)),
+ card=dict(x=76,y=238,w=1768,h=490,radius=30),lines='2128f543f4da')
+
+
+def thumb_width(p):
+  """サムネの文字の横幅の見積もり。半角は全角の約0.68倍。"""
+  t=p.get('text','').strip();n=sum(1 if unicodedata.east_asian_width(c) in 'WFA' else .68 for c in t)
+  return n*p.get('size',0)+max(0,len(t)-1)*(p.get('letter_spacing') or 0)
+
+
+def thumb_text(top,main):
+  """上下に文字がある案の2行。真ん中にそろえた部品を返す。実物の札は THUMB['card'] の位置に置く。"""
+  out=[]
+  for k,t in (('top',top),('main',main)):
+    p=dict(copy.deepcopy(THUMB[k]),id=k,type='text',text=t);p['x']=round(960-thumb_width(p)/2,1);out.append(p)
+  return out
+
+
+def _thumb_layout(d):
+  """上下2行の案が型どおりか。3行以上・1行の案は調べない。"""
+  T=[p for p in d.get('parts',[]) if p.get('type')=='text' and not p.get('hidden') and re.search(r'\w',p.get('text','')) and p.get('size',0)>=120]
+  if len(T)!=2:return []
+  a,b=sorted(T,key=lambda p:p.get('y',0));bad=[]
+  if (a.get('fill','').lower(),b.get('fill','').lower())!=('#ffe400','#ffffff'):bad.append('色が上=黄・下=白でない')
+  if a.get('font')!='hiragino-w8' or b.get('font')!='hiragino-w8':bad.append('書体が hiragino-w8 でない')
+  if a['size']>=b['size']*.85:bad.append('上の文字が下と同じくらい大きい')
+  if not (a.get('stroke_width') or b.get('stroke_width')):  # 黒地に文字だけの案（縁なし）は左右の端をそろえる
+    if abs(a.get('x',0)-b.get('x',0))>40 or abs(thumb_width(a)-thumb_width(b))>120:bad.append('2行の左右の端がそろっていない')
+    return bad
+  for n,p,k in (('上',a,.06),('下',b,.08)):
+    if (p.get('stroke_width') or 0)>p['size']*k:bad.append(n+'の文字の黒縁が太い')
+    if abs(p.get('x',0)+thumb_width(p)/2-960)>110:bad.append(n+'の文字が真ん中にない')
+  if a.get('y',0)>260 or b.get('y',0)<900:bad.append('上下の文字の位置が型と違う')
+  return bad
+
+
 def check_thumbnails(docs):
   """サムネの「自動」の行。docs はその動画の案の部品（控えに回した物は除く）。"""
-  bad={'thumb-name':[],'thumb-two':[]}
+  bad={'thumb-name':[],'thumb-two':[],'thumb-layout':[]}
   seen=[tuple(sorted(re.sub(r'\s','',p['text']) for p in d.get('parts',[]) if p.get('type')=='text' and not p.get('hidden'))) for d in docs]
-  for d in docs:
+  for i,d in enumerate(docs):
+    bad['thumb-layout']+=[f'案{i+1} '+x for x in _thumb_layout(d)]
     for p in d.get('parts',[]):
       if p.get('type')=='text' and not p.get('hidden') and 'スヤさん' in p.get('text',''):bad['thumb-name'].append(p['text'][:16])
   if len(set(seen))<2:bad['thumb-two'].append('言葉の違う案が2つない')
