@@ -42,6 +42,7 @@ export type ThumbTextPart = ThumbBase & {
   outline?: string;       // 外の縁の色（二重の縁。内の縁 stroke の外にもう1本）
   outline_width?: number; // 外の縁の太さ（文字の外側へ出る幅 px。stroke_width より太くする）。影はこちらに付く
   letter_spacing?: number;
+  scale_x?: number;      // 文字の横幅（1＝そのまま、0.8＝横に2割潰す）。左端は動かさない。縁・影・札も一緒に潰れる
   line_height?: number;  // 行の間（px、ベースラインからベースライン）
   shadow?: ThumbShadow | null;
   bg?: { color: string; radius?: number; top: number; bottom: number; left: number; right: number } | null;

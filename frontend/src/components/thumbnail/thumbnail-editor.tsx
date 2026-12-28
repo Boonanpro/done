@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { PartPreview, ThumbCanvas, partBounds, partCenter, type PartBox } from './thumb-canvas';
+import { PartPreview, ThumbCanvas, partBounds, partCenter, textScaleX, type PartBox } from './thumb-canvas';
 import { ThumbPatterns, cachedThumbDoc, rememberThumbDoc, type ThumbPatternActions, type ThumbPatternLink } from './thumb-patterns';
 import { ThumbLineup } from './thumb-lineup';
 import { moveWordStyles, styleWords, WordSelection, type WordRange } from '@/components/video-review/caption-word-edit';
@@ -117,7 +117,7 @@ const DAN_MOVE_MS = 700;
 const DAN_FX_MS = 3200;
 type DanActivity = { parts: string[]; label: string; at: number; until: number };
 type DanFx = { t0: number; from: Record<string, ThumbPart>; ghosts: Array<{ part: ThumbPart; after: string | null }>; touched: string[]; gone: ThumbPart[] };
-const LERP_KEYS = ['x', 'y', 'w', 'h', 'size', 'rotation', 'opacity', 'stroke_width', 'outline_width', 'letter_spacing'] as const;
+const LERP_KEYS = ['x', 'y', 'w', 'h', 'size', 'rotation', 'opacity', 'stroke_width', 'outline_width', 'letter_spacing', 'scale_x'] as const;
 // コメントを付けた部品を、ダンに渡す絵の上で囲む色
 const TARGET_COLOR = '#38bdf8';
 // 作業台（サムネの枠の外）の余白。枠の周りに少しと、はみ出た部品の周り
@@ -532,8 +532,8 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
       const q = { ...p } as Record<string, unknown>;
       const fr = f as unknown as Record<string, unknown>, to = p as unknown as Record<string, unknown>;
       for (const k of LERP_KEYS) {
-        const a = typeof fr[k] === 'number' ? (fr[k] as number) : k === 'opacity' ? 1 : null;
-        const b = typeof to[k] === 'number' ? (to[k] as number) : k === 'opacity' ? 1 : null;
+        const a = typeof fr[k] === 'number' ? (fr[k] as number) : k === 'opacity' || k === 'scale_x' ? 1 : null;
+        const b = typeof to[k] === 'number' ? (to[k] as number) : k === 'opacity' || k === 'scale_x' ? 1 : null;
         if (a != null && b != null) q[k] = a + (b - a) * e;
       }
       return q as unknown as ThumbPart;
@@ -551,7 +551,7 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
     // 隠してあって測れない文字は、行の数と一番長い行から見積もる
     const ls = String(p.text ?? '').split('\n');
     const lh = p.line_height || p.size * 1.25;
-    return { x: p.x, y: p.y - p.size, w: p.size * Math.max(1, ...ls.map((l) => l.length)), h: p.size * 1.2 + lh * (ls.length - 1) };
+    return { x: p.x, y: p.y - p.size, w: p.size * Math.max(1, ...ls.map((l) => l.length)) * textScaleX(p), h: p.size * 1.2 + lh * (ls.length - 1) };
   }, [boxes]);
 
   // ── 作業台の範囲（2026-11-24 本人「アスペクト比はあくまで表示するウインドウ。はみ出た場所にも自由に置けるように。
@@ -1776,6 +1776,10 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
             </label>
             <label><span className={label}>字の間</span>
               <input type="number" className={field} value={Math.round(sel.letter_spacing || 0)} onChange={(e) => updatePart(sel.id, { letter_spacing: Number(e.target.value) })} />
+            </label>
+            <label><span className={label}>文字の横幅（%）</span>
+              <LetterSize key={`w-${sel.id}`} className={field} value={Math.round(textScaleX(sel) * 100)}
+                change={(v) => { if (v >= 20 && v <= 300) updatePart(sel.id, { scale_x: v / 100 }); }} />
             </label>
           </div>
           <div className="flex flex-wrap gap-1.5">
