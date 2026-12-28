@@ -11,7 +11,7 @@ speak: |
   - 撮る時に開くのは中村さんの台本（④2本目）。開くだけでは台本は変わらない。直す確かめは消してよい写しで scripts/check_script_listen.py を使う。
 shows: []
 fingerprint: 7779c051c41119c1
-described: 51bba88c6e2b3680
+described: 220f1ee011d32f2d
 last_review: "2026-12-27 説明は変えない: 古いスマホでも台本が開くように通信の待ち時間を調整"
 ---
 # 台本室（台本を聞いて直す画面）
