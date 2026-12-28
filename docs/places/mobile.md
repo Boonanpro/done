@@ -15,8 +15,8 @@ watches:
   - mobile/chatTimeline.ts
   - mobile/send-card.tsx
   - mobile/draft-body-editor.tsx
-fingerprint: 4fe17978e98d9c4b
-described: 15633539b99b3c8f
+fingerprint: d2e8d2ead8b61779
+described: d0f25bf37c958c40
 last_review: "2026-12-17 説明は変えない: Doneの未読件数をほかの部屋にそろえた。表示と開き方は同じ。"
 ---
 # スマホのダンのアプリ
@@ -33,6 +33,7 @@ last_review: "2026-12-17 説明は変えない: Doneの未読件数をほかの�
 - `voice` チャット入力欄の横の電話マークで通話を始める。長押しで音声機器を選べる。通話中の「手描きボード」を開いて指で描ける。閉じても通話は続き、もう一度開くと描き足せる。
 - `summon` ダンが本人を今すぐ呼ぶ通知（1.0.82〜）。チャンネル「ダンからの呼び出し」で目覚ましのような音とバイブ。最初の1回の後、30〜60秒ごとに鳴らし直す。押すと止まり、鳴らし直しの方を押すとその部屋で通話が始まって、ダンが呼んだ理由を言う。
 - `pinebuds-reading` 設定の「ヒソヒソ声の読み上げ」（S25 など対応する端末だけ。mobile/pinebuds-reading.tsx）。PineBuds を付けて、出てくる文を小声で読み上げると、本人の Mac に集まる（Whisper を本人の小声で鍛えるため、300文）。戻るで設定へ。
+- `script-page` 会話の台本室のリンク（/script-listen）を押すと、ブラウザに移らずアプリの中のページで開く（1.0.113 から）。左上の戻るかスマホの戻る操作で会話に戻り、右上のボタンでブラウザに開く。文中にそのまま書いた URL も押せるリンクになる（`コード` の中は除く）。
 - `open-artifact` 成果物を、使い捨ての入館証を付けて公開版の写しで開く（/enter）。
 
 ## 行き方（みきさんから見て）
@@ -60,5 +61,5 @@ last_review: "2026-12-17 説明は変えない: Doneの未読件数をほかの�
 
 - 見張るファイル: `mobile/App.tsx`, `mobile/chat-markdown.tsx`, `mobile/chat-shapes-answer-sends.ts`, `mobile/chat-shapes-answers.ts`, `mobile/chat-shapes-chart-geometry.ts`, `mobile/chat-shapes-job-report.ts`, `mobile/chat-shapes-live-line.ts`, `mobile/chat-shapes-map-geometry.ts`, `mobile/chat-shapes-plain.ts`, `mobile/chat-shapes-schema.ts`, `mobile/chat-shapes-use-answer-send.ts`, `mobile/chat-shapes.tsx`, `mobile/chatTimeline.ts`, `mobile/dashboard-state.ts`, `mobile/done-dashboard.tsx`, `mobile/draft-body-editor.tsx`, `mobile/markdown-blocks.ts`, `mobile/send-card.tsx`
 
-<!-- place_map:files {"mobile/App.tsx": "2910de1706", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/dashboard-state.ts": "30995a6b8e", "mobile/done-dashboard.tsx": "47bc388288", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "a88af55511", "mobile/send-card.tsx": "d8cc9aa4c7"} -->
+<!-- place_map:files {"mobile/App.tsx": "ed09502189", "mobile/chat-markdown.tsx": "6138f892a5", "mobile/chat-shapes-answer-sends.ts": "cfb8091ea4", "mobile/chat-shapes-answers.ts": "627b924799", "mobile/chat-shapes-chart-geometry.ts": "bc8c8b4951", "mobile/chat-shapes-job-report.ts": "ec51b5dac3", "mobile/chat-shapes-live-line.ts": "1c45000b28", "mobile/chat-shapes-map-geometry.ts": "126abfee3c", "mobile/chat-shapes-plain.ts": "bb6a532c75", "mobile/chat-shapes-schema.ts": "911f203bc6", "mobile/chat-shapes-use-answer-send.ts": "fee1a83345", "mobile/chat-shapes.tsx": "601612ec56", "mobile/chatTimeline.ts": "9d2003da77", "mobile/dashboard-state.ts": "30995a6b8e", "mobile/done-dashboard.tsx": "47bc388288", "mobile/draft-body-editor.tsx": "38639d86f5", "mobile/markdown-blocks.ts": "82902f1033", "mobile/send-card.tsx": "d8cc9aa4c7"} -->
 <!-- place_map:auto:end -->
