@@ -696,6 +696,11 @@ function isEditorUrl(url: string) {
   } catch { return false; }
 }
 
+// 台本室。アプリの中のページとして開く（12-28 本人「リンクというかページで出せ」）。
+function isScriptUrl(url: string) {
+  return url.startsWith(`${API_BASE_URL}/script-listen`);
+}
+
 function isVoiceDraftUrl(url: string) {
   try {
     const page = new URL(url);
@@ -4060,6 +4065,11 @@ function AppMain() {
       void openSignedInView(page.pathname + page.search + page.hash, ui('Voice draft', '声で下書きを直す'));
       return;
     }
+    if (isScriptUrl(normalized)) {
+      const page = new URL(normalized);
+      void openSignedInView(page.pathname + page.search, ui('Script', '台本室'));
+      return;
+    }
     if (isEditorUrl(normalized)) { void openEditor(normalized); return; }
     if (isArtifactUrl(normalized)) {
       setArtifactView({
@@ -4337,7 +4347,7 @@ function AppMain() {
       paddingBottom: keyboardHeight,
     };
     return (
-      <View style={[styles.screen, artifactView.editor ? editorFrame : null]}>
+      <View style={[styles.screen, artifactView.editor ? editorFrame : isScriptUrl(artifactView.shown || '') ? { paddingBottom: Math.max(keyboardHeight, insets.bottom) } : null]}>
         <StatusBar style={artifactView.editor ? 'light' : 'dark'} hidden={!!artifactView.editor} />
         {/* エディターは縦でも横でも、上の題の帯と時計の帯を出さず、映像・タイムライン・チャットで画面を全部使う
             （戻るはエディターの中の「戻る」かスマホの戻る操作）。カメラの穴の分だけ黒く空ける。 */}

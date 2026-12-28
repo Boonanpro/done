@@ -71,16 +71,19 @@ export function splitMarkdownBlocks(text: string): MdBlock[] {
   return blocks;
 }
 
-/** 文中のリンク [文字](URL) を分ける。 */
+/** 文中のリンク [文字](URL) と、そのまま書かれた URL を分ける（12-28 本人「スマホのアプリからだとクリックできん」）。
+ * `コード` の中の URL は文字のまま。URL の後ろに続く句読点や日本語はリンクに含めない。 */
 export function splitLinks(text: string): Array<{ kind: 'text'; value: string } | { kind: 'link'; label: string; url: string }> {
   const out: Array<{ kind: 'text'; value: string } | { kind: 'link'; label: string; url: string }> = [];
-  const pattern = /\[([^\]]+)\]\(([^)]+)\)/g;
+  const pattern = /`[^`\n]+`|\[([^\]]+)\]\(([^)]+)\)|https?:\/\/[A-Za-z0-9\-._~:/?#@!$&+,;=%]+/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = pattern.exec(text)) !== null) {
+    if (m[0].startsWith('`')) continue;
+    const bare = m[1] ? null : m[0].replace(/[.,;:!?]+$/, '');
     if (m.index > last) out.push({ kind: 'text', value: text.slice(last, m.index) });
-    out.push({ kind: 'link', label: m[1], url: m[2] });
-    last = m.index + m[0].length;
+    out.push(bare ? { kind: 'link', label: bare, url: bare } : { kind: 'link', label: m[1], url: m[2] });
+    last = m.index + (bare ?? m[0]).length;
   }
   if (last < text.length) out.push({ kind: 'text', value: text.slice(last) });
   return out;
