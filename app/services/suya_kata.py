@@ -123,7 +123,7 @@ def _at(t):
 def check(seq):
   """「自動」の行ごとの違反 {項目: [どこが・何が]}。空の並びなら合っている。"""
   bad={k:[] for k in ('opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
-                      'ending','music','sound-repeat','lanes')}
+                      'ending','music','sound-repeat','lanes','center-mincho')}
   tracks=seq.get('tracks') or [];end=seq.get('duration') or 0
   clips=[c for t in tracks for c in t.get('clips',[])]
   a=lambda c:c['timeline_start'];z=lambda c:c['timeline_end'];lab=lambda c:c.get('label') or ''
@@ -160,6 +160,9 @@ def check(seq):
       if {c in low,d in low}!={False}:bad['caption-overlap'].append(f'{_at(a(d))} {(c.get("text") or lab(c))[:10]}／{(d.get("text") or lab(d))[:10]}')
   for c in clips:
     if 'スヤさん' in (c.get('text') or '') and c not in low:bad['suya-name'].append(f"{_at(a(c))} {c['text'][:16]}")
+  # 中央の明朝（題を除く）。5分を超える本編で0か所にしない
+  mid=[c for c in clips if c.get('text') and st(c).get('font')==ST['center']['font'] and lab(c)!='タイトル' and a(c)>=body]
+  if end-body>300 and not mid:bad['center-mincho'].append('中央の明朝が1つもない')
   # 案内と締め
   small=sorted((a(c),z(c)) for c in clips if 'LINE' in lab(c) and '案内' in lab(c) and a(c)>=body and z(c)<end-12)
   runs=[]
