@@ -23,6 +23,7 @@ import { ThumbPatterns, cachedThumbDoc, rememberThumbDoc, type ThumbPatternActio
 import { ThumbLineup } from './thumb-lineup';
 import { moveWordStyles, styleWords, WordSelection, type WordRange } from '@/components/video-review/caption-word-edit';
 import { AutoTextarea } from './auto-textarea';
+import { registerLivePart, takeLiveState } from '@/lib/editor-live';
 import { useChatAttachStore, useChatAttachments } from '@/stores/chat-attach-store';
 import {
   THUMB_FONTS, applyFinish, asThumbDoc, finishPart, loadThumbFonts, mergeThumbDocs, newPartId, removeFinish, reorderParts, stepParts,
@@ -96,6 +97,9 @@ function isTextField(el: Element | null | undefined): boolean {
   if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
   return el.tagName === 'INPUT' && TEXT_INPUTS.has(((el as HTMLInputElement).getAttribute('type') || '').toLowerCase());
 }
+
+/** 画面のプログラムが替わる時に渡す物（元に戻す手は sessionStorage、直しは保存済みの形で引き継がれる） */
+type ThumbCarry = { selection: string[]; zoom: number; mode: 'select' | 'pen'; scroll: [number, number] | null };
 
 type Drag =
   | { kind: 'move'; ids: string[]; start: [number, number]; origs: Record<string, ThumbPart>; before: ThumbDoc; box0: PartBox | null; tx: number[]; ty: number[] }
@@ -196,6 +200,8 @@ let lastStageW = 800;
 export function ThumbnailEditor({ roomId, contentId, title, compact = false, phoneChat, onBack, backLabel, chatLink, onReload, patterns }: Props) {
   // 案を移った時は、下の帯が持っていた形から始める（読み込み中の表示を出さずにすぐ切り替わる。2026-11-26 本人「シームレスに」）
   const [startDoc] = useState(() => cachedThumbDoc(contentId));
+  // エディターの窓の中身が新しいプログラムに替わった時、前の画面から受け取る（lib/editor-live.ts）
+  const [carried] = useState(() => takeLiveState<ThumbCarry>(`thumb:${contentId}`));
   const [doc, setDoc] = useState<ThumbDoc | null>(startDoc);
   const docRef = useRef<ThumbDoc | null>(null);
   const metaBefore = useRef<ThumbDoc | null>(null); // タイトル・メモの欄を打ち始めた時の形（離れた時に元に戻すへ1手で積む）
@@ -208,14 +214,14 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
   const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   // 選んでいる部品（複数可。2026-11-24 本人「要素複数選択できるようにして。エディター直操作でもパーツ一覧でも」）。
   // 並びは選んだ順。selected は1つだけ選んでいる時のその部品（右の欄の細かい直しは1つの時だけ）
-  const [selection, setSelection] = useState<string[]>([]);
+  const [selection, setSelection] = useState<string[]>(() => carried?.selection || []);
   const selected = selection.length === 1 ? selection[0] : null;
   const setSelected = useCallback((id: string | null) => setSelection(id ? [id] : []), []);
   const listAnchor = useRef<string | null>(null);
   const [marquee, setMarquee] = useState<PartBox | null>(null);
   // 動かしている間、揃った線（ほかの部品・サムネの端や真ん中）
   const [guides, setGuides] = useState<Array<{ x?: number; y?: number }>>([]);
-  const [mode, setMode] = useState<'select' | 'pen'>('select');
+  const [mode, setMode] = useState<'select' | 'pen'>(() => carried?.mode || 'select');
   const [boxes, setBoxes] = useState<Record<string, PartBox>>({});
   // 元に戻す・やり直すは「本人の1手の前後」。今の形にその1手だけを当てる（あとから入ったダンの直しは巻き戻さない）
   // 読み直しても・案を行き来しても消えないよう、この窓の間は sessionStorage に控える（2026-11-24 本人「control＋zで操作取り消せるようにして」）
@@ -258,7 +264,7 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
   const [stageW, setStageW] = useState(() => lastStageW);
   useEffect(() => { lastStageW = stageW; }, [stageW]);
   // 寄る・引く（1 = 枠に収まる大きさ）。Ctrl（Mac は ⌘）＋スクロール、トラックパッドのつまむ動き（11/21 本人）
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => carried?.zoom || 1);
   const zoomAnchor = useRef<{ fx: number; fy: number; cx: number; cy: number } | null>(null);
   // 読み直した回数。絵の住所に付けて、手元に控えた前の絵を使わずに取り直す
   const [bust, setBust] = useState(0);
@@ -470,6 +476,28 @@ export function ThumbnailEditor({ roomId, contentId, title, compact = false, pho
 
   // ── 画面の大きさ ──
   const stageWrap = useRef<HTMLDivElement | null>(null);
+  const fontsReady = useRef(false);
+  const hasDocNow = !!doc;
+  useEffect(() => { if (!hasDocNow) return; let on = true; void loadThumbFonts(docRef.current).then(() => { if (on) fontsReady.current = true; }); return () => { on = false; }; }, [hasDocNow]);
+  const liveNow = useRef<{ selection: string[]; zoom: number; mode: 'select' | 'pen'; blocked: string | null }>({ selection: [], zoom: 1, mode: 'select', blocked: null });
+  liveNow.current = {
+    selection, zoom, mode,
+    blocked: gesture || layerDrag ? 'drag' : marks.length || note.trim() || composer || resendOf || sending ? 'note' : exporting || compareOpen || finishJob?.state === 'running' ? 'busy' : null,
+  };
+  useEffect(() => registerLivePart(`thumb:${contentId}`, {
+    save: () => ({
+      selection: liveNow.current.selection, zoom: liveNow.current.zoom, mode: liveNow.current.mode,
+      scroll: stageWrap.current ? [stageWrap.current.scrollLeft, stageWrap.current.scrollTop] : null,
+    } satisfies ThumbCarry),
+    blocked: () => (dirty.current || drag.current ? 'unsaved' : liveNow.current.blocked),
+    ready: () => baseRev.current >= 0 && fontsReady.current
+      && (docRef.current?.parts || []).every((p) => {
+        if (p.type !== 'image' || p.hidden || !p.src) return true;
+        const got = alphaCache.current.get(p.src);
+        return !!got && got !== 'loading';
+      }),
+    settle: () => { if (carried?.scroll && stageWrap.current) [stageWrap.current.scrollLeft, stageWrap.current.scrollTop] = carried.scroll; },
+  }), [contentId, carried]);
   const viewW = Math.round(stageW * zoom);
   const scale = doc ? viewW / doc.width : 1;
   const hasDoc = !!doc;

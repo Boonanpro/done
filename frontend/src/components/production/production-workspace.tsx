@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { aiDurationFor, aiModelFor } from '@/lib/ai-video-models';
+import { inLiveFrame, registerLivePart } from '@/lib/editor-live';
 import { openEditorInNewWindow } from '@/lib/open-editor-window';
 import { type EditSequence, type ReviewAnnotation, type SessionPayload, VideoReviewEditor } from '@/components/video-review/video-review-editor';
 import type { EditableTypography } from '@/components/video-review/typography-panel';
@@ -89,15 +90,21 @@ function assetMediaUrl(asset: ProductionAsset): string | undefined {
   return asset.view_url || asset.proxy_url || undefined;
 }
 
+// 同じ素材のまま絵や音を描き直した時、開いたままの画面が前の物を出し続けないよう、直した時刻を住所に付ける
+function assetVersion(asset: ProductionAsset): string {
+  const at = Date.parse(asset.updated_at || '');
+  return Number.isFinite(at) ? `&v=${at}` : '';
+}
+
 function assetThumbBase(asset: ProductionAsset): string {
-  return `/api/v1/production-assets/media?room_id=${encodeURIComponent(asset.room_id)}&asset_id=${encodeURIComponent(asset.id)}&variant=thumbnail`;
+  return `/api/v1/production-assets/media?room_id=${encodeURIComponent(asset.room_id)}&asset_id=${encodeURIComponent(asset.id)}&variant=thumbnail${assetVersion(asset)}`;
 }
 
 function sequenceAssetForEditor(asset: ProductionAsset) {
   // Stills are served by the room's media route (the review route only streams video files).
   // 音の素材（BGM・効果音）も同じ所から配る（前は渡していなかったので、プレビューで BGM と効果音が鳴っていなかった）
   const stillUrl = (asset.kind === 'image' || asset.kind === 'audio') && !asset.proxy_url && !asset.view_url
-    ? `/api/v1/production-assets/media?room_id=${encodeURIComponent(asset.room_id)}&asset_id=${encodeURIComponent(asset.id)}&variant=original`
+    ? `/api/v1/production-assets/media?room_id=${encodeURIComponent(asset.room_id)}&asset_id=${encodeURIComponent(asset.id)}&variant=original${assetVersion(asset)}`
     : undefined;
   return {
     id: asset.id,
@@ -193,6 +200,10 @@ export function ProductionWorkspace({
   const [renamingId, setRenamingId] = useState<string | null>(null); // ライブラリで名前を変えている作品
   const [renameText, setRenameText] = useState('');
   const [cardMenu, setCardMenu] = useState<{ content: ProductionContent; x: number; y: number } | null>(null); // 作品の右クリック
+  useEffect(() => registerLivePart('studio', {
+    ready: () => !booting,
+    blocked: () => (renamingId || creating || previewAsset ? 'library' : null),
+  }), [booting, renamingId, creating, previewAsset]);
   const videoAssets = useMemo(() => selectedSourceAssets.filter((asset) => asset.kind === 'video'), [selectedSourceAssets]);
   const primaryVideo = videoAssets.find((asset) => asset.id === activeVideoAssetId) || videoAssets[0] || null;
 
@@ -212,6 +223,8 @@ export function ProductionWorkspace({
     if (contentId) url.searchParams.set('content_id', contentId);
     else url.searchParams.delete('content_id');
     window.history.replaceState(null, '', url.toString());
+    // 入れ替えた後は枠の中にいる。窓の住所も同じ作品にしておく（読み直した時・チャットから開く時に使う）
+    if (inLiveFrame()) { try { window.parent.history.replaceState(null, '', url.toString()); } catch { /* 外の窓の住所を変えられないだけ */ } }
   }, []);
 
   // 作品を開く: 押した札にすぐ「開いています」を出し、エディターの組み立ては画面を止めずに進める
@@ -349,19 +362,44 @@ export function ProductionWorkspace({
     };
   }, [roomId, selectedContentId, loadAll]);
 
+  const selectedContentRef = useRef(selectedContent);
+  useEffect(() => { selectedContentRef.current = selectedContent; });
+  // 開いている作品（と、ひと組の動画・サムネ）だけを読み直す
+  const loadOpenContent = useCallback(async (contentId: string) => {
+    const res = await fetch(`/api/v1/production-assets/contents?room_id=${encodeURIComponent(roomId)}&only=${encodeURIComponent(contentId)}`, { credentials: 'include' });
+    if (!res.ok) return;
+    const rows = (await res.json()) as ProductionContent[];
+    const byId = new Map(rows.map((c) => [c.id, c]));
+    setContents((prev) => [...prev.map((c) => byId.get(c.id) || c), ...rows.filter((c) => !prev.some((p) => p.id === c.id))]);
+    setSelectedContent((cur) => {
+      const next = cur && byId.get(cur.id);
+      return cur && next && next.updated_at > cur.updated_at ? next : cur;
+    });
+  }, [roomId]);
+
   // 作品を開いている間は素材の一覧だけを読み直す。見るための写しは開いた後にできることがあり、
   // 前は読み直さなかったので、写しができても開き直すまで映らなかった（2026-12-25）。
   useEffect(() => {
     if (!roomId || !selectedContentId) return;
     let stopped = false;
     let last: number | null = null;
-    const signature = (rows: ProductionAsset[]) => JSON.stringify(rows.map((a) => [a.id, a.view_url, a.proxy_url, a.status, a.filename]));
+    let seen = '';
+    const signature = (rows: ProductionAsset[]) => JSON.stringify(rows.map((a) => [a.id, a.view_url, a.proxy_url, a.status, a.filename, a.updated_at]));
     const tick = async () => {
       if (document.hidden) return;
       try {
-        const res = await fetch(`/api/v1/production-assets/library-stamp?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' });
+        const res = await fetch(`/api/v1/production-assets/library-stamp?room_id=${encodeURIComponent(roomId)}&content_id=${encodeURIComponent(selectedContentId)}`, { credentials: 'include' });
         if (!res.ok || stopped) return;
-        const stamp = Number((await res.json()).assets) || 0;
+        const j = (await res.json()) as { assets?: number; content?: string | null };
+        // タイムラインの道具を通らない直し（書き出しの仕事・スクリプト・別の画面）も、開いたまま受け取る。
+        // 手元の直しは保存前でも残し、その上に重なる（video-review-editor.tsx の rebaseSequence）
+        const mine = selectedContentRef.current;
+        if (j.content && mine && mine.id === selectedContentId && j.content > mine.updated_at) {
+          if (seen === j.content) await loadOpenContent(selectedContentId);   // 自分の保存の返事が届く途中なら、次の回まで待つ
+          seen = j.content;
+        }
+        if (stopped) return;
+        const stamp = Number(j.assets) || 0;
         if (stamp === last) return;
         const list = await fetch(`/api/v1/production-assets?room_id=${encodeURIComponent(roomId)}`, { credentials: 'include' });
         if (!list.ok || stopped) return;
@@ -373,12 +411,12 @@ export function ProductionWorkspace({
         /* 次の回で読み直す */
       }
     };
-    const timer = window.setInterval(() => void tick(), 3000);
+    const timer = window.setInterval(() => void tick(), 2000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [roomId, selectedContentId]);
+  }, [roomId, selectedContentId, loadOpenContent]);
 
   // ライブラリを見ている時は、ダンに「今はライブラリ」と知らせる（作品の画面ではエディターが再生位置ごと知らせる）
   useEffect(() => {

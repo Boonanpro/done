@@ -41,6 +41,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { toast } from 'sonner';
+import { registerLivePart, takeLiveState } from '@/lib/editor-live';
 import { AUTO_RESEND_MS, outboxClaim, outboxDrop, outboxHas, outboxList, outboxPut, outboxRelease, outboxVersion, setChatBusy, subscribeOutbox, type OutboxEntry } from '@/lib/chat-outbox';
 
 import { Button } from '@/components/ui/button';
@@ -1990,6 +1991,11 @@ function ChatInput({
     return () => window.clearInterval(t);
   }, [outboxCount]);
 
+  // エディターの窓の中身の入れ替え（lib/editor-live.ts）: 書きかけの文は控え（chatDraftKey）で引き継がれる。
+  // 添えた物・送っている途中の文は引き継げないので、その間は替えさせない。ダンの作業中は替えてよい（表示は部屋の記録から出る）
+  const liveBlock = attachedFiles.length || uploads.length || screenItems.length || timelineRefs.length || replyTo || pendingComments.length ? 'attached' : outboxCount || screenSending ? 'sending' : null;
+  useEffect(() => registerLivePart(`chat-input:${projectId}`, { blocked: () => liveBlock }), [projectId, liveBlock]);
+
   // 入力中・送信中・ダンの作業中は、画面の入れ替えで勝手に読み直させない（components/layout/new-build-notice.tsx・lib/live-version/guard.ts）
   useEffect(() => {
     const key = `chat:${roomId}`;
@@ -3283,6 +3289,28 @@ export function ProjectChatPanel({ projectId, commandCenter = false, editorChat 
   }, [displayItems, visibleItemCount, boardEnabled]);
 
   const hiddenOlderCount = Math.max(0, displayItems.length - visibleDisplayItems.length);
+
+  // エディターの窓の中身の入れ替え（lib/editor-live.ts）: さかのぼって読んでいた所を引き継ぐ
+  const liveScrollRef = useRef<{ count: number; fromBottom: number } | null | undefined>(undefined);
+  useEffect(() => {
+    const key = `chat:${projectId}`;
+    if (liveScrollRef.current === undefined) liveScrollRef.current = takeLiveState<{ count: number; fromBottom: number } | null>(key) || null;
+    const kept = liveScrollRef.current;
+    if (kept && !isBooting && visibleItemCount < kept.count) { isNearBottomRef.current = false; setVisibleItemCount(kept.count); }
+    return registerLivePart(key, {
+      ready: () => !isBooting,
+      save: () => {
+        const el = scrollContainerRef.current;
+        return el && !isNearBottomRef.current ? { count: visibleItemCount, fromBottom: el.scrollHeight - el.scrollTop } : null;
+      },
+      settle: () => {
+        const el = scrollContainerRef.current;
+        if (!el) return;
+        if (kept) isNearBottomRef.current = false;
+        el.scrollTop = el.scrollHeight - (kept ? kept.fromBottom : 0);
+      },
+    });
+  }, [projectId, isBooting, visibleItemCount]);
 
   useLayoutEffect(() => {
     const pending = pendingPrependScrollRef.current;

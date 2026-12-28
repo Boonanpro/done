@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { registerLivePart, takeLiveState } from '@/lib/editor-live';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AI_VIDEO_MODELS, aiDurationFor, aiModelFor, aiModelsForLength } from '@/lib/ai-video-models';
 import {
@@ -738,6 +739,14 @@ export function blockLaneShift(
     return j < L.length ? L[j] : top + (j - (L.length - 1));
   });
 }
+
+/** 画面のプログラムが替わる時に、前の画面から渡す物 */
+type TimelineCarry = {
+  time: number; zoom: number; scroll: [number, number] | null;
+  selectedId: string | null; selectedIds: string[]; clipId: string | null; clipIds: string[];
+  tool: Tool; timelineTool: 'select' | 'razor' | 'roll' | 'slip' | 'slide'; snap: boolean; link: boolean;
+  lanes: { visual: number; audio: number }; rate: number; past: HistStep[]; future: HistStep[];
+};
 
 const laneKeyOf = (lanes: Map<string, ClipLane>, id: string, layer?: number) => {
   const l = lanes.get(String(id));
@@ -1802,6 +1811,72 @@ export function VideoReviewEditor({
     }, wait);
     return () => window.clearTimeout(timer);
   }, [roomId, contentId, currentTime, playing, selectedSequenceClipId, selectedSequenceClipIds, editSequence, previewPoint, editorWindowTurn]);
+
+  // エディターの窓の中身が新しいプログラムに替わる時（lib/editor-live.ts）: 再生位置・選択・拡大・送りの位置・元に戻す手を渡す。
+  // 下の takeCarry は、作品が変わった時に元に戻す手を空にする処理（上）より後に動く
+  const carryRef = useRef<TimelineCarry | null>(null);
+  const mountedAtRef = useRef(0);
+  useEffect(() => {
+    mountedAtRef.current = performance.now();
+    const carried = contentId ? takeLiveState<TimelineCarry>(`video:${contentId}`) : undefined;
+    if (!carried) return;
+    carryRef.current = carried;
+    histPastRef.current = carried.past;
+    histFutureRef.current = carried.future;
+    setSelectedId(carried.selectedId);
+    setSelectedIds(carried.selectedIds);
+    setSelectedSequenceClipId(carried.clipId);
+    setSelectedSequenceClipIds(carried.clipIds);
+    setTimelineZoom(carried.zoom);
+    setTool(carried.tool);
+    setTimelineTool(carried.timelineTool);
+    setSnapEnabled(carried.snap);
+    setLinkAV(carried.link);
+    setExtraLanes(carried.lanes);
+    setPlayRate(carried.rate);
+    setCurrentTime(carried.time);
+    liveTimeRef.current = carried.time;
+    setSeekRev((v) => v + 1);
+    engPosRef.current = { pos: carried.time, wall: performance.now() };
+  }, [contentId]);
+  const liveCarryRef = useRef<() => TimelineCarry>(null!);
+  const liveBlockRef = useRef<() => string | null>(null!);
+  const placePlayheadRef = useRef<(t: number) => void>(() => {});
+  useEffect(() => { placePlayheadRef.current = placePlayhead; });
+  useEffect(() => {
+    liveCarryRef.current = () => {
+      closeOwnBurst();
+      const sc = timelineScrollRef.current;
+      return {
+        time: liveTimeRef.current, zoom: timelineZoomRef.current, scroll: sc ? [sc.scrollLeft, sc.scrollTop] : null,
+        selectedId, selectedIds, clipId: selectedSequenceClipId, clipIds: selectedSequenceClipIds,
+        tool, timelineTool, snap: snapEnabled, link: linkAV, lanes: extraLanes, rate: playRate,
+        past: histPastRef.current, future: histFutureRef.current,
+      };
+    };
+    liveBlockRef.current = () => {
+      if (playing) return 'playing';
+      if (gestureActive || isTimelineScrubbing || timelineResizeStart) return 'drag';
+      if (pendingAnnotation || typePicker || draftRect || draftPath || clipMenu || gapMenu || sendingId) return 'open';
+      if (danReplayingRef.current || feedQueueRef.current.length) return 'dan';   // ダンの手の動きを途中で切らない
+      if (canSaveTimeline && (pendingSave.current || failedSave.current || seqSig(editSequence) !== seqSig(savedSequence.current)
+        || seqSig(annotations) !== lastSyncedAnnSig.current)) return 'unsaved';
+      return null;
+    };
+  });
+  useEffect(() => registerLivePart(`video:${contentId}`, {
+    save: () => liveCarryRef.current(),
+    blocked: () => liveBlockRef.current(),
+    // 作品の中身・ダンの直しの受け口・最初のコマがそろってから
+    ready: () => !!editSequenceRef.current && feedAfterRef.current >= 0 && performance.now() - mountedAtRef.current > 1500,
+    settle: () => {
+      const c = carryRef.current;
+      const sc = timelineScrollRef.current;
+      if (!c) return;
+      placePlayheadRef.current(liveTimeRef.current);
+      if (sc && c.scroll) [sc.scrollLeft, sc.scrollTop] = c.scroll;
+    },
+  }), [contentId]);
 
   useEffect(() => {
     if (!roomId || !contentId) return;

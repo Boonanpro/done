@@ -33,6 +33,8 @@ type Msg =
 interface CallApi {
   /** 通話中の部屋（この窓か、別の窓の通話）。無ければ null */
   room: string | null;
+  /** この窓が通話を持っている（窓を替えると切れる） */
+  own: boolean;
   start: (roomId: string, opts?: CallOptions) => void;
   end: () => void;
   /** 本人が今見ている部屋（見えている会話欄が知らせる） */
@@ -120,7 +122,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     if (!callRef.current && (typeof document === 'undefined' || document.hasFocus())) post({ type: 'focus', room: roomId, from: me.current });
   }, [post]);
 
-  const api = useMemo<CallApi>(() => ({ room: call?.room ?? remoteRoom, start, end, setFocus }), [call?.room, remoteRoom, start, end, setFocus]);
+  const api = useMemo<CallApi>(() => ({ room: call?.room ?? remoteRoom, own: !!call, start, end, setFocus }), [call, remoteRoom, start, end, setFocus]);
 
   return (
     <CallContext.Provider value={api}>
@@ -148,4 +150,4 @@ export function useCall(): CallApi {
   return NO_CALL;   // Providers の外（試験・単体の画面）: 何もしない
 }
 
-const NO_CALL: CallApi = { room: null, start: () => {}, end: () => {}, setFocus: () => {} };
+const NO_CALL: CallApi = { room: null, own: false, start: () => {}, end: () => {}, setFocus: () => {} };
