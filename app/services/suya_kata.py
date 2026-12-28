@@ -32,7 +32,7 @@ ST=dict(
 HI=dict(y=dict(scale=1.25,color='#ffcb23',outlineWidth=2,outlineColor='#000000'),r=dict(scale=1.25,color='#ea2920',outlineWidth=0,outlineColor='#ffffff'))
 AID=dict(top='edfc5f339892',band='0af284d3df05',icon='1a2af8507809',button='c63318a97ee4',lecture='d58ea0d4af54',endbg='b86059bf5438')
 SE=dict(don=('68e74fc74ea4',1,3.54),drum=('f37c9348bd4b',.24,1.55),pop=('e5f155fe-2fd2-46fa-8947-68754a6e074c',.2,1.49),q=('61eb629e-ca0c-4ced-ba08-6f3a7b8182ae',.42,.81),big=('cabb7b23-7118-4eee-8b12-51d5940f8001',.16,.68),end=('d5dd97660457',.35,.816),kira=('8f3c8b548265',.5,1.73))
-BGM=dict(open=('567f577cc296',.156,5.99),main=('4b7a6aef408e',.103,1696.0))
+BGM=dict(open=('567f577cc296',.156,5.99),main=('4b7a6aef408e',.103,1696.0),close=('2805acb548cf',.09,118.76))
 VOICE=.95
 class Kata:
   def __init__(s,assets,imp):
@@ -77,6 +77,12 @@ class Kata:
     i,v,d=BGM[k];i=s.full(i)
     while b-a>.03:
       e=min(b,a+d-src);s.O[12].append(dict(id=uid(),asset_id=i,timeline_start=r3(a),timeline_end=r3(e),source_start=r3(src),source_end=r3(src+e-a),volume=v,role='bgm'));a=e;src=0
+  def closing(s,t,end):
+    """締めの呼びかけ（LINE・チャンネル登録の話）の頭 t から最後まで流す曲。曲の終わりを動画の終わりに合わせる"""
+    s.bgm('close',t,end,max(0,BGM['close'][2]-(end-t)))
+  def center(s,a,b,text,note=False):
+    """中央の明朝。note は会話字幕と一緒に出す短い補足"""
+    return s.cap(8 if note else 7,a,b,text,'center','中央の明朝',y=.25 if '\n' in text else .3,**(dict(fontSize=1.45) if note else {}))
   def title(s,t,l1,l2,l3,bg,src,tf=(1.22,.089,.035)):
     s.media(0,t,t+3,bg,'タイトルの下',src,tf)
     s.put(2,dict(id=uid(),label='タイトルのぼかし',timeline_start=r3(t),timeline_end=r3(t+3),region=dict(x=0,y=0,width=1,height=1),style='gaussian',effect_strength=3))
@@ -177,6 +183,7 @@ def check(seq):
   for c in bg:
     if a(c)>t+.6 and not (t0 is not None and t>=t0-.1 and a(c)<=t1+.2):bad['music'].append(f'{_at(t)} から曲が途切れる')
     t=max(t,z(c))
+  if bg and not any(asset(c,BGM['close'][0]) and a(c)<=end-20 and z(c)>=end-.6 for c in bg):bad['music'].append('締めの曲（オトコンテナの Viral Path）が最後の20秒以上に入っていない')
   if t<end-.6:bad['music'].append(f'{_at(t)} で曲が終わる')
   if {str(c['asset_id'])[:12] for c in bg if a(c)<(t0 or 0)}&{str(c['asset_id'])[:12] for c in bg if a(c)>=body-1}:bad['music'].append('予告と本編が同じ曲')
   se=sorted((c for c in clips if c.get('role')=='sfx'),key=a)

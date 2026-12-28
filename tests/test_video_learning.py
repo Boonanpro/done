@@ -560,7 +560,7 @@ def test_kata_builds_what_its_own_check_accepts():
     names = [*K.AID.values(), *(v[0] for v in K.SE.values()), *(v[0] for v in K.BGM.values()), 'cam', 'cam2']
     k = K.Kata({n: dict(metadata=dict(duration=9999)) for n in names}, lambda path, name: 'cam2')
     k.media(0, 0, 32, 'cam', 'ダイジェスト'); k.bgm('open', 0, 32); k.title(32, '一', '二', '三', 'cam', 0)
-    k.media(0, 35, 400, 'cam', '本編'); k.bgm('main', 34.8, 410); k.topics([(35, '話題')], 400)
+    k.media(0, 35, 400, 'cam', '本編'); k.bgm('main', 34.8, 380); k.closing(380, 410); k.center(50, 52, '誰が？'); k.topics([(35, '話題')], 400)
     k.talk(36, 38, 'S', '答えは{y:これ}'); k.question(38, 40, 'q.png', '何？'); k.talk(40, 42, 'M', 'なるほど')
     for t in (60, 120, 180):
         k.small(t, t + 10, 'small.png')
