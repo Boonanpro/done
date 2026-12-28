@@ -15,6 +15,11 @@ function lines(p: ThumbTextPart) {
   return String(p.text ?? '').split('\n');
 }
 
+/** 文字の横幅の倍率（長体・平体）。変な値で文字が消えないように範囲を切る */
+export function textScaleX(p: ThumbTextPart) {
+  return Math.min(3, Math.max(0.2, Number(p.scale_x) || 1));
+}
+
 export function textLineHeight(p: ThumbTextPart) {
   return p.line_height || Math.round(p.size * 1.25);
 }
@@ -34,6 +39,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
   // 外の縁（二重の縁の外側。11/20 中村さんのサムネ「白と黒の二重の縁」）。内の縁より太い時だけ見える
   const ow = Math.max(0, p.outline_width || 0);
   const pad = Math.max(sw, ow);
+  const kx = textScaleX(p);
   const key = `${p.text}|${p.font}|${p.size}|${p.letter_spacing}|${lh}|${JSON.stringify(p.colorSpans)}`;
   // 文字の幅（背景の札の大きさと、選んだ時の枠に使う）。書体が読み終わった時にも測り直す
   useLayoutEffect(() => {
@@ -51,7 +57,8 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
           x0 = Math.min(x0, p.x - p.bg.left); y0 = Math.min(y0, p.y - p.bg.top);
           x1 = Math.max(x1, p.x + mw + p.bg.right); y1 = Math.max(y1, p.y + (ls.length - 1) * lh + p.bg.bottom);
         }
-        const nb = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        // 潰す前の寸法で測っているので、左端（p.x）を基準に横だけ縮める
+        const nb = { x: p.x + (x0 - p.x) * kx, y: y0, w: (x1 - x0) * kx, h: y1 - y0 };
         setBox((prev) => (prev && Math.abs(prev.x - nb.x) < 0.01 && Math.abs(prev.y - nb.y) < 0.01 && Math.abs(prev.w - nb.w) < 0.01 && Math.abs(prev.h - nb.h) < 0.01 ? prev : nb));
         onMeasure?.(p.id, nb, ws);
       } catch { /* 隠れている時は測れない */ }
@@ -63,7 +70,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
     document.fonts?.addEventListener?.('loadingdone', onFonts);
     return () => { stop = true; document.fonts?.removeEventListener?.('loadingdone', onFonts); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, p.x, p.y, pad, p.id, p.bg?.left, p.bg?.right, p.bg?.top, p.bg?.bottom]);
+  }, [key, p.x, p.y, pad, kx, p.id, p.bg?.left, p.bg?.right, p.bg?.top, p.bg?.bottom]);
 
   // Keep each line positioned as a unit. Nested runs inherit the outer stroke,
   // and the second outline uses the exact same advances as the foreground.
@@ -107,6 +114,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
           </filter>
         </defs>
       ) : null}
+      <g transform={kx !== 1 ? `translate(${p.x * (1 - kx)} 0) scale(${kx} 1)` : undefined}>
       {p.bg && widths ? (
         <rect
           x={p.x - p.bg.left}
@@ -155,6 +163,7 @@ function TextPart({ p, onMeasure }: { p: ThumbTextPart; onMeasure?: (id: string,
       >
         {renderLines(false)}
       </text>
+      </g>
     </g>
   );
 }

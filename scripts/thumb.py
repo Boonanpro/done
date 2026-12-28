@@ -4,6 +4,7 @@
   python scripts/thumb.py json    <部屋> <作品>                      部品の全部を JSON で
   python scripts/thumb.py set     <部屋> <作品> <部品id> key=値 …     数値・色・文字を直す
         例: x=820 y+=-30 size=300 fill=#ffe400 stroke_width=22 text="先に\\nビジネス" font=hiragino-w9（Adobe の見出し: adobe-ryo-display / adobe-kozuka-heavy / adobe-neokuro / adobe-shuei-ymincho / adobe-v7-maru）
+            scale_x=0.8（文字の横幅。1＝そのまま、0.8＝横に2割潰す。左端は動かない）
             hidden=true opacity=0.8 rotation=-4 shadow.blur=12 bg.color=#0a080ed7
             二重の縁: stroke=#ffffff stroke_width=16 outline=#000000 outline_width=30（外の縁。影は外の縁に付く）
             画像は x y w h（scale=1.1 で真ん中を中心に大きさを変える）
