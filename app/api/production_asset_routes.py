@@ -9809,8 +9809,20 @@ def post_editor_state(data: EditorStateRequest, current_user: TokenData = Depend
     return {"ok": True}
 
 
+_content_times: dict[str, tuple[int, dict[str, str]]] = {}
+
+
+def _content_updated_at(room_id: str, content_id: str, stamp: int) -> str | None:
+    """contents.json は10MBを超えることがあるので、書き換わった時だけ読む。"""
+    held = _content_times.get(room_id)
+    if held is None or held[0] != stamp:
+        held = (stamp, {str(c.get("id")): str(c.get("updated_at") or "") for c in _read_contents(room_id)})
+        _content_times[room_id] = held
+    return held[1].get(content_id)
+
+
 @router.get("/library-stamp")
-def library_stamp(room_id: str, current_user: TokenData = Depends(get_current_user)):
+def library_stamp(room_id: str, content_id: str = Query("", max_length=200), current_user: TokenData = Depends(get_current_user)):
     """When the room's assets / contents last changed. The open library polls this (a few bytes) and reloads the
     full lists only when Dan (or anyone) changed them, so what Dan adds from 「ダンと制作」 shows up at once."""
     d = _room_dir(room_id)
@@ -9820,6 +9832,8 @@ def library_stamp(room_id: str, current_user: TokenData = Depends(get_current_us
             out[name.split(".")[0]] = (d / name).stat().st_mtime_ns
         except OSError:
             out[name.split(".")[0]] = 0
+    if content_id:   # 開いている作品が最後に直された時刻。タイムラインの道具を通らない直しも、開いたまま届く（2026-12-28）
+        out["content"] = _content_updated_at(room_id, content_id, out["contents"])
     return out
 
 

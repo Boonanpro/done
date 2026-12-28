@@ -11,6 +11,8 @@ import { ChevronRight, Loader2, MessageSquare } from 'lucide-react';
 import { ProjectChatPanel } from '@/components/layout/project-chat-panel';
 import { ProductionWorkspace } from '@/components/production/production-workspace';
 import { useRoomFeed } from '@/hooks/useRoomFeed';
+import { useCall } from '@/components/voice/call-provider';
+import { registerLivePart } from '@/lib/editor-live';
 import { EDITOR_SPLASH_BG } from '@/lib/open-editor-window';
 
 const roomCache = new Map<string, string>();   // `${roomId}:${contentId}` → 制作の部屋の project id
@@ -113,6 +115,9 @@ export function ProductionStudio({ roomId }: { roomId: string }) {
   useRoomFeed(true);   // ダンの返事と作業中の表示をすぐ届ける（ダン本体の画面と同じ受け口）
   const [contentId, setContentId] = useState<string | null>(() =>
     typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('content_id'));
+  // 通話中は、エディターのプログラムの入れ替えで通話を切らない（lib/editor-live.ts）
+  const callOwn = useCall().own;
+  useEffect(() => registerLivePart('call', { blocked: () => (callOwn ? 'call' : null) }), [callOwn]);
   // Reserve only the top of the chat rail for the parent call's hang-up button.
   const inCall = typeof window !== 'undefined' && window !== window.parent &&
     new URLSearchParams(window.location.search).get('call') === '1';
