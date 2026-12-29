@@ -14,7 +14,7 @@
 最初の動画を渡す時は、それより前の本人の言葉（作る前の指示・参考動画）も全部見る。
 部屋は video_learning.room_from_env で読む（2026-11-12: DAN_ROOM_ID だけを見ていて、常駐の Claude の部屋では
 いつも黙って通し、11/9 から1件も記録されていなかった）。
-エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
+エディターのリンクは送信元を問わず、作品ごとに照合する。「ダンと制作」の部屋ではリンクがなくても、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
 仕分けて記録する（番を待たせない）。
 作品の部屋に本人がLoomを貼った場合は、同じ作品に録画ごとの時刻付き全文が届くまで止める。
 動画納品の点検で同じ理由で止めるのは2回まで。
@@ -262,15 +262,21 @@ def editor_gate(room, final, videos, turn_tools, results):
          'set_clip', 'trim_clip', 'move_clip', 'remove_clip', 'ripple_delete', 'place_envato'))
         for name in turn_tools)
     handoff = is_handoff(final)
-    if not (edited or videos or handoff) or not is_editor_room(room):
+    linked = '/production-workspace' in final
+    talking = '# 話す人と実物で見せる動画の編集' in results
+    stopped = not videos and re.search(
+        r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final)
+    local = bool(room and not stopped and (edited or videos or handoff) and is_editor_room(room))
+    # A just-created editor might not yet be in the editor cache.
+    explicit = bool(edited or handoff and (talking or re.search(r'スヤ|素屋|タイムライン|エディターに', final)))
+    if not linked and not local and (not explicit or stopped):
         return False
-    if not videos and re.search(r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final):
-        return False
-    from app.services import video_first_draft
     try:
-        error = video_first_draft.delivery(room, final, talking='# 話す人と実物で見せる動画の編集' in results)
+        from app.services import video_first_draft
+        error = video_first_draft.delivery(
+            room, final, talking=talking, local=local, require_work=explicit and not videos and not stopped)
     except Exception as exc:
-        error = f'初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
+        error = f'未照合です。初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
     if error:
         block(error + '。' + TOOL + ' と talking-demo-editing/first-draft.md を参照。')
         return True
@@ -286,12 +292,10 @@ def main() -> int:
         return 0
     room = current_room()
     path = payload.get("transcript_path") or payload.get("agent_transcript_path") or ""
-    if not room or not path:
-        return 0
     turn_tools = set()
     replies = []
     results, delivered, owner_text = read_transcript(path, turn_tools, replies)
-    if payload.get("hook_event_name") != "SubagentStop":
+    if room and payload.get("hook_event_name") != "SubagentStop":
         from app.services.owner_recordings import loom_ids
         ids = list(dict.fromkeys(i.lower() for i in loom_ids(owner_text)))
         if ids:
@@ -301,10 +305,12 @@ def main() -> int:
     delivered += VIDEO_RE.findall(payload.get("last_assistant_message") or "")
     videos = edited_videos(delivered)
     final = payload.get("last_assistant_message") or (replies[-1] if replies else "")
-    if not videos:
-        if payload.get("hook_event_name") != "SubagentStop" and is_editor_room(room):
-            if editor_gate(room, final, videos, turn_tools, results):
-                return 0
+    if final.strip() == 'REPLY_UNCHANGED':
+        final = next((text for text in reversed(replies) if text.strip() not in ('', 'REPLY_UNCHANGED')), '')
+    if not videos or not room:
+        if editor_gate(room, final, videos, turn_tools, results):
+            return 0
+        if room and payload.get("hook_event_name") != "SubagentStop" and is_editor_room(room):
             start_sweep(room)
         return 0
     session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])

@@ -619,3 +619,117 @@ def test_late_cut_rejection_preserves_the_eight_visual_examples(tmp_path):
     result = subprocess.run([sys.executable,str(ex/'tools/add_pairs.py'),str(spec),'--no-image'],
                             capture_output=True,text=True)
     assert result.returncode and '失敗' in result.stderr
+
+
+def test_outside_editor_handoff_uses_link_not_origin(draft_case, gate, monkeypatch):
+    D, item = draft_case
+    monkeypatch.setattr(G, 'is_editor_room', lambda _: False)
+    path = _transcript(gate, [_turn('今の作品を見せて')])
+    link = '[確認](https://dan.paina.info/production-workspace?content_id=work&amp;room_id=asset)'
+    def stop(text):
+        return _run(monkeypatch, path, room='development', last=text)
+    assert '初稿' in stop(link)
+    assert '初稿' in stop('作業途中です。' + link)
+    assert not stop('次回の動画の作り方を変えました。')
+    assert not stop('https://example.org/production-workspace?room_id=asset&content_id=work')
+    plan = D.start('asset', 'work', 'suya-youtube', 'editor')
+    monkeypatch.setattr(D, 'automatic', lambda *args: {k: [] for k in kata_keys()})
+    rows = {k: dict(clips=['v1'], refs=v['refs'], observed=k + 'の完成画面を見本と比較した結果')
+            for k, v in plan['checks'].items() if v['refs'] != ['自動']}
+    D.verify('asset', 'work', dict(checks=rows, sequence=plan['sequence'], revision=plan['revision']))
+    item['timeline']['sequence']['duration'] = 23
+    assert '初稿' in stop(link)
+    item['timeline']['sequence']['duration'] = 12
+    assert not stop(link)
+    item['timeline']['sequence']['duration'] = 13
+    assert '初稿' in stop(link)
+    item['timeline']['sequence']['duration'] = 12
+    assert '未照合' in stop(link + ' [次](/production-workspace?room_id=asset&content_id=missing)')
+
+
+def test_suya_spoken_emphasis_and_length():
+    from app.services import suya_kata as K
+    early = dict(timeline_start=819.17, timeline_end=823.1, ae_text=dict(values=['人への投資']))
+    assert K.check(dict(tracks=[dict(clips=[early])])).get('accent-timing')
+    assert not K.check(dict(duration=900))['duration']
+    assert K.check(dict(duration=900.01))['duration']
+    assets = {'card': {}, K.SE['pop'][0]: dict(metadata=dict(duration=1))}
+    k = K.Kata(assets, None)
+    words = [dict(word='やっぱ', start=821.42), dict(word='人', start=821.70),
+             dict(word='への', start=822.1), dict(word='投資', start=822.38)]
+    card = k.emphasis(819.17, 823.1, 'card', '人への投資', 'tmpl', words,
+                      prefix='いやー まあ そういう意味だと\nやっぱ', who='S')
+    seq = k.sequence({}, 823.1)
+    assert card['timeline_start'] == k.O[11][0]['timeline_start'] == k.O[7][0]['timeline_end'] == 821.7
+    assert not K.check(seq)['accent-timing']
+    card['timeline_start'] = 819.17
+    assert '2.53' in str(K.check(seq)['accent-timing'])
+    with pytest.raises(ValueError):
+        k.emphasis(819.17, 823.1, 'card', '投資額', 'tmpl', words)
+    with pytest.raises(ValueError):
+        K.spoken_start(words + [dict(word='人', start=823)], '人')
+    assert K.spoken_start([dict(word='あとは', start=3),dict(word='５００', start=4.55),
+                           dict(word='ドル', start=4.9)], '500 ドル') == 4.55
+
+
+def test_previous_feedback_must_reach_the_next_draft(draft_case, monkeypatch):
+    D, previous = draft_case
+    previous['created_at'] = '2026-12-27'
+    current = dict(previous, id='next', title='素屋さん 新作', created_at='2026-12-29')
+    monkeypatch.setattr(D.td, '_read_contents_raw', lambda _: [current, previous])
+    monkeypatch.setattr(D, 'automatic', lambda *args: {k: [] for k in kata_keys()})
+    D.start('asset', 'work', 'suya-youtube', 'old')
+    notes = [msg('early', 'human', '結論が先に出てる', 1)]
+    monkeypatch.setattr(V, 'fetch_messages', lambda room: notes if room == 'old' else [])
+    brief = lambda: D.start('asset', 'next', 'suya-youtube', 'new')
+    plan = brief()
+    assert '結論が先に出てる' in plan['carry'].values()
+    report = dict(sequence=plan['sequence'], revision=plan['revision'],
+                  checks={k: dict(clips=['v1'], refs=v['refs'], observed=k+'の完成画面と発言の比較です')
+                          for k, v in plan['checks'].items() if v['refs'] != ['自動']})
+    with pytest.raises(ValueError, match='前作'):
+        D.verify('asset', 'next', report)
+    report['carry'] = {key: dict(keys=['unlisted'], reason='答えが先に出るのを防ぐ') for key in plan['carry']}
+    with pytest.raises(ValueError, match='前作'):
+        D.verify('asset', 'next', report)
+    for row in report['carry'].values():
+        row['keys'] = ['accent-timing']
+    D.verify('asset', 'next', report)
+    D.sources.store('asset','work','clip','late',None,dict(quote='次は再生ボタンを小さく'))
+    assert '前作' in D.deliver_work('asset', 'next', '新作です')
+    assert '次は再生ボタンを小さく' in brief()['carry'].values()
+    assert '前作' in D.deliver_work('asset', 'next', '新作です')
+
+
+def test_legacy_emphasis_requires_real_word_evidence(draft_case):
+    D, item = draft_case
+    item['timeline']['sequence']['tracks'][0]['clips'][0]['ae_text'] = dict(values=['年間契約'])
+    plan = D.start('asset', 'work', 'suya-youtube', 'editor')
+    rows = {k: dict(clips=['v1'], refs=v['refs'], observed=k+'の完成画面と発言を見比べた結果')
+            for k, v in plan['checks'].items() if v['refs'] != ['自動']}
+    rows.update({k: dict(skip='対象外のためこの点検を省略する') for k in plan['violations']})
+    report = dict(sequence=plan['sequence'], revision=plan['revision'], checks=rows)
+    with pytest.raises(ValueError, match='大文字'):
+        D.verify('asset', 'work', report)
+    words = [dict(word='まず', start=0), dict(word='年間', start=1.3), dict(word='契約', start=1.65)]
+    report['spoken_cues'] = dict(v1=dict(display='年間契約', phrase='年間契約', words=words))
+    with pytest.raises(ValueError, match='1.30秒早い'):
+        D.verify('asset', 'work', report)
+    assert 'spoken_cue' not in item['timeline']['sequence']['tracks'][0]['clips'][0]
+    words.pop(0)
+    words[0]['start'] = 0
+    del rows['accent-timing']
+    D.verify('asset', 'work', report)
+
+
+def test_link_only_handoff_without_transcript_and_unchanged_retry(draft_case, gate, monkeypatch):
+    D, _ = draft_case
+    link = '[完成した動画](/production-workspace?room_id=asset&content_id=work)'
+    assert '初稿' in _run(monkeypatch, '', room='', last=link)
+    path = _transcript(gate, [_turn('完成版をください'),
+        {'type': 'response_item', 'payload': {'type':'message', 'role':'assistant',
+         'content':[{'type':'output_text','text':link}]}}])
+    assert '初稿' in _run(monkeypatch, path, room='development', last='REPLY_UNCHANGED')
+    assert '初稿' in D.delivery('development', link)
+    assert 'content_id' in _run(monkeypatch, '', last='/production-workspace?room_id=asset')
+    assert '初稿' in _run(monkeypatch, '', last='スヤさんの動画が完成しました。')

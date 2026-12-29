@@ -10,6 +10,7 @@
     8 まとめの帯・大きい文字 / 9 案内 / 10 まとめの見出し / 11 効果音 / 12 曲
 """
 import copy
+import math
 import re
 import unicodedata
 import uuid
@@ -34,6 +35,63 @@ AID=dict(top='edfc5f339892',band='0af284d3df05',icon='1a2af8507809',button='c633
 SE=dict(don=('68e74fc74ea4',1,3.54),drum=('f37c9348bd4b',.24,1.55),pop=('e5f155fe-2fd2-46fa-8947-68754a6e074c',.2,1.49),q=('61eb629e-ca0c-4ced-ba08-6f3a7b8182ae',.42,.81),big=('cabb7b23-7118-4eee-8b12-51d5940f8001',.16,.68),end=('d5dd97660457',.35,.816),kira=('8f3c8b548265',.5,1.73))
 BGM=dict(open=('567f577cc296',.156,5.99),main=('4b7a6aef408e',.0515,1696.0),close=('2805acb548cf',.045,118.76))
 VOICE=.95
+
+def _plain(text):
+    return re.sub(r'[\W_]', '', unicodedata.normalize('NFKC', text).casefold())
+
+
+def spoken_start(words, phrase):
+    """Word timestamps are seconds on the finished cut. Never interpolate inside a token."""
+    term = _plain(phrase)
+    pieces, starts = [], {}
+    length = 0
+    last = -1
+    for word in words:
+        part = _plain(word.get('word') or word.get('text') or '')
+        if not part:
+            continue
+        t = float(word['start'])
+        if not math.isfinite(t) or t < 0 or t < last:
+            raise ValueError('カット後の発話時刻を確認してください')
+        last = t
+        starts[length] = t
+        pieces.append(part)
+        length += len(part)
+    line = ''.join(pieces)
+    hits = [t for i, t in starts.items() if term and line.startswith(term, i)]
+    if len(hits) != 1:
+        raise ValueError('発話の冒頭を一つに特定できません。該当箇所の単語と時刻を確認してください')
+    return r3(hits[0])
+
+
+def _emphasis_errors(clips, low, body):
+    issues = []
+    for c in clips:
+        spec = c.get('ae_text') or {}
+        at = c['timeline_start']
+        label = c.get('label') or ''
+        if not (spec or label.startswith(('大文字', '大きい文字', '極太文字')) or 'spoken_cue' in c):
+            continue
+        if at < body and 'spoken_cue' not in c:
+            continue  # digest/title graphics have their own checks
+        cue = c.get('spoken_cue') or {}
+        name = ' '.join(spec.get('values') or []) or c.get('text') or label
+        ident = f'{_at(at)} {name[:24]}'
+        try:
+            if _plain(cue['display']) != _plain(name):
+                raise ValueError('表示語が変更された')
+            expected = spoken_start(cue['words'], cue['phrase'])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            issues.append(ident + ' 発話の単語と時刻を照合できない')
+            continue
+        delta = at - expected
+        if abs(delta) > .1:
+            issues.append(f'{ident} 発話は{_at(expected)}、{abs(delta):.2f}秒' + ('早い' if delta < 0 else '遅い'))
+        if any(d['timeline_start'] < c['timeline_end']-.03 and d['timeline_end'] > at+.03 for d in low):
+            issues.append(ident + ' 下の字幕が重なる')
+    return issues
+
+
 class Kata:
   def __init__(s,assets,imp):
     s.A=assets;s.imp=imp;s.O=[[] for _ in range(13)]
@@ -68,6 +126,16 @@ class Kata:
     if sp:c['style']['colorSpans']=sp
     if '\n' in t and mid and a+.25<mid<b-.1:
       x,y=t.split('\n',1);c['style']['animation']='typewriter';c['words']=[dict(text=x+'\n',start=r3(a),end=r3(mid),timelineTimed=True),dict(text=y,start=r3(mid),end=r3(b),timelineTimed=True)]
+    return c
+  def emphasis(s,a,b,asset,text,template,words,*,spoken=None,prefix='',who='S',sound='pop',mid=None):
+    """カット後の単語列から大文字と効果音の開始を決める。言い換えは spoken に実際の発言を渡す。"""
+    words=[dict(word=w.get('word') or w.get('text'), start=w['start']) for w in words]
+    cue=dict(display=text, phrase=spoken or text, words=words)
+    t=spoken_start(words,cue['phrase'])
+    if not a<=t<b:raise ValueError('指定区間内に発話の頭がありません')
+    if prefix and t>a:s.talk(a,t,who,prefix,mid)
+    c=s.media(8,t,b,asset,text,image=True,ae_text=dict(template=template,values=[text]),spoken_cue=cue)
+    if sound:s.se(sound,t)
     return c
   def se(s,k,t,vol=None):
     a,v,d=SE[k];a=s.full(a);d=min(d,s.A[a]['metadata']['duration']);t=r3(t)
@@ -128,7 +196,7 @@ def _at(t):
 
 def check(seq):
   """「自動」の行ごとの違反 {項目: [どこが・何が]}。空の並びなら合っている。"""
-  bad={k:[] for k in ('opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
+  bad={k:[] for k in ('duration','accent-timing','opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
                       'ending','music','sound-repeat','lanes','center-mincho')}
   tracks=seq.get('tracks') or [];end=seq.get('duration') or 0
   clips=[c for t in tracks for c in t.get('clips',[])]
@@ -151,6 +219,8 @@ def check(seq):
   body=t1 or 0
   # 字幕
   low=[c for c in clips if c.get('text') and st(c).get('font')==TALK['font'] and st(c).get('y')==TALK['y'] and a(c)>=body]
+  if end>900:bad['duration'].append(f'{_at(end)} 締めまで含めて15分を超える')
+  bad['accent-timing']=_emphasis_errors(clips,low,body)
   keys=('color','outlineColor','fontSize','outlineWidth')
   forms=[tuple(ST[w][k] for k in keys) for w in 'SM']
   for c in low:
