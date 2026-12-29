@@ -145,7 +145,7 @@ def _band_errors(clip):
 
 def topic_style(text):
     """Use the visible ink of Kozuka H. Keep a conservative fallback off the editing Mac."""
-    if not text.strip() or '\n' in text or text != text.strip():
+    if not text.strip() or len(text.splitlines()) != 1 or text != text.strip():
         raise ValueError('左上の札は前後の空白を除いた1行にしてください')
     left, top, right, bottom = TOPIC_BOX
     font = _topic_font()
@@ -191,13 +191,14 @@ def _layout_errors(clips, bad):
         if 'title_band' in c or label.startswith(('タイトル｜', '題の帯')):
             bad['title-band'].extend(name+' '+reason for reason in _band_errors(c))
         style = c.get('style')
-        if not isinstance(style, dict) or not c.get('text'):
+        if not isinstance(style, dict):
             continue
-        if label != '左上の話題' and not (style.get('y', 0) > .80 and style.get('x', 0) < -.15):
+        if label != '左上の話題' and not (c.get('text') and (style.get('y') or 0) > .80
+                                      and (style.get('x') or 0) < -.15):
             continue
         topics.append(c)
         try:
-            expected = topic_style(c['text'])
+            expected = topic_style(c.get('text') or '')
             valid = (style.get('font') == ST['topic']['font'] and style.get('textAlign') == 'center'
                      and not style.get('letterSpacing') and style.get('maxWidth', .88) >= .30
                      and abs(style['fontSize'] - expected['fontSize']) <= .02
@@ -206,7 +207,7 @@ def _layout_errors(clips, bad):
         except (KeyError, ValueError, TypeError):
             valid = False
         if not valid:
-            bad['topic-layout'].append(name+' 左上の札の文字の大きさ・位置 '+c['text'][:18])
+            bad['topic-layout'].append(name+' 左上の札の文字の大きさ・位置 '+(c.get('text') or '')[:18])
         if not any(p['timeline_start'] <= at+.03 and p['timeline_end'] >= c['timeline_end']-.03
                    and _pose(p.get('transform') or {}) == (1, 0, 0) and not p.get('motion_keys')
                    for p in plates):
@@ -252,7 +253,8 @@ def _camera_errors(tracks):
         return []
     inserts = {c['id']: c for t in tracks[1:] if t.get('type') == 'video'
                for c in t['clips'] if c.get('id') and c.get('asset_id')
-               and not str(c['asset_id']).startswith(AID['top']) and c.get('opacity', 1) > 0}
+               and not str(c['asset_id']).startswith(AID['top']) and c.get('opacity', 1) > 0
+               and not (c.get('label') or '').startswith(('LINE案内', '最後のLINE案内'))}
     errors = []
     last = None
     for c in sorted(tracks[0]['clips'], key=lambda clip: clip['timeline_start']):
@@ -265,17 +267,20 @@ def _camera_errors(tracks):
         poses = [_pose(c.get('transform') or {})]+[_pose(k) for k in c.get('motion_keys') or []]
         spec = c.get('portrait') or {}
         face, side = spec.get('face_x'), spec.get('right')
-        if last and last[0] == c['asset_id'] and abs(last[1]-a) <= .04:
+        if last and last[0] == c['asset_id'] and abs(last[1]-a) <= .04 and last[3] == side:
             z, x, _ = last[2]
-            if z > 1 and abs(z-poses[0][0]) < .001 and abs(x-poses[0][1]) > .001:
-                errors.append(_at(a)+' 寄ったまま左右にずれる')
-        last = c['asset_id'], b, poses[-1]
+            if z > 1 and poses[0][0] > 1 and (abs(z-poses[0][0]) > .001 or abs(x-poses[0][1]) > .001):
+                errors.append(_at(a)+' 寄ったまま倍率か横位置が跳ねる')
+        last = c['asset_id'], b, poses[-1], side
         if max(z for z, _, _ in poses) <= 1:
             continue
+        if any(abs(x-x2) > .001 and abs(z-z2) < .001
+               for (z, x, _), (z2, x2, _) in zip(poses, poses[1:])):
+            errors.append(_at(a)+' 同じ倍率のまま左右に動く')
         if side:
             d = inserts.get(side)
             if (not d or d['timeline_start'] > a+.033 or d['timeline_end'] < b-.033
-                    or (d.get('transform') or {}).get('x', 0) <= 0):
+                    or any(p.get('x', 0) <= 0 for p in (d.get('motion_keys') or [d.get('transform') or {}]))):
                 errors.append(_at(a)+' 人物を左へ寄せている間に右の素材がない')
         if not isinstance(face, (int, float)) or not 0 <= face <= 1:
             errors.append(_at(a)+' 寄りの基準にした顔の位置が不明')
@@ -442,7 +447,7 @@ def check(seq):
   for c in mid:   # 真ん中か、通常字幕の位置か。その間は配置ミスに見える
     if st(c).get('fontSize')!=TALK['fontSize'] or st(c).get('font')!=ST['center']['font']:
       bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝は補足も会話字幕と同じ大きさ')
-    if min(abs(st(c).get('y',0)-y) for y in (ST['center']['y'], TALK['y']))>.02:bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝が所定の位置から外れている')
+    if min(abs((st(c).get('y') or 0)-y) for y in (ST['center']['y'], TALK['y']))>.02:bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝が所定の位置から外れている')
   # 案内と締め
   small=sorted((a(c),z(c)) for c in clips if 'LINE' in lab(c) and '案内' in lab(c) and a(c)>=body and z(c)<end-12)
   runs=[]

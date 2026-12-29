@@ -1,6 +1,7 @@
 """スヤの次回の初稿で、文字・枠・カメラのずれを止める。"""
 
 import pytest
+from PIL import Image, ImageDraw
 
 from app.services import suya_kata as K
 
@@ -37,6 +38,8 @@ def test_topic_old_and_new_and_manual_reposition():
     b['style']['y'] -= .02
     c['style']['x'] += .03
     assert len(check(k)['topic-layout']) == 3
+    k.O[5][0]['timeline_end'] = 9
+    assert any('枠がない' in item for item in check(k)['topic-layout'])
     with pytest.raises(ValueError):
         k.topics([(13, 'とても長い話題名'*6)], 16)
 
@@ -46,7 +49,12 @@ def test_title_panels_check_ink_inside_each_cell():
     title = k.media(3, 0, 5, 'opening', 'タイトル｜投資')
     assert check(k)['title-band']
     boxes = [(0, 0, 560, 80), (560, 0, 940, 80)]
-    cells = [K.band_cell(box, (480, 66)) for box in boxes]
+    cells = []
+    for box in boxes:
+        x, y, u, v = K.band_cell(box, (480, 66))['ink']
+        mask = Image.new('L', (940, 80))
+        ImageDraw.Draw(mask).rectangle((x, y, u-1, v-1), fill=255)
+        cells.append(K.measure_cell(box, mask))
     K.title_band(title, cells)
     assert not check(k)['title-band']
     title['title_band']['cells'][1]['ink'] = [602, 18, 939, 68]
@@ -79,6 +87,9 @@ def test_no_empty_right_or_retracking_even_if_two_anchors_were_requested():
     for c, fx in zip(parts, [.42, .47]):
         K.portrait([c], fx)
     assert check(k)['camera']
+    K.portrait(parts, .41)
+    parts[0]['motion_keys'] = [dict(t=0, **parts[0]['transform']), dict(t=.5, scale=1.28, x=0)]
+    assert any('同じ倍率' in item for item in check(k)['camera'])
     right = k.media(3, 0, 2, 'demo', '右の実演', tf=(.42, .24, 0))
     K.portrait(parts, .41, scale=1.28, right=right)
     assert not check(k)['camera']
