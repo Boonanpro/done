@@ -457,7 +457,7 @@ def test_case_sheets_open_only_the_right_examples(draft_case):
     D, _ = draft_case
     for case, client in D.CASES.items():
         plan = D.sheet(case)
-        assert all(client in v['example']['case'] for v in plan['opened'].values()
+        assert all(any(n in v['example']['case'] for n in client) for v in plan['opened'].values()
                    if isinstance(v, dict) and 'example' in v)
     plan = D.sheet('suya-youtube')
     assert {'caption', 'accent', 'real', 'cut', 'privacy', 'ending'} <= plan['checks'].keys()
@@ -505,6 +505,69 @@ def test_draft_must_match_the_current_edit_and_examples(draft_case, monkeypatch,
     assert _run(monkeypatch, path, room='editor', last='初稿です') == ''
     with D.sources.database() as db:
         assert D.state('asset','work',db)['delivered']
+
+
+def _saved_link(D, monkeypatch, gate, ago):
+    import time
+    feed = gate / 'feed.jsonl'
+    feed.write_text(json.dumps({'n': 1, 't': time.time() - ago}))
+    monkeypatch.setattr(D.td, 'edit_feed_path', lambda room, work: feed)
+    monkeypatch.setattr(G, 'is_editor_room', lambda _: False)
+    from datetime import datetime, timedelta, timezone
+    turn = dict(_turn('編集しといて'), timestamp=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
+    return _transcript(gate, [turn])
+
+
+LINK = '[エディターで開く](https://dan.paina.info/production-workspace?room_id=asset&content_id=work)'
+
+
+def test_work_built_outside_the_editor_room_is_checked_before_its_link(draft_case, monkeypatch, gate):
+    D, _ = draft_case
+    path = _saved_link(D, monkeypatch, gate, ago=60)
+    out = _run(monkeypatch, path, last='16分に編集して保存しました。' + LINK)
+    assert 'block' in out and '点検が未完了' in out and '--work work' in out
+    with D.sources.database() as db:   # 一度渡した作品は、直しのたびに止めない
+        D.save('asset', 'work', db, dict(case='suya-youtube', delivered=True))
+    assert _run(monkeypatch, path, last='直しました。' + LINK) == ''
+
+
+def test_a_link_to_a_work_not_touched_this_turn_passes(draft_case, monkeypatch, gate):
+    D, _ = draft_case
+    path = _saved_link(D, monkeypatch, gate, ago=3600)
+    assert _run(monkeypatch, path, last='リンクです。' + LINK) == ''
+
+
+def test_late_feedback_of_the_previous_work_must_be_answered(draft_case, monkeypatch):
+    D, item = draft_case
+    from app.services import editor_rooms
+    old = dict(id='old', title='スヤさん3本目', timeline={})
+    other = dict(id='nk', title='中村さん LINE特典', timeline={})
+    monkeypatch.setattr(D.td, '_read_contents_raw', lambda _: [item, old, other])
+    monkeypatch.setattr(editor_rooms, 'feedback_scope', lambda r: ('asset', {'e-old': 'old', 'e-nk': 'nk'}.get(r, 'work')))
+    begun = []
+    monkeypatch.setattr(V, 'maybe_start', lambda today_max=3, create=None: begun.append(today_max))
+    say = lambda i: [dict(id=i, kind='feedback', text='15分以下にして')]
+    with V.editing() as data:
+        data['jobs']['j'] = dict(id='j', status='case_only')
+        data['records'] += [dict(id='1', room='e-old', feedback=say('late'), job=None),
+                            dict(id='2', room='e-old', feedback=say('learned'), job='j'),
+                            dict(id='3', room='e-nk', feedback=say('other-case'), job=None),
+                            dict(id='4', room='e-now', feedback=say('own'), job=None)]
+    plan = D.start('asset', 'work', 'suya-youtube', 'e-now')
+    assert set(plan['waiting']) == {'late'} and begun == [None]
+    report = dict(sequence=plan['sequence'], revision=plan['revision'], checks={})
+    with pytest.raises(ValueError, match='15分以下にして'):
+        D.verify('asset', 'work', report)
+    with pytest.raises(ValueError, match='点検項目'):   # 答えた後は、いつもの点検へ進む
+        D.verify('asset', 'work', dict(report, waiting={'late': '14分20秒に収めた'}))
+
+
+@pytest.mark.parametrize('title,case', [
+    ('投資チャンネル①｜S&P500だけで十分？', 'kosmos-invest'), ('VSL｜エンジェル投資家養成講座（バフェ犬さんインタビュー）', 'kosmos-invest'),
+    ('スヤさん6本目｜2026年 課金してよかったAI', 'suya-youtube')])
+def test_case_is_read_from_the_title(title, case):
+    from app.services import video_first_draft as D
+    assert D.infer(title) == case
 
 
 def kata_keys():
@@ -733,3 +796,28 @@ def test_link_only_handoff_without_transcript_and_unchanged_retry(draft_case, ga
     assert '初稿' in D.delivery('development', link)
     assert 'content_id' in _run(monkeypatch, '', last='/production-workspace?room_id=asset')
     assert '初稿' in _run(monkeypatch, '', last='スヤさんの動画が完成しました。')
+
+
+def test_waiting_notes_are_covered_once_and_new_notes_block_handoff(draft_case, monkeypatch):
+    D, item = draft_case
+    incoming = {'a': 'いつも通りの帯を使う'}
+    carry = {'old/a/'+D.digest(incoming['a'])[:16]: dict(keys=['qr'], reason='前回の案内と同じ帯を使う')}
+    assert not D.unanswered(incoming, {'carry': carry})
+    assert D.unanswered({'a':'大きくして'}, {'carry':carry}) == ['a']
+    monkeypatch.setattr(D, 'waiting', lambda *_: incoming)
+    verified = dict(sequence=D.shape('asset', item)['hash'],revision=D.sheet('suya-youtube')['revision'])
+    assert '未反映' in D.first_handoff('asset', item, dict(verified=verified), 'suya-youtube')
+    verified['waiting'] = {'a':'いつもの無料動画講座の帯を使用'}
+    assert not D.first_handoff('asset', item, dict(verified=verified), 'suya-youtube')
+    incoming['b'] = 'サービス名は公式のロゴで'
+    assert '未反映' in D.first_handoff('asset', item, dict(verified=verified), 'suya-youtube')
+
+
+def test_daily_limit_is_lifted_for_next_edit_only(ledger):
+    with V.editing() as data:
+        data['jobs']['first'] = dict(id='first', day=V.now().astimezone(V.JST).date().isoformat(), status='case_only')
+        data['records'].append(dict(room='e', id='second', job=None, feedback=[dict(id='late')]))
+    calls = []
+    run = lambda limit: V.maybe_start(today_max=limit, create=lambda job, room: calls.append(room))
+    assert not run(1) and calls == []
+    assert run(None) and calls == ['e']

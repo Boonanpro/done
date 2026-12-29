@@ -67,7 +67,7 @@ def main(argv=None):
                     with open(a.output, 'x', encoding='utf-8') as stream:
                         os.fchmod(stream.fileno(), 0o600)
                         json.dump(out, stream, ensure_ascii=False, indent=2)
-                    out = {k: out[k] for k in ('case', 'revision', 'sequence', 'checks', 'violations', 'carry')}
+                    out = {k: out[k] for k in ('case', 'revision', 'sequence', 'checks', 'violations', 'carry', 'waiting')}
             elif a.action == 'score':
                 out = D.score(a.room, a.work)
             else:
