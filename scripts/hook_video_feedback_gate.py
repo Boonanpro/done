@@ -23,8 +23,6 @@ exit 0 = 通す / stdout に {"decision":"block","reason":…} = 続けさせる
 from __future__ import annotations
 
 import hashlib
-import html
-from urllib.parse import parse_qs, urlsplit
 import json
 import os
 import re
@@ -258,66 +256,27 @@ def is_handoff(final: str) -> bool:
     return False
 
 
-WORK_LINK = re.compile(
-    r"""(?<![\w./:-])(?:https?://dan\.paina\.info)?/production-workspace/?\?[^\s<>\])"'、。】）]+""", re.I)
-
-
-def linked_works(text):
-    """Only handoffs in the outgoing answer. Ignore URLs in tool results and user messages."""
-    links = {}
-    for match in WORK_LINK.finditer(html.unescape(text or '').replace('\\&', '&')):
-        query = parse_qs(urlsplit(match.group()).query)
-        room, work = query.get('room_id'), query.get('content_id')
-        if not room or not work:
-            raise ValueError("エディターのリンクに room_id と content_id が必要です")
-        if len(room) != 1 or len(work) != 1 or not all(re.fullmatch(r'[\w-]+', v) for v in room + work):
-            raise ValueError('リンクの素材の部屋と作品を一つずつ指定してください')
-        links[room[0], work[0]] = None
-    return list(links)
-
-
 def editor_gate(room, final, videos, turn_tools, results):
     edited = any(re.search(r'timeline__([a-z_]+)', name) and name.split('__')[-1].startswith(
         ('apply_edits', 'append_', 'add_', 'insert_', 'auto_caption', 'report_result', 'export_', 'commit',
          'set_clip', 'trim_clip', 'move_clip', 'remove_clip', 'ripple_delete', 'place_envato'))
         for name in turn_tools)
     handoff = is_handoff(final)
-    # A saved work can be handed off from any room, even without timeline tools.
-    links = []
-    if '/production-workspace' in final:
-        from app.services import video_first_draft
-        try:
-            links = linked_works(final)
-            for asset_room, work in links:
-                reason = video_first_draft.deliver_work(asset_room, work, final)
-                if reason:
-                    block(reason + '。' + TOOL + ' と talking-demo-editing/first-draft.md を参照。')
-                    return True
-        except Exception as exc:
-            block(f'リンク先が未照合です。{str(exc)[:160]}')
-            return True
-    if not room or not (edited or videos or handoff):
-        return False
-    if not videos and re.search(r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final):
-        return False
+    linked = '/production-workspace' in final
     talking = '# 話す人と実物で見せる動画の編集' in results
-    known = is_editor_room(room)
-    if not known and (links or not (edited or handoff and (
-            talking or re.search(r'スヤ|素屋|タイムライン|エディターに', final)))):
+    stopped = not videos and re.search(
+        r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final)
+    local = bool(room and not stopped and (edited or videos or handoff) and is_editor_room(room))
+    # A just-created editor might not yet be in the editor cache.
+    explicit = bool(edited or handoff and (talking or re.search(r'スヤ|素屋|タイムライン|エディターに', final)))
+    if not linked and not local and (not explicit or stopped):
         return False
     try:
-        from app.services import editor_rooms, video_first_draft
-        scope = editor_rooms.feedback_scope(room)
-        if scope in links:
-            return False
-        if scope:
-            error = video_first_draft.deliver_work(*scope, final, talking=talking)
-        elif not videos and not links:
-            error = '作品を特定できません。初稿を渡す時は作品ごとのエディターリンクを付けてください'
-        else:
-            return False
+        from app.services import video_first_draft
+        error = video_first_draft.delivery(
+            room, final, talking=talking, local=local, require_work=explicit and not videos and not stopped)
     except Exception as exc:
-        error = f'初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
+        error = f'未照合です。初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
     if error:
         block(error + '。' + TOOL + ' と talking-demo-editing/first-draft.md を参照。')
         return True

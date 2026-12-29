@@ -1,5 +1,7 @@
 """Per-work evidence for the first edit. The case sheet is also the machine-readable checklist."""
 import hashlib
+import html
+from urllib.parse import parse_qs, urlsplit
 import json
 import re
 from pathlib import Path
@@ -395,13 +397,40 @@ def thumbnail_gate(room, item, case=None):
     return f"サムネ「{item.get('title')}」の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}"
 
 
-def delivery(editor, final, *, talking=False):
-    """Resolve the editor for a linkless handoff."""
+WORK_LINK = re.compile(
+    r"""(?<![\w./:-])(?:https?://dan\.paina\.info)?/production-workspace/?\?[^\s<>\])"'、。】）]+""", re.I)
+
+
+def linked_works(text):
+    """Only handoffs in the outgoing answer. Ignore URLs in tool results and user messages."""
+    links = {}
+    for match in WORK_LINK.finditer(html.unescape(text or '').replace('\\&', '&')):
+        query = parse_qs(urlsplit(match.group()).query)
+        room, work = query.get('room_id'), query.get('content_id')
+        if not room or not work:
+            raise ValueError("エディターのリンクに room_id と content_id が必要です")
+        if len(room) != 1 or len(work) != 1 or not all(re.fullmatch(r'[\w-]+', v) for v in room + work):
+            raise ValueError('リンクの素材の部屋と作品を一つずつ指定してください')
+        links[room[0], work[0]] = None
+    return list(links)
+
+
+def delivery(editor, final, *, talking=False, local=True, require_work=False):
+    """An editor URL identifies the work even outside its editing conversation."""
     from app.services import editor_rooms
-    scope = editor_rooms.feedback_scope(editor)
-    if not scope:
+    links = linked_works(final)
+    for room, work in links:
+        reason = deliver_work(room, work, final, talking=talking)
+        if reason:
+            return reason
+    if not local and (links or not require_work):
         return ''
-    return deliver_work(*scope, final, talking=talking)
+    scope = editor_rooms.feedback_scope(editor) if editor else None
+    if scope and scope not in links:
+        return deliver_work(*scope, final, talking=talking)
+    if not scope and not links and require_work:
+        return '作品を特定できません。初稿を渡す時は作品ごとのエディターリンクを付けてください'
+    return ''
 
 
 def deliver_work(room, work, final, *, talking=False):

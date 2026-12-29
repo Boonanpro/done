@@ -720,3 +720,16 @@ def test_legacy_emphasis_requires_real_word_evidence(draft_case):
     words[0]['start'] = 0
     del rows['accent-timing']
     D.verify('asset', 'work', report)
+
+
+def test_link_only_handoff_without_transcript_and_unchanged_retry(draft_case, gate, monkeypatch):
+    D, _ = draft_case
+    link = '[完成した動画](/production-workspace?room_id=asset&content_id=work)'
+    assert '初稿' in _run(monkeypatch, '', room='', last=link)
+    path = _transcript(gate, [_turn('完成版をください'),
+        {'type': 'response_item', 'payload': {'type':'message', 'role':'assistant',
+         'content':[{'type':'output_text','text':link}]}}])
+    assert '初稿' in _run(monkeypatch, path, room='development', last='REPLY_UNCHANGED')
+    assert '初稿' in D.delivery('development', link)
+    assert 'content_id' in _run(monkeypatch, '', last='/production-workspace?room_id=asset')
+    assert '初稿' in _run(monkeypatch, '', last='スヤさんの動画が完成しました。')
