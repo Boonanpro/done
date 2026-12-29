@@ -16,6 +16,8 @@
 いつも黙って通し、11/9 から1件も記録されていなかった）。
 エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
 仕分けて記録する（番を待たせない）。
+ほかの部屋で組んだ作品も、この番で保存した物のリンクを初めて渡す時に同じ照合をする（2026-12-29 スヤさん6本目は
+別の部屋で組んだので、点検表との照合が1回も動かなかった）。
 作品の部屋に本人がLoomを貼った場合は、同じ作品に録画ごとの時刻付き全文が届くまで止める。
 動画納品の点検で同じ理由で止めるのは2回まで。
 exit 0 = 通す / stdout に {"decision":"block","reason":…} = 続けさせる（Claude と Codex で同じ形）。
@@ -47,7 +49,7 @@ ATTACH_TOOL = re.compile(r"attach_image$")
 TOOL = "python /Users/mikihonda/done/scripts/video_learning.py"
 
 
-def read_transcript(path: str, turn_tools=None, replies=None) -> tuple[str, list[str], str]:
+def read_transcript(path: str, turn_tools=None, replies=None, started=None) -> tuple[str, list[str], str]:
     """(この作業で読んだ道具の結果の文字（最後の要約より後）, このターンで渡した動画の URL, 本人の言葉)。"""
     owner_text = ""
     results: list[str] = []
@@ -79,6 +81,8 @@ def read_transcript(path: str, turn_tools=None, replies=None) -> tuple[str, list
                 if not companion and _is_turn_start(content):
                     owner_text = owner_words(content)
                     delivered = []
+                    if started is not None:
+                        started.append(d.get("timestamp"))
                     if turn_tools is not None:
                         turn_tools.clear()
                     if replies is not None:
@@ -118,6 +122,8 @@ def read_transcript(path: str, turn_tools=None, replies=None) -> tuple[str, list
             elif pt == "message" and p.get("role") == "user" and _is_turn_start(p.get("content")):
                 owner_text = owner_words(p.get("content"))
                 delivered = []
+                if started is not None:
+                    started.append(d.get("timestamp"))
                 if turn_tools is not None:
                     turn_tools.clear()
                 if replies is not None:
@@ -277,6 +283,32 @@ def editor_gate(room, final, videos, turn_tools, results):
     return False
 
 
+def linked_gate(final: str, since: float) -> bool:
+    """エディターの部屋の外から、組んだ作品のリンクを渡す返事（2026-12-29）。"""
+    if "production-workspace?" not in (final or ""):
+        return False
+    if re.search(r'中断|中止|停止しま|点検でき|作業途中|未完成|完了でき|できませんでした', final):
+        return False
+    from app.services import video_first_draft
+    try:
+        error = video_first_draft.linked_delivery(final, since)
+    except Exception as exc:  # noqa: BLE001
+        error = f'初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
+    if error:
+        block(error + '。エディターの部屋の外で組んだ作品も、渡す前に点検表の全部の行を照らす。' + TOOL
+              + ' と talking-demo-editing/first-draft.md を参照。' + REWRITE)
+        return True
+    return False
+
+
+def turn_started(marks: list) -> float:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(marks[-1]).replace("Z", "+00:00")).timestamp()
+    except (IndexError, ValueError):
+        return float("inf")   # 始まりが分からない時は止めない
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
@@ -290,7 +322,8 @@ def main() -> int:
         return 0
     turn_tools = set()
     replies = []
-    results, delivered, owner_text = read_transcript(path, turn_tools, replies)
+    started: list = []
+    results, delivered, owner_text = read_transcript(path, turn_tools, replies, started)
     if payload.get("hook_event_name") != "SubagentStop":
         from app.services.owner_recordings import loom_ids
         ids = list(dict.fromkeys(i.lower() for i in loom_ids(owner_text)))
@@ -306,6 +339,8 @@ def main() -> int:
             if editor_gate(room, final, videos, turn_tools, results):
                 return 0
             start_sweep(room)
+        elif payload.get("hook_event_name") != "SubagentStop":
+            linked_gate(final, turn_started(started))
         return 0
     session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])
     if not skill_read(results):
@@ -332,7 +367,8 @@ def main() -> int:
                 "--applied \"<当てはめた所を納品版の分・秒で。無ければ理由>\" --video \"<版>\"\n"
                 "（ほかの話が多い時は --rest-other で、指摘以外を全部ほかの話にできる）。"
                 "記録すると、裏で動画の手順書を育てる仕事が起きる。" + REWRITE)
-    editor_gate(room, final, videos, turn_tools, results)
+    if not editor_gate(room, final, videos, turn_tools, results) and not is_editor_room(room):
+        linked_gate(final, turn_started(started))
     return 0
 
 

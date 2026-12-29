@@ -319,8 +319,9 @@ def _job_alive(job: dict) -> bool:
     return bool(saved) and saved.get('state') not in state.TERMINAL
 
 
-def maybe_start(today_max: int = DAILY_MAX, create=None) -> str | None:
-    """順番待ちの指摘があり、動いている学習の仕事が無く、今日の本数が上限より少なければ、1本起こす。"""
+def maybe_start(today_max: int | None = DAILY_MAX, create=None) -> str | None:
+    """順番待ちの指摘があり、動いている学習の仕事が無く、今日の本数が上限より少なければ、1本起こす。
+    today_max=None: 上限を見ない（同じ案件の次の動画がその指摘を待っている時）。"""
     create = create or _create_job
     if os.environ.get('DAN_VIDEO_LEARNING_NO_JOBS') == '1':   # 試しの記録（学習の仕事を起こさない）
         return None
@@ -337,7 +338,7 @@ def maybe_start(today_max: int = DAILY_MAX, create=None) -> str | None:
         day = now().astimezone(JST).date().isoformat()
         started = sum(1 for j in data['jobs'].values() if j.get('day') == day)
         waiting = [r for r in data['records'] if r['feedback'] and not r.get('job')]
-        if not waiting or started >= today_max:
+        if not waiting or (today_max is not None and started >= today_max):
             return None
         job_id = str(uuid.uuid4())
         room = waiting[-1]['room']
