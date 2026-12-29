@@ -81,7 +81,7 @@ HEAD = '''# サムネの実例集（直す前と直した後）
 ## 使い方
 
 1. サムネを作り始める前に、下の見出しと各組の1行を読み、作る物に近い組の絵（img/<id>.jpg）を開く。同じ案件の組を先に。
-2. 右の絵を「この水準」として、この動画だけの場面と素材で作る（作る順番は ../thumbnail.md の最初の節）。絵・人物・背景・配置をそのまま写さない。
+2. 右の絵から、指摘に応じて直した点だけを読み取る。途中案や確認中の案を採用済みと扱わない。今回の素材で作り、[競合の中で比べる](../thumbnail.md#6-競合の一覧で候補を絞る)。
 3. 出来たサムネを組の左右と並べ、左（直す前）と同じ不都合が残っていないかを見る。
 4. みきさんにサムネを直されたら、ここに組を足す。直した後の絵がまだ無ければ、直す前だけで足して aim に目指す所を書く。
 '''
@@ -95,7 +95,8 @@ def write_index(pairs):
     for k, es in kinds.items():
         lines += [f'## {k}', '']
         for e in es:
-            lines.append(f"- **{e['id']}**（{e['case']}・{e['video']}）{e['role']}。{e['lesson']}  ")
+            br = f"（右は{e['after_label']}）<br>" if e.get('source') and e.get('after_label') else "  "
+            lines.append(f"- **{e['id']}**（{e['case']}・{e['video']}）{e['role']}。{e['lesson']}{br}")
             lines.append(f"  {'みきさんの決まり（要約）' if e.get('summary') else 'みきさん'}「{e['words']}」 → `img/{e['id']}.jpg`")
         lines.append('')
     (EX / 'INDEX.md').write_text('\n'.join(lines), encoding='utf-8')
