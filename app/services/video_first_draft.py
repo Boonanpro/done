@@ -47,6 +47,7 @@ def content(room, work):
 
 
 def infer(title):
+    title = (title or '').replace('素屋', 'スヤ')
     found = [k for k, name in CASES.items() if name in title]
     return found[0] if len(found) == 1 else None
 
@@ -120,8 +121,10 @@ def sheet(case):
                 opened[ref]['text'] = path.read_text(encoding='utf-8')
     if not checks:
         raise ValueError('初稿の点検表がありません')
-    return dict(case=case, checks=checks, pages=pages, opened=opened,
-                revision=digest([pages, opened]))
+    revision = [pages, opened]
+    if case == 'suya-youtube':
+        revision.append(hashlib.sha256(Path(__file__).with_name('suya_kata.py').read_bytes()).hexdigest())
+    return dict(case=case, checks=checks, pages=pages, opened=opened, revision=digest(revision))
 
 
 def automatic(case, seq=None, docs=None):
@@ -162,12 +165,66 @@ def save(room, work, db, data):
                (room, work, json.dumps(data, ensure_ascii=False)))
 
 
+def previous_feedback(room, item, case):
+    """Pull originals at brief, verification and handoff, independent of the learning queue."""
+    from app.services.thumbnail_doc import is_thumbnail
+    if case != 'suya-youtube' or is_thumbnail(item):
+        return {}
+    with sources.database() as db:
+        state(room, item['id'], db)  # initialize the ledger if this is the first brief
+        known = {work: json.loads(raw) for work, raw in db.execute(
+            'SELECT work,data FROM first_draft WHERE room=? AND work<>?', (room, item['id']))}
+    prior = []
+    for row in td._read_contents_raw(room):
+        data = known.get(row['id'])
+        if not data or data.get('case') != case or is_thumbnail(row):
+            continue
+        if row.get('created_at') and item.get('created_at') and row['created_at'] >= item['created_at']:
+            continue
+        prior.append((row.get('created_at') or '', row['id'], data))
+    prior.sort(reverse=True)
+    # Start with the two most recent cuts (including the one still being reviewed).
+    # Keep tracking late written notes on older works already seen by a brief.
+    covered, tracking = {}, set()
+    for _, _, data in prior:
+        if data.get('delivered'):
+            covered.update(data.get('verified', {}).get('carry', {}))
+            tracking.update(data.get('watch_works', []))
+    rows = {}
+    for index, (_, work, data) in enumerate(prior):
+        if index >= 2 and work not in tracking:
+            continue
+        notes = feedback(data, room, work)
+        if index < 2:
+            for msg in V.pending(data['editor'], before_first=True):
+                notes[msg['id']] = msg['content']
+        for mid, text in notes.items():
+            key = f'{work}/{mid}/{digest(text)[:16]}'
+            if key not in covered:
+                rows[key] = text
+    return rows
+
+
+def check_previous(carry, report, checks):
+    answers = report.get('carry', {})
+    if not isinstance(answers, dict) or set(answers) != set(carry):
+        raise ValueError('前作の指摘を一件ずつ照合してください。brief の carry を確認してください')
+    for key, text in carry.items():
+        row = answers[key]
+        keys = row.get('keys')
+        if (not isinstance(keys, list) or not set(keys) <= set(checks)
+                or len(row.get('reason', '').strip()) < 8
+                or (not keys and row.get('scope') not in ('one-off', 'other'))):
+            raise ValueError('前作の指摘と点検表の項目、その回限りなら理由が必要です ' + text[:60])
+
+
 def start(room, work, case, editor):
     item = content(room, work)
     if infer(item['title']) not in (None, case):
         raise ValueError('作品と案件が違います')
     plan = sheet(case)
     now = shape(room, item)
+    plan['carry'] = previous_feedback(room, item, case)
     if not rows_for(plan['checks'], now['thumb']):
         raise ValueError('この案件にサムネの点検表がありません')
     with sources.database() as db:
@@ -176,6 +233,8 @@ def start(room, work, case, editor):
         if data and data['case'] != case:
             raise ValueError('登録済みの案件と違います')
         data.update(case=case, editor=editor, title=item['title'], revision=plan['revision'])
+        data['carry_hash'] = digest(plan['carry'])
+        data['watch_works'] = sorted({key.split('/')[0] for key in plan['carry']})
         data.setdefault('baseline', plan['checks'])
         data.setdefault('baseline_revision', plan['revision'])
         data.setdefault('reviews', {})
@@ -189,7 +248,11 @@ def start(room, work, case, editor):
 
 
 def verify(room, work, report):
-    now = shape(room, content(room, work))
+    item = content(room, work)
+    now = shape(room, item)
+    with sources.database() as db:
+        case = state(room, work, db).get('case')
+    carry = previous_feedback(room, item, case)
     clips = now['ids']
     if not clips or report.get('sequence') != now['hash']:
         raise ValueError('現在のタイムラインと照合してください')
@@ -201,6 +264,9 @@ def verify(room, work, report):
         plan = sheet(data['case'])
         if plan['revision'] != data['revision'] or plan['revision'] != report.get('revision'):
             raise ValueError('型か点検表が変わりました。再度開いてください')
+        if data.get('carry_hash', digest({})) != digest(carry):
+            raise ValueError('前作の指摘が変わりました。brief を開き直してください')
+        check_previous(carry, report, plan['checks'])
         rows = report.get('checks', {})
         if not isinstance(rows, dict):
             raise ValueError('点検表の形式が違います')
@@ -208,9 +274,22 @@ def verify(room, work, report):
         machine = {k for k, v in wanted.items() if v['refs'] == [AUTO]}
         if set(rows) - machine != set(wanted) - machine:
             raise ValueError('点検項目の過不足 ' + str((set(rows) - machine) ^ (set(wanted) - machine)))
+        # Existing edits can supply their word evidence without rewriting the saved timeline.
+        if data['case'] == 'suya-youtube' and not now['thumb'] and report.get('spoken_cues'):
+            from copy import deepcopy
+            seq = deepcopy(now['seq'])
+            cues = report['spoken_cues']
+            targets = {c['id']: c for t in seq['tracks'] for c in t['clips'] if c.get('ae_text')}
+            if not isinstance(cues, dict) or not cues.keys() <= targets.keys():
+                raise ValueError('大文字のクリップIDを確認してください')
+            for ident, cue in cues.items():
+                targets[ident].setdefault('spoken_cue', cue)
+            now['seq'] = seq
         bad = automatic(data['case'], now['seq'], now['docs'])
         broken = {k: bad[k][:8] for k in sorted(machine)
-                  if bad[k] and len(rows.get(k, {}).get('skip', '').strip()) < 8}
+                  if bad[k] and (k == 'accent-timing' or len(rows.get(k, {}).get('skip', '').strip()) < 8)}
+        if 'accent-timing' in broken:
+            raise ValueError('大文字と発話の時刻を照合してください ' + '、'.join(broken['accent-timing']))
         if broken:
             raise ValueError('ひな形と違う所があります。直すか、理由を skip に書いてください '
                              + json.dumps(broken, ensure_ascii=False))
@@ -233,6 +312,8 @@ def verify(room, work, report):
         if not observations:
             raise ValueError('全項目が対象外です')
         data.update(verified=report, at=V.now().isoformat())
+        if data['case'] == 'suya-youtube' and not now['thumb']:
+            data.pop('delivered', None)  # Check incoming notes again at handoff.
         save(room, work, db, data)
     left = {k: v['skip'] for k, v in rows.items() if v.get('skip')}
     return dict(checked=len(observations), automatic=len(machine), skipped=len(left), reasons=left)
@@ -315,13 +396,17 @@ def thumbnail_gate(room, item, case=None):
 
 
 def delivery(editor, final, *, talking=False):
-    """Only the first handoff needs a frame-by-frame checklist. Revisions still need feedback accounting."""
+    """Resolve the editor for a linkless handoff."""
     from app.services import editor_rooms
-    from app.services.thumbnail_doc import is_thumbnail, thumbnails_of
     scope = editor_rooms.feedback_scope(editor)
     if not scope:
         return ''
-    room, work = scope
+    return deliver_work(*scope, final, talking=talking)
+
+
+def deliver_work(room, work, final, *, talking=False):
+    """Resolve by work identity. An unrelated sending room never supplies its feedback."""
+    from app.services.thumbnail_doc import is_thumbnail, thumbnails_of
     item = content(room, work)
     if is_thumbnail(item):
         return thumbnail_gate(room, item)
@@ -331,15 +416,18 @@ def delivery(editor, final, *, talking=False):
     if not case:
         return '初稿の案件が未指定です。制作の部屋と作品を brief で結んでください。' if talking else ''
     args = f'--room {room} --work {work}'
-    if not data.get('delivered'):
-        verified = data.get('verified', {})
-        if (not verified or verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
-                or verified['revision'] != sheet(case)['revision']):
+    verified = data.get('verified', {})
+    changed = verified and verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
+    if not data.get('delivered') or (case == 'suya-youtube' and changed):
+        if not verified or changed or verified['revision'] != sheet(case)['revision']:
             return f'初稿の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}'
+        if set(verified.get('carry', {})) != set(previous_feedback(room, item, case)):
+            return f'前作に新しい指摘があります。brief {args} --case {case} → check {args}'
         for thumb in thumbnails_of(room, work, td._read_contents_raw(room)):
             reason = thumbnail_gate(room, thumb, case)
             if reason:
                 return reason
+    editor = data['editor']
     pending = V.pending(editor, before_first=True)
     if pending:
         return f'今回の指摘を照合する前に、未分類の発言{len(pending)}件を記録してください。pending --room {editor}'
@@ -349,6 +437,8 @@ def delivery(editor, final, *, talking=False):
     if report['count'] is not None and data.get('announced') != report['summary'] and report['summary'] not in final:
         return f"今回の動画の集計「{report['summary']}」が返事にありません。score {args}"
     if not data.get('delivered') or data.get('announced') != report['summary']:
+        if not data.get('delivered') and shape(room, content(room, work))['hash'] != verified['sequence']:
+            return '初稿の照合中に作品が変わりました。もう一度照合してください'
         with sources.database() as db:
             db.execute('BEGIN IMMEDIATE')
             latest = state(room, work, db)

@@ -14,7 +14,7 @@
 最初の動画を渡す時は、それより前の本人の言葉（作る前の指示・参考動画）も全部見る。
 部屋は video_learning.room_from_env で読む（2026-11-12: DAN_ROOM_ID だけを見ていて、常駐の Claude の部屋では
 いつも黙って通し、11/9 から1件も記録されていなかった）。
-エディターの「ダンと制作」の部屋（動画を貼らずにタイムラインを直す）では、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
+エディターのリンクは送信元を問わず、作品ごとに照合する。「ダンと制作」の部屋ではリンクがなくても、初稿を渡す時に案件・実例・作品を照合し、裏で sweep を起こして本人の言葉を
 仕分けて記録する（番を待たせない）。
 作品の部屋に本人がLoomを貼った場合は、同じ作品に録画ごとの時刻付き全文が届くまで止める。
 動画納品の点検で同じ理由で止めるのは2回まで。
@@ -23,6 +23,8 @@ exit 0 = 通す / stdout に {"decision":"block","reason":…} = 続けさせる
 from __future__ import annotations
 
 import hashlib
+import html
+from urllib.parse import parse_qs, urlsplit
 import json
 import os
 import re
@@ -256,19 +258,64 @@ def is_handoff(final: str) -> bool:
     return False
 
 
+WORK_LINK = re.compile(
+    r"""(?<![\w./:-])(?:https?://dan\.paina\.info)?/production-workspace/?\?[^\s<>\])"'、。】）]+""", re.I)
+
+
+def linked_works(text):
+    """Only handoffs in the outgoing answer. Ignore URLs in tool results and user messages."""
+    links = {}
+    for match in WORK_LINK.finditer(html.unescape(text or '').replace('\\&', '&')):
+        query = parse_qs(urlsplit(match.group()).query)
+        room, work = query.get('room_id'), query.get('content_id')
+        if not room or not work:
+            raise ValueError("エディターのリンクに room_id と content_id が必要です")
+        if len(room) != 1 or len(work) != 1 or not all(re.fullmatch(r'[\w-]+', v) for v in room + work):
+            raise ValueError('リンクの素材の部屋と作品を一つずつ指定してください')
+        links[room[0], work[0]] = None
+    return list(links)
+
+
 def editor_gate(room, final, videos, turn_tools, results):
     edited = any(re.search(r'timeline__([a-z_]+)', name) and name.split('__')[-1].startswith(
         ('apply_edits', 'append_', 'add_', 'insert_', 'auto_caption', 'report_result', 'export_', 'commit',
          'set_clip', 'trim_clip', 'move_clip', 'remove_clip', 'ripple_delete', 'place_envato'))
         for name in turn_tools)
     handoff = is_handoff(final)
-    if not (edited or videos or handoff) or not is_editor_room(room):
+    # A saved work can be handed off from any room, even without timeline tools.
+    links = []
+    if '/production-workspace' in final:
+        from app.services import video_first_draft
+        try:
+            links = linked_works(final)
+            for asset_room, work in links:
+                reason = video_first_draft.deliver_work(asset_room, work, final)
+                if reason:
+                    block(reason + '。' + TOOL + ' と talking-demo-editing/first-draft.md を参照。')
+                    return True
+        except Exception as exc:
+            block(f'リンク先が未照合です。{str(exc)[:160]}')
+            return True
+    if not room or not (edited or videos or handoff):
         return False
     if not videos and re.search(r'中断|中止|停止しま|点検でき|確認できません|作業途中|未完成|完了でき|できませんでした', final):
         return False
-    from app.services import video_first_draft
+    talking = '# 話す人と実物で見せる動画の編集' in results
+    known = is_editor_room(room)
+    if not known and (links or not (edited or handoff and (
+            talking or re.search(r'スヤ|素屋|タイムライン|エディターに', final)))):
+        return False
     try:
-        error = video_first_draft.delivery(room, final, talking='# 話す人と実物で見せる動画の編集' in results)
+        from app.services import editor_rooms, video_first_draft
+        scope = editor_rooms.feedback_scope(room)
+        if scope in links:
+            return False
+        if scope:
+            error = video_first_draft.deliver_work(*scope, final, talking=talking)
+        elif not videos and not links:
+            error = '作品を特定できません。初稿を渡す時は作品ごとのエディターリンクを付けてください'
+        else:
+            return False
     except Exception as exc:
         error = f'初稿の照合データを取得できません（{type(exc).__name__}）。{str(exc)[:130]}'
     if error:
@@ -286,12 +333,10 @@ def main() -> int:
         return 0
     room = current_room()
     path = payload.get("transcript_path") or payload.get("agent_transcript_path") or ""
-    if not room or not path:
-        return 0
     turn_tools = set()
     replies = []
     results, delivered, owner_text = read_transcript(path, turn_tools, replies)
-    if payload.get("hook_event_name") != "SubagentStop":
+    if room and payload.get("hook_event_name") != "SubagentStop":
         from app.services.owner_recordings import loom_ids
         ids = list(dict.fromkeys(i.lower() for i in loom_ids(owner_text)))
         if ids:
@@ -301,10 +346,12 @@ def main() -> int:
     delivered += VIDEO_RE.findall(payload.get("last_assistant_message") or "")
     videos = edited_videos(delivered)
     final = payload.get("last_assistant_message") or (replies[-1] if replies else "")
-    if not videos:
-        if payload.get("hook_event_name") != "SubagentStop" and is_editor_room(room):
-            if editor_gate(room, final, videos, turn_tools, results):
-                return 0
+    if final.strip() == 'REPLY_UNCHANGED':
+        final = next((text for text in reversed(replies) if text.strip() not in ('', 'REPLY_UNCHANGED')), '')
+    if not videos or not room:
+        if editor_gate(room, final, videos, turn_tools, results):
+            return 0
+        if room and payload.get("hook_event_name") != "SubagentStop" and is_editor_room(room):
             start_sweep(room)
         return 0
     session = str(payload.get("session_id") or hashlib.sha1(path.encode()).hexdigest()[:16])
