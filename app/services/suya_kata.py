@@ -14,6 +14,8 @@ import math
 import re
 import unicodedata
 import uuid
+from functools import lru_cache
+from pathlib import Path
 
 r3=lambda x:round(x,3);uid=lambda:'sk_'+uuid.uuid4().hex[:12]
 sh=lambda c,b,n,dy=0:dict(color=c,blur=b,dx=0,dy=dy,repeat=n)
@@ -21,8 +23,8 @@ TALK=dict(font='kozuka-heavy',fontSize=1.3,outlineWidth=1.1,textAlign='center',m
 ST=dict(
  S=dict(TALK,color='#FFFFFF',outlineColor='#111111',shadow=sh('rgba(0,0,0,1)',3,4)),
  M=dict(TALK,color='#000000',outlineColor='#ffffff',shadow=sh('rgba(255,255,255,1)',3,4)),
- topic=dict(textAlign='center',font='kozuka-heavy',color='#ffffff',y=.902,x=-.321,fontSize=.65,outlineColor='#101010',outlineWidth=0,maxWidth=.94,shadow=sh('rgba(0,0,0,0.89)',5,3,3)),
- center=dict(font='kaisei',fontSize=1.9,color='#FFFFFF',outlineWidth=0,shadow=sh('rgba(0,0,0,0.9)',4,3),textAlign='center',maxWidth=.95,y=.47,animation='none'),
+ topic=dict(textAlign='center',font='kozuka-heavy',color='#ffffff',y=.8954,x=-.32005,fontSize=.89,outlineColor='#101010',outlineWidth=0,maxWidth=.94,shadow=sh('rgba(0,0,0,0.89)',5,3,3)),
+ center=dict(font='kaisei',fontSize=TALK['fontSize'],color='#FFFFFF',outlineWidth=0,shadow=sh('rgba(0,0,0,0.9)',4,3),textAlign='center',maxWidth=.95,y=.47,animation='none'),
  sum=dict(font='kozuka-heavy',fontSize=1.5,color='#FFE100',outlineWidth=1,outlineColor='#111111',textAlign='center',maxWidth=.96,y=.05,animation='none'),
  sumh=dict(font='kozuka-heavy',fontSize=.95,color='#FF2A2A',outlineWidth=1.7,outlineColor='#ffffff',textAlign='center',maxWidth=.96,y=.243,skew=-12,animation='none'),
  t1=dict(font='hiragino-w6',fontSize=1.25,color='#FFFFFF',outlineWidth=0,shadow=sh('rgba(0,0,0,0.92)',6,4),textAlign='center',maxWidth=.95,y=.66,animation='none'),
@@ -92,6 +94,205 @@ def _emphasis_errors(clips, low, body):
     return issues
 
 
+# The usual 1920×1080 topic plate excludes the yellow stripe. Coordinates
+# are pixel edges, from the top left. The editor anchors a caption at its bottom.
+TOPIC_BOX = (50, 35, 641, 127)
+
+
+def band_cell(box, ink_size):
+    """Fit a cropped glyph mask to a cell's clear rectangle (exclude border/sloped ends)."""
+    l, t, r, b = box
+    w, h = ink_size
+    if min(w, h, r-l, b-t) <= 0:
+        raise ValueError('文字と枠の寸法を確認してください')
+    scale = min((r-l)*.92/w, (b-t)*.76/h)
+    x, y = round((l+r-w*scale)/2), round((t+b-h*scale)/2)
+    return dict(box=list(box), ink=[x, y, x+round(w*scale), y+round(h*scale)])
+
+
+def measure_cell(box, mask):
+    """White ink on a black full-frame mask, one label per mask, after motion settles."""
+    ink = mask.convert('L').point(lambda v: 255 if v >= 128 else 0).getbbox()
+    if not ink:
+        raise ValueError('帯の文字を読み取れません')
+    return dict(box=list(box), ink=list(ink))
+
+
+def title_band(clip, cells):
+    """Bind measured panel edges to the rendered asset. [] means a title without a strip."""
+    clip['title_band'] = dict(asset_id=clip['asset_id'], cells=copy.deepcopy(cells))
+
+
+def _band_errors(clip):
+    data = clip.get('title_band') or {}
+    cells = data.get('cells')
+    if not isinstance(cells, list) or not clip.get('asset_id') or data.get('asset_id') != clip['asset_id']:
+        return ['題の帯の各欄を計測していないか、題の素材が変わった']
+    errors = []
+    for i, cell in enumerate(cells, 1):
+        try:
+            l, t, r, b = cell['box']
+            x, y, u, v = cell['ink']
+            w, h = r-l, b-t
+            if not (0 <= l < x < u < r and 0 <= t < y < v < b
+                    and min(x-l, r-u) >= .025*w and min(y-t, b-v) >= .06*h
+                    and v-y >= .45*h and abs(x+u-l-r) <= .12*h and abs(y+v-t-b) <= .1*h):
+                errors.append(f'題の帯の{i}欄目の文字の大きさ・余白を確認')
+        except (KeyError, ValueError, TypeError):
+            errors.append(f'題の帯の{i}欄目を計測できない')
+    return errors
+
+
+def topic_style(text):
+    """Use the visible ink of Kozuka H. Keep a conservative fallback off the editing Mac."""
+    if not text.strip() or len(text.splitlines()) != 1 or text != text.strip():
+        raise ValueError('左上の札は前後の空白を除いた1行にしてください')
+    left, top, right, bottom = TOPIC_BOX
+    font = _topic_font()
+    if font is None:
+        units = sum(1 if unicodedata.east_asian_width(c) in 'WFA' else .9 for c in text)
+        shift = 0
+    else:
+        advance = font.getlength(text)
+        bounds = font.getmask(text).getbbox()
+        if not bounds:
+            raise ValueError('左上の札の文字が見えません')
+        start = font.getbbox(text)[0]
+        units = advance / font.size
+        shift = (advance - 2*start - bounds[0] - bounds[2]) / (2*font.size)
+    px = min(50, math.floor((right-left-44)/units))
+    if px < 39:
+        raise ValueError('左上の札を短くしてください ' + text)
+    # CaptionLayer uses a 1.28 line box and an anchor measured up from the bottom.
+    return dict(fontSize=r3(px/(1080*.052)), x=round(((left+right)/2+shift*px)/1920-.5, 5),
+                y=round(1-((top+bottom)/2+.64*px)/1080, 5))
+
+
+@lru_cache(maxsize=1)
+def _topic_font():
+    from PIL import ImageFont
+    path = Path.home() / 'Library/Application Support/Adobe/CoreSync/plugins/livetype/.w/.21542.otf'
+    try:
+        font = ImageFont.truetype(str(path), 100)
+        if font.getname() == ('Kozuka Gothic Pr6N', 'H'):
+            return font
+    except OSError:
+        pass
+    return None
+
+
+def _layout_errors(clips, bad):
+    plates = [c for c in clips if str(c.get('asset_id') or '').startswith(AID['top'])]
+    topics = []
+    for c in clips:
+        label = c.get('label') or ''
+        at = c['timeline_start']
+        name = _at(at)
+        if 'title_band' in c or label.startswith(('タイトル｜', '題の帯')):
+            bad['title-band'].extend(name+' '+reason for reason in _band_errors(c))
+        style = c.get('style')
+        if not isinstance(style, dict):
+            continue
+        if label != '左上の話題' and not (c.get('text') and (style.get('y') or 0) > .80
+                                      and (style.get('x') or 0) < -.15):
+            continue
+        topics.append(c)
+        try:
+            expected = topic_style(c.get('text') or '')
+            valid = (style.get('font') == ST['topic']['font'] and style.get('textAlign') == 'center'
+                     and not style.get('letterSpacing') and style.get('maxWidth', .88) >= .30
+                     and abs(style['fontSize'] - expected['fontSize']) <= .02
+                     and abs(style['x'] - expected['x'])*1920 <= 4
+                     and abs(style['y'] - expected['y'])*1080 <= 3)
+        except (KeyError, ValueError, TypeError):
+            valid = False
+        if not valid:
+            bad['topic-layout'].append(name+' 左上の札の文字の大きさ・位置 '+(c.get('text') or '')[:18])
+        if not any(p['timeline_start'] <= at+.03 and p['timeline_end'] >= c['timeline_end']-.03
+                   and _pose(p.get('transform') or {}) == (1, 0, 0) and not p.get('motion_keys')
+                   for p in plates):
+            bad['topic-layout'].append(name+' 文字の下に所定の枠がない')
+    if plates and not topics:
+        bad['topic-layout'].append('左上の枠に文字がない')
+
+
+def _pose(tf):
+    return tf.get('scale', 1), tf.get('x', 0), tf.get('y', 0)
+
+
+def _target(scale, face, right):
+    # Offset to the centre (or the left third for an insert), limited by the crop.
+    limit = (scale-1)/2
+    x = (.28 if right else .5)-.5-(face-.5)*scale
+    return r3(max(-limit, min(limit, x)))
+
+
+def portrait(parts, face_x, *, scale=1.28, ramp=0, right=None):
+    """Frame a continuous reaction once. face_x is measured in the uncropped shot."""
+    if not parts or not (0 <= face_x <= 1 and scale > 1 and ramp >= 0):
+        raise ValueError('寄る範囲、顔の位置、倍率、時間を確認してください')
+    start = parts[0]['timeline_start']
+    if ramp > parts[-1]['timeline_end']-start:
+        raise ValueError('寄りが場面より長くなっています')
+    def pose(t):
+        z = r3(1+(scale-1)*min(t/ramp, 1)) if ramp else scale
+        return dict(scale=z, x=_target(z, face_x, right), y=0)
+    for c in parts:
+        a = c['timeline_start']-start
+        b = c['timeline_end']-start
+        c['portrait'] = dict(face_x=face_x, right=right['id'] if right else None)
+        c['transform'] = pose(a)
+        c.pop('motion_keys', None)
+        if a < ramp-.0005:
+            c['motion_keys'] = [dict(t=0, ease='linear', **pose(a)),
+                                dict(t=r3(min(b, ramp)-a), ease='hold', **pose(min(b, ramp)))]
+
+
+def _camera_errors(tracks):
+    if not tracks:
+        return []
+    inserts = {c['id']: c for t in tracks[1:] if t.get('type') == 'video'
+               for c in t['clips'] if c.get('id') and c.get('asset_id')
+               and not str(c['asset_id']).startswith(AID['top']) and c.get('opacity', 1) > 0
+               and not (c.get('label') or '').startswith(('LINE案内', '最後のLINE案内'))}
+    errors = []
+    last = None
+    for c in sorted(tracks[0]['clips'], key=lambda clip: clip['timeline_start']):
+        label = c.get('label') or ''
+        if (not c.get('asset_id') or c.get('kind') == 'image' or
+                label.startswith(('タイトル', '冒頭の名乗り', '予告', '画面録画'))):
+            last = None
+            continue
+        a, b = c['timeline_start'], c['timeline_end']
+        poses = [_pose(c.get('transform') or {})]+[_pose(k) for k in c.get('motion_keys') or []]
+        spec = c.get('portrait') or {}
+        face, side = spec.get('face_x'), spec.get('right')
+        if last and last[0] == c['asset_id'] and abs(last[1]-a) <= .04 and last[3] == side:
+            z, x, _ = last[2]
+            if z > 1 and poses[0][0] > 1 and (abs(z-poses[0][0]) > .001 or abs(x-poses[0][1]) > .001):
+                errors.append(_at(a)+' 寄ったまま倍率か横位置が跳ねる')
+        last = c['asset_id'], b, poses[-1], side
+        if max(z for z, _, _ in poses) <= 1:
+            continue
+        if any(abs(x-x2) > .001 and abs(z-z2) < .001
+               for (z, x, _), (z2, x2, _) in zip(poses, poses[1:])):
+            errors.append(_at(a)+' 同じ倍率のまま左右に動く')
+        if side:
+            d = inserts.get(side)
+            if (not d or d['timeline_start'] > a+.033 or d['timeline_end'] < b-.033
+                    or any(p.get('x', 0) <= 0 for p in (d.get('motion_keys') or [d.get('transform') or {}]))):
+                errors.append(_at(a)+' 人物を左へ寄せている間に右の素材がない')
+        if not isinstance(face, (int, float)) or not 0 <= face <= 1:
+            errors.append(_at(a)+' 寄りの基準にした顔の位置が不明')
+            continue
+        if any(abs(x-_target(z, face, side)) > .001 for z, x, _ in poses):
+            errors.append(_at(a)+' 寄りの途中で基準から左右にずれる')
+        z, x, _ = max(poses)
+        if abs(.5+(face-.5)*z+x-(.28 if side else .5)) > .06:
+            errors.append(_at(a)+' 寄った時の顔の位置を確認')
+    return errors
+
+
 class Kata:
   def __init__(s,assets,imp):
     s.A=assets;s.imp=imp;s.O=[[] for _ in range(13)]
@@ -150,15 +351,17 @@ class Kata:
     s.bgm('close',t,end,max(0,BGM['close'][2]-(end-t)))
   def center(s,a,b,text,note=False):
     """中央の明朝。note は会話字幕と一緒に出す短い補足"""
-    return s.cap(8 if note else 7,a,b,text,'center','中央の明朝',**(dict(fontSize=1.45) if note else {}))
+    return s.cap(8 if note else 7,a,b,text,'center','中央の明朝')
   def title(s,t,l1,l2,l3,bg,src,tf=(1.22,.089,.035)):
     s.media(0,t,t+3,bg,'タイトルの下',src,tf)
     s.put(2,dict(id=uid(),label='タイトルのぼかし',timeline_start=r3(t),timeline_end=r3(t+3),region=dict(x=0,y=0,width=1,height=1),style='gaussian',effect_strength=3))
     s.put(3,dict(id=uid(),label='タイトルの暗幕',timeline_start=r3(t),timeline_end=r3(t+3),region=dict(x=0,y=0,width=1,height=1),style='solid',effect_color='#000000',effect_opacity=.28))
     s.cap(4,t,t+3,l1,'t1','タイトル');s.cap(5,t,t+3,l2,'t2','タイトル');s.cap(7,t,t+3,l3,'t3','タイトル');s.se('don',t)
   def topics(s,L,end):
+    styles=[topic_style(text) for _,text in L]
     s.media(5,L[0][0],end,AID['top'],'話題の帯とAIでセミリタイアのロゴ',image=True)
-    for (a,t),(b,_) in zip(L,L[1:]+[(end,0)]):s.cap(6,a,b,t,'topic',**({} if len(t)<=11 else dict(fontSize=round(.65*11/len(t),3))))
+    for (a,t),(b,_),style in zip(L,L[1:]+[(end,0)],styles):
+      s.cap(6,a,b,t,'topic','左上の話題',**style)
   def question(s,a,b,path,t):s.img(7,a,b,path,'質問｜'+t);s.se('q',a)
   def summary(s,a,b,head,l1,l2):
     n=sum(1 if unicodedata.east_asian_width(x) in 'WFA' else .55 for x in head)
@@ -197,7 +400,7 @@ def _at(t):
 def check(seq):
   """「自動」の行ごとの違反 {項目: [どこが・何が]}。空の並びなら合っている。"""
   bad={k:[] for k in ('duration','accent-timing','opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
-                      'ending','music','sound-repeat','lanes','center-mincho')}
+                      'ending','music','sound-repeat','lanes','center-mincho','topic-layout','title-band','camera')}
   tracks=seq.get('tracks') or [];end=seq.get('duration') or 0
   clips=[c for t in tracks for c in t.get('clips',[])]
   a=lambda c:c['timeline_start'];z=lambda c:c['timeline_end'];lab=lambda c:c.get('label') or ''
@@ -205,6 +408,8 @@ def check(seq):
   st=lambda c:c['style'] if isinstance(c.get('style'),dict) else {}
   titles=[c for c in clips if lab(c)=='タイトル' and c.get('text')]
   t0=min(map(a,titles),default=None);t1=max(map(z,titles),default=None)
+  _layout_errors(clips,bad)
+  bad['camera']=_camera_errors(tracks)
   # 予告の曲と題
   op=[c for c in clips if asset(c,BGM['open'][0])]
   if t0 is None:bad['title'].append('題がない')
@@ -237,10 +442,12 @@ def check(seq):
   for c in clips:
     if 'スヤさん' in (c.get('text') or '') and c not in low:bad['suya-name'].append(f"{_at(a(c))} {c['text'][:16]}")
   # 中央の明朝（題を除く）。5分を超える本編で0か所にしない
-  mid=[c for c in clips if c.get('text') and st(c).get('font')==ST['center']['font'] and lab(c)!='タイトル' and a(c)>=body]
+  mid=[c for c in clips if c.get('text') and (lab(c)=='中央の明朝' or (st(c).get('font')==ST['center']['font'] and not lab(c).startswith('タイトル') and a(c)>=body))]
   if end-body>300 and not mid:bad['center-mincho'].append('中央の明朝が1つもない')
   for c in mid:   # 真ん中か、通常字幕の位置か。その間は配置ミスに見える
-    if .15<st(c).get('y',.47)<.42:bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝が真ん中より下に外れている')
+    if st(c).get('fontSize')!=TALK['fontSize'] or st(c).get('font')!=ST['center']['font']:
+      bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝は補足も会話字幕と同じ大きさ')
+    if min(abs((st(c).get('y') or 0)-y) for y in (ST['center']['y'], TALK['y']))>.02:bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝が所定の位置から外れている')
   # 案内と締め
   small=sorted((a(c),z(c)) for c in clips if 'LINE' in lab(c) and '案内' in lab(c) and a(c)>=body and z(c)<end-12)
   runs=[]
