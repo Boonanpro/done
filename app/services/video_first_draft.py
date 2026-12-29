@@ -8,8 +8,9 @@ from pathlib import Path
 
 from app.services import edit_feedback_sources as sources, timeline_draft as td, video_learning as V
 
-CASES = {'suya-youtube': 'スヤ', 'nakamura-line-gift': '中村',
-         'pornanti-line-gift': 'ポルノアンチ', 'new-attack-video': '新アタック'}
+CASES = {'suya-youtube': ('スヤ',), 'nakamura-line-gift': ('中村',),
+         'pornanti-line-gift': ('ポルノアンチ',), 'new-attack-video': ('新アタック',),
+         'kosmos-invest': ('こすもす', '投資チャンネル', 'バフェ犬', 'エンジェル投資家養成')}
 WORKSPACE = Path.home() / 'dan-workspace'
 UPLOADS = Path.home() / 'done' / 'uploads'
 AUTO = '自動'      # 右欄がこの行は、編集の中身を機械が調べる（suya_kata.py）
@@ -50,7 +51,7 @@ def content(room, work):
 
 def infer(title):
     title = (title or '').replace('素屋', 'スヤ')
-    found = [k for k, name in CASES.items() if name in title]
+    found = [k for k, names in CASES.items() if any(name in title for name in names)]
     return found[0] if len(found) == 1 else None
 
 
@@ -101,7 +102,7 @@ def sheet(case):
                 continue
             if ref.startswith('@'):
                 pair = pairs.get(ref[1:])
-                if not pair or CASES.get(case, '') not in pair['case']:
+                if not pair or not any(name in pair['case'] for name in CASES.get(case, ('',))):
                     raise ValueError('案件の実例がありません ' + ref)
                 path = ex / 'img' / (pair['id'] + '.jpg')
             else:
@@ -220,6 +221,42 @@ def check_previous(carry, report, checks):
             raise ValueError('前作の指摘と点検表の項目、その回限りなら理由が必要です ' + text[:60])
 
 
+def waiting(case, work):
+    """同じ案件のほかの作品への指摘のうち、まだ手順書に入っていない物 {発言ID: 原文}。
+
+    手順書に入れる裏の仕事は1日の本数に上限があり、残りは翌日に回る。その間に次の動画を組むと直近の指摘が
+    丸ごと落ちる（2026-12-29 スヤさん6本目。5本目の終盤の指摘が入ったのは、6本目を組んだ約9時間後だった）。"""
+    from app.services import editor_rooms
+    ledger = V.load()
+    done = {j['id'] for j in ledger['jobs'].values() if j['status'] not in ('queued', 'running', 'needs_attention')}
+    rows, scopes = {}, {}
+    for rec in ledger['records']:
+        if not rec.get('feedback') or rec.get('job') in done:
+            continue
+        place = (rec['room'], rec.get('work'))
+        if place not in scopes:
+            scope = place if place[1] else editor_rooms.feedback_scope(rec['room'])
+            item = td._find_content(td._read_contents_raw(scope[0]), scope[1]) if scope else None
+            title = (item or {}).get('title') or ''
+            if item and item.get('video_id'):
+                title = (td._find_content(td._read_contents_raw(scope[0]), item['video_id']) or {}).get('title') or title
+            scopes[place] = (infer(title), scope[1] if scope else None)
+        if scopes[place][0] == case and scopes[place][1] != work:
+            rows.update({f['id']: f['text'] for f in rec['feedback']})
+    return rows
+
+
+def unanswered(late, report):
+    # A note already mapped to the checklist in carry needs no duplicate explanation.
+    mapped = {key.split('/', 1)[1].rsplit('/', 1)[0]: key.rsplit('/', 1)[1]
+              for key in report.get('carry', {})}
+    notes = report.get('waiting', {})
+    if not isinstance(notes, dict):
+        raise ValueError('waiting は発言IDごとの照合結果にしてください')
+    return [key for key, text in late.items() if mapped.get(key) != digest(text)[:16]
+            and (not isinstance(notes.get(key), str) or len(notes[key].strip()) < 8)]
+
+
 def start(room, work, case, editor):
     item = content(room, work)
     if infer(item['title']) not in (None, case):
@@ -246,6 +283,9 @@ def start(room, work, case, editor):
     bad = automatic(case, now['seq'], now['docs'])
     plan['violations'] = {k: bad[k] for k, v in plan['checks'].items() if v['refs'] == [AUTO] and bad[k]}
     V.remember_editor_room(editor)
+    plan['waiting'] = waiting(case, item.get('video_id') or work)
+    if plan['waiting']:
+        V.maybe_start(today_max=None)   # 次の動画が待っているので、1日の上限を待たずに手順書へ入れ始める
     return plan
 
 
@@ -255,6 +295,7 @@ def verify(room, work, report):
     with sources.database() as db:
         case = state(room, work, db).get('case')
     carry = previous_feedback(room, item, case)
+    late = waiting(case, item.get('video_id') or work) if case else {}
     clips = now['ids']
     if not clips or report.get('sequence') != now['hash']:
         raise ValueError('現在のタイムラインと照合してください')
@@ -269,6 +310,10 @@ def verify(room, work, report):
         if data.get('carry_hash', digest({})) != digest(carry):
             raise ValueError('前作の指摘が変わりました。brief を開き直してください')
         check_previous(carry, report, plan['checks'])
+        missed = unanswered(late, report)
+        if missed:
+            raise ValueError('まだ手順書に入っていない直近の指摘です。今回の動画のどこに当てはめたか、当てはまらない理由を '
+                             'waiting に書いてください ' + json.dumps({k: late[k][:160] for k in missed[:8]}, ensure_ascii=False))
         rows = report.get('checks', {})
         if not isinstance(rows, dict):
             raise ValueError('点検表の形式が違います')
@@ -397,6 +442,37 @@ def thumbnail_gate(room, item, case=None):
     return f"サムネ「{item.get('title')}」の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}"
 
 
+def first_handoff(room, item, data, case):
+    """初稿（動画とサムネの各案）の照合が今の中身で済んでいなければ、その理由。"""
+    from app.services.thumbnail_doc import thumbnails_of
+    work = item['id']
+    args = f"--room {room} --work {work}"
+    verified = data.get('verified', {})
+    changed = verified and verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
+    if data.get('delivered') and not (case == 'suya-youtube' and changed):
+        return ''
+    if not verified or changed or verified['revision'] != sheet(case)['revision']:
+        return f"「{item.get('title')}」の初稿の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}"
+    if set(verified.get('carry', {})) != set(previous_feedback(room, item, case)):
+        return f'前作に新しい指摘があります。brief {args} --case {case} → check {args}'
+    if unanswered(waiting(case, work), verified):
+        return f'手順書に未反映の指摘があります。brief {args} --case {case} → check {args}'
+    for thumb in thumbnails_of(room, item['id'], td._read_contents_raw(room)):
+        reason = thumbnail_gate(room, thumb, case)
+        if reason:
+            return reason
+    return ''
+
+
+def edited_at(room, work):
+    """ダンが最後にこのタイムラインへ保存した時刻（UNIX秒）。"""
+    path = td.edit_feed_path(room, work)
+    if not path.is_file():
+        return 0
+    lines = path.read_text(encoding='utf-8').splitlines()
+    return float(json.loads(lines[-1]).get('t', 0)) if lines else 0
+
+
 WORK_LINK = re.compile(
     r"""(?<![\w./:-])(?:https?://dan\.paina\.info)?/production-workspace/?\?[^\s<>\])"'、。】）]+""", re.I)
 
@@ -415,12 +491,30 @@ def linked_works(text):
     return list(links)
 
 
-def delivery(editor, final, *, talking=False, local=True, require_work=False):
+def linked_delivery(final, since):
+    """エディターの部屋の外で組んだ作品も、リンクで初めて渡す前に同じ点検を通す（2026-12-29 スヤさん6本目は、
+    別の部屋で組んでリンクを渡したので、点検が1回も動かなかった）。since（この番の始まり）より後に
+    ダンが保存した作品だけを見る。場所を聞かれてリンクを出すだけの返事は止めない。"""
+    for room, work in linked_works(final):
+        stamp = edited_at(room, work) if since else 0
+        if stamp and stamp < since:
+            continue
+        with sources.database() as db:
+            data = state(room, work, db)
+        if data.get('delivered') and (since or not data.get('verified')):
+            continue  # An existing link, or a work delivered before per-sequence checks.
+        reason = deliver_work(room, work, final)
+        if reason:
+            return reason
+    return ''
+
+
+def delivery(editor, final, *, talking=False, local=True, require_work=False, since=0):
     """An editor URL identifies the work even outside its editing conversation."""
     from app.services import editor_rooms
     links = linked_works(final)
-    for room, work in links:
-        reason = deliver_work(room, work, final, talking=talking)
+    if links:
+        reason = linked_delivery(final, since)
         if reason:
             return reason
     if not local and (links or not require_work):
@@ -435,7 +529,7 @@ def delivery(editor, final, *, talking=False, local=True, require_work=False):
 
 def deliver_work(room, work, final, *, talking=False):
     """Resolve by work identity. An unrelated sending room never supplies its feedback."""
-    from app.services.thumbnail_doc import is_thumbnail, thumbnails_of
+    from app.services.thumbnail_doc import is_thumbnail
     item = content(room, work)
     if is_thumbnail(item):
         return thumbnail_gate(room, item)
@@ -446,16 +540,9 @@ def deliver_work(room, work, final, *, talking=False):
         return '初稿の案件が未指定です。制作の部屋と作品を brief で結んでください。' if talking else ''
     args = f'--room {room} --work {work}'
     verified = data.get('verified', {})
-    changed = verified and verified['sequence'] != td.sequence_hash(td._content_sequence(item) or {})
-    if not data.get('delivered') or (case == 'suya-youtube' and changed):
-        if not verified or changed or verified['revision'] != sheet(case)['revision']:
-            return f'初稿の点検が未完了か、点検後に内容が変わりました。brief {args} --case {case} → check {args}'
-        if set(verified.get('carry', {})) != set(previous_feedback(room, item, case)):
-            return f'前作に新しい指摘があります。brief {args} --case {case} → check {args}'
-        for thumb in thumbnails_of(room, work, td._read_contents_raw(room)):
-            reason = thumbnail_gate(room, thumb, case)
-            if reason:
-                return reason
+    reason = first_handoff(room, item, data, case)
+    if reason:
+        return reason
     editor = data['editor']
     pending = V.pending(editor, before_first=True)
     if pending:
