@@ -287,6 +287,30 @@ def check_tails(rows, report):
         raise ValueError('tails の理由が同じ文です。つなぎ目ごとに外した言葉を書いてください')
 
 
+def borrowed(room, work, case, notes=None, seq=None):
+    """ほかの人の曲・見た目のうち、みきさんの指定が見つからない物 {項目: 説明}（video_own_style）。"""
+    from app.services import video_own_style as O
+    if seq is None:
+        seq = td._content_sequence(content(room, work)) or {}
+    if not any(t.get('clips') for t in seq.get('tracks', [])):
+        return {}
+    from app.api import production_asset_routes as P
+    found = O.borrowed(case, seq, {a['id']: a for a in P._read_assets(room)})
+    if not found or not notes:
+        return found
+    with sources.database() as db:
+        data = state(room, work, db)
+    texts = [m.get('content') or '' for m in V.fetch_messages(data['editor']) if m.get('sender_type') in V.OWNER]
+    texts += feedback(data, room, work).values()
+    return O.unapproved(found, notes, CASES, lambda words: any(words in text for text in texts))
+
+
+def borrowed_reason(left):
+    return ('ほかの人の型が入っています（' + '、'.join(f'{k.split("/")[0]} の{v}' for k, v in list(left.items())[:8]) +
+            '）。この作品の人に合わせて作り直すか、みきさんがその人の物を使うと指定した時だけ、照合の報告の borrow に '
+            '項目ごとの原文を書いてください。項目 ' + '、'.join(left))
+
+
 def start(room, work, case, editor):
     item = content(room, work)
     if infer(item['title']) not in (None, case):
@@ -312,6 +336,7 @@ def start(room, work, case, editor):
     plan['checks'] = rows_for(plan['checks'], now['thumb'])
     bad = automatic(case, now['seq'], now['docs'])
     plan['violations'] = {k: bad[k] for k, v in plan['checks'].items() if v['refs'] == [AUTO] and bad[k]}
+    plan['borrowed'] = {} if now['thumb'] else borrowed(room, work, case, seq=now['seq'])
     V.remember_editor_room(editor)
     plan['waiting'] = waiting(case, item.get('video_id') or work)
     if plan['waiting']:
@@ -330,6 +355,9 @@ def verify(room, work, report):
     if not clips or report.get('sequence') != now['hash']:
         raise ValueError('現在のタイムラインと照合してください')
     if case and not now['thumb']:
+        left = borrowed(room, work, case, report.get('borrow', {}), now['seq'])
+        if left:
+            raise ValueError(borrowed_reason(left))
         check_tails(tails(room, work, now['seq']), report)   # 聞き取りに1〜2分かかるので、記録を開く前に済ませる
     with sources.database() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -568,10 +596,14 @@ def deliver_work(room, work, final, *, talking=False):
     with sources.database() as db:
         data = state(room, work, db)
     case = data.get('case') or infer(item['title'])
-    if not case:
-        return '初稿の案件が未指定です。制作の部屋と作品を brief で結んでください。' if talking else ''
-    args = f'--room {room} --work {work}'
     verified = data.get('verified', {})
+    left = borrowed(room, work, case, verified.get('borrow'))
+    if not case:
+        return ('初稿の案件が未指定です。制作の部屋と作品を brief で結んでください。' +
+                (borrowed_reason(left) if left else '')) if talking or left else ''
+    if left:
+        return borrowed_reason(left)
+    args = f'--room {room} --work {work}'
     reason = first_handoff(room, item, data, case)
     if reason:
         return reason

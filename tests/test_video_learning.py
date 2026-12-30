@@ -621,7 +621,7 @@ def test_thumbnail_is_checked_on_its_own_before_the_first_handoff(draft_case, mo
 def test_kata_builds_what_its_own_check_accepts():
     from app.services import suya_kata as K
     names = [*K.AID.values(), *(v[0] for v in K.SE.values()), *(v[0] for v in K.BGM.values()), 'cam', 'cam2']
-    k = K.Kata({n: dict(metadata=dict(duration=9999)) for n in names}, lambda path, name: 'cam2')
+    k = K.Kata({n: dict(metadata=dict(duration=9999)) for n in names}, lambda path, name: 'cam2', 'suya-youtube')
     k.media(0, 0, 32, 'cam', 'ダイジェスト'); k.bgm('open', 0, 32); k.title(32, '一', '二', '三', 'cam', 0)
     k.media(0, 35, 400, 'cam', '本編'); k.bgm('main', 34.8, 380); k.closing(380, 410); k.center(50, 52, '誰が？'); k.topics([(35, '話題')], 400)
     k.talk(36, 38, 'S', '答えは{y:これ}'); k.question(38, 40, 'q.png', '何？'); k.talk(40, 42, 'M', 'なるほど')
@@ -714,10 +714,11 @@ def test_suya_spoken_emphasis_and_length():
     from app.services import suya_kata as K
     early = dict(timeline_start=819.17, timeline_end=823.1, ae_text=dict(values=['人への投資']))
     assert K.check(dict(tracks=[dict(clips=[early])])).get('accent-timing')
-    assert not K.check(dict(duration=900))['duration']
-    assert K.check(dict(duration=900.01))['duration']
+    assert 'duration' not in K.check(dict(duration=1500))   # 尺の目安では止めない（12/30）
+    with pytest.raises(ValueError, match='スヤさんの動画だけ'):
+        K.Kata({}, None)
     assets = {'card': {}, K.SE['pop'][0]: dict(metadata=dict(duration=1))}
-    k = K.Kata(assets, None)
+    k = K.Kata(assets, None, 'suya-youtube')
     words = [dict(word='やっぱ', start=821.42), dict(word='人', start=821.70),
              dict(word='への', start=822.1), dict(word='投資', start=822.38)]
     card = k.emphasis(819.17, 823.1, 'card', '人への投資', 'tmpl', words,
@@ -821,3 +822,50 @@ def test_daily_limit_is_lifted_for_next_edit_only(ledger):
     run = lambda limit: V.maybe_start(today_max=limit, create=lambda job, room: calls.append(room))
     assert not run(1) and calls == []
     assert run(None) and calls == ['e']
+
+
+def test_another_persons_style_needs_the_owners_words(draft_case, monkeypatch):
+    """2026-12-30 こすもすさんのVSLが、スヤさんの曲と帯のまま届いた。"""
+    D, item = draft_case
+    from app.api import production_asset_routes as P
+    item['title'] = 'VSL｜エンジェル投資家養成講座（バフェ犬さんインタビュー）'
+    item['timeline']['sequence']['tracks'] += [
+        dict(type='audio', clips=[dict(id='m', asset_id='song', role='bgm', timeline_start=45, timeline_end=60)]),
+        dict(type='video', clips=[dict(id='b', label='話題の帯', timeline_start=45, timeline_end=60)])]
+    monkeypatch.setattr(P, '_read_assets', lambda _: [dict(id='song', filename='BGM Dog and Pony Show（Silent Partner）')])
+    monkeypatch.setattr(D, 'tails', lambda *a: [])
+    song, band = 'suya-youtube/曲 Dog and Pony Show', 'suya-youtube/左上の話題の帯'
+    # 案件を結ぶ前でも、リンクで渡す時に止まる
+    assert 'ほかの人の型' in D.deliver_work('asset', 'work', '初稿です')
+    plan = D.start('asset', 'work', 'kosmos-invest', 'editor')
+    assert set(plan['borrowed']) == {song, band}
+    rows = {k: dict(clips=['v1'], refs=v['refs'], observed=k + 'の完成画面と元の収録を見比べた結果') for k, v in plan['checks'].items()}
+    report = dict(checks=rows, sequence=plan['sequence'], revision=plan['revision'])
+    words = '曲も帯もスヤさんのと同じにして'
+    with pytest.raises(ValueError, match='ほかの人の型'):
+        D.verify('asset', 'work', report)
+    report['borrow'] = {song: words, band: words}
+    with pytest.raises(ValueError, match='ほかの人の型'):   # 本人が言っていない言葉では通らない
+        D.verify('asset', 'work', report)
+    monkeypatch.setattr(V, 'fetch_messages', lambda _: [msg('q', 'human', words, 1)])
+    report['borrow'].pop(band)
+    with pytest.raises(ValueError, match='話題の帯'):   # 言われた物だけ
+        D.verify('asset', 'work', report)
+    report['borrow'][band] = words
+    D.verify('asset', 'work', report)
+    assert 'ほかの人の型' not in D.deliver_work('asset', 'work', '初稿です')
+    # 一度渡した後の直しでも、混ざったら止まる
+    with D.sources.database() as db:
+        D.save('asset', 'work', db, dict(case='kosmos-invest', editor='editor', title='x', delivered=True, reviews={}, baseline={}))
+    assert 'ほかの人の型' in D.deliver_work('asset', 'work', '直しました')
+
+
+def test_own_style_is_free_for_its_owner_and_common_parts_are_free_for_all():
+    from app.services import video_own_style as O
+    seq = dict(tracks=[dict(clips=[dict(asset_id='a', timeline_start=0), dict(label='話題の帯', timeline_start=0),
+                                   dict(text='質問', label='こすもすさんの質問', style=dict(font='kozuka-heavy'), timeline_start=0)])])
+    assets = dict(a=dict(filename='BGM 冒頭 Typography Loop'))
+    assert not O.borrowed('suya-youtube', seq, assets)
+    assert len(O.borrowed('kosmos-invest', seq, assets)) == 2
+    seq['tracks'][0]['clips'] = seq['tracks'][0]['clips'][2:]
+    assert not O.borrowed('kosmos-invest', seq, assets)

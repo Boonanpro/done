@@ -1,0 +1,16 @@
+{
+  "suya-youtube": {
+    "music": ["Typography Loop", "Dog and Pony Show", "Viral Path"],
+    "looks": [
+      {"name": "左上の話題の帯", "label": "^(話題の帯|左上の話題)"},
+      {"name": "質問の札（縁つきの帯）", "label": "^問いの(縁|背景)$"},
+      {"name": "まとめの帯", "label": "^まとめテロップの帯"},
+      {"name": "題と中央の明朝（解星）", "font": "kaisei"}
+    ]
+  },
+  "nakamura-line-gift": {"music": ["Two Five Waves"], "looks": []},
+  "pornanti-line-gift": {
+    "music": ["Technology Dark", "Ongoing Investigation", "Documentary Story", "Emotional Documentary Minimal Ambient"],
+    "looks": []
+  }
+}
