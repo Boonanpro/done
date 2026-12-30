@@ -518,7 +518,7 @@ def check(seq):
       if len({_pose(k) for k in keys})>1:
         bad['ending'].append(_at(a(c))+' 締めのQRは位置と大きさを固定する')
   if not any(asset(c,AID['button']) and z(c)>end-6 for c in clips):bad['ending'].append('最後に登録のお願いがない')
-  if not any('案内' in lab(c) and end-11<a(c)<end-7 for c in clips):bad['ending'].append('登録のお願いの前にQRの案内がない')
+  if not any(lab(c)=='最後のLINE案内' and end-11<a(c)<end-7 for c in clips):bad['ending'].append('登録のお願いの前にQRの案内がない')
   # 音
   bg=sorted((c for c in clips if c.get('role')=='bgm'),key=a);t=0
   for c in bg:

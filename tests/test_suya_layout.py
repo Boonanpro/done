@@ -157,6 +157,8 @@ def test_ending_qr_stays_still_and_rejects_position_jump():
     assert not card.get('motion_keys') and not K.check(seq)['ending']
     card['motion_keys'] = [dict(t=0, x=0, ease='hold'), dict(t=3, x=-.08)]
     assert K.check(seq)['ending']
+    seq['tracks'][3]['clips'].remove(card)
+    assert K.check(seq)['ending']
 
 
 def test_voice_cta_is_not_an_extra_periodic_qr():
