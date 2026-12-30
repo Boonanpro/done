@@ -257,6 +257,36 @@ def unanswered(late, report):
             and (not isinstance(notes.get(key), str) or len(notes[key].strip()) < 8)]
 
 
+def tails(room, work, seq=None):
+    """声のつなぎ目を元の録画と比べ、語尾が欠けた所を返す（speech_cuts）。同じ切れ目は二度聞かない。"""
+    from app.services import speech_cuts as S
+    if seq is None:
+        seq = td._content_sequence(content(room, work)) or {}
+    if not any(t.get('type') == 'audio' and any(c.get('asset_id') for c in t.get('clips', [])) for t in seq.get('tracks', [])):
+        return []
+    from app.api import production_asset_routes as P
+    assets = {a['id']: a for a in P._read_assets(room)}
+    try:
+        return S.find(seq, assets, P._asset_source_path, cache=V.ROOT / 'speech_cuts.json')
+    except Exception as exc:
+        raise ValueError(f'声のつなぎ目を元の録画と比べられません（{type(exc).__name__}: {str(exc)[:120]}）') from exc
+
+
+def check_tails(rows, report):
+    """欠けた語尾は直す。わざとそこで切った所だけ、つなぎ目ごとに理由を残す。"""
+    notes = report.get('tails', {})
+    if not isinstance(notes, dict):
+        raise ValueError('tails はクリップIDごとの理由にしてください')
+    from app.services.speech_cuts import describe
+    left = [r for r in rows if not isinstance(notes.get(r['clip']), str) or len(notes[r['clip']].strip()) < 8]
+    if left:
+        raise ValueError(f'語尾が切れています（{len(left)}か所）。source_end を直す時刻まで延ばしてください。後ろの言葉をわざと'
+                         '外した所だけ、何を外したかを tails にクリップIDごとに書いてください\n' + '\n'.join(map(describe, left)))
+    used = [notes[r['clip']].strip() for r in rows]
+    if len(set(used)) != len(used):
+        raise ValueError('tails の理由が同じ文です。つなぎ目ごとに外した言葉を書いてください')
+
+
 def start(room, work, case, editor):
     item = content(room, work)
     if infer(item['title']) not in (None, case):
@@ -299,6 +329,8 @@ def verify(room, work, report):
     clips = now['ids']
     if not clips or report.get('sequence') != now['hash']:
         raise ValueError('現在のタイムラインと照合してください')
+    if case and not now['thumb']:
+        check_tails(tails(room, work, now['seq']), report)   # 聞き取りに1〜2分かかるので、記録を開く前に済ませる
     with sources.database() as db:
         db.execute('BEGIN IMMEDIATE')
         data = state(room, work, db)

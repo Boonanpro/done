@@ -7,6 +7,7 @@
   python scripts/video_learning.py sweep    --room <部屋>             エディターの部屋の本人の言葉を裏で仕分けて記録
   python scripts/video_learning.py evidence --job <id> --output <JSON>    学習の仕事が読む証拠
   python scripts/video_learning.py complete --job <id> --report <JSON>    学習の仕事の報告書を確かめて終える
+  python scripts/video_learning.py tails    --room <素材の部屋> --work <作品>   語尾が切れたつなぎ目と直す時刻
   python scripts/video_learning.py status
 
 --room を省くと、この部屋（video_learning.room_from_env）。
@@ -40,6 +41,8 @@ def main(argv=None):
     s = sub.add_parser('evidence'); s.add_argument('--job', required=True); s.add_argument('--output', required=True)
     s = sub.add_parser('complete'); s.add_argument('--job', required=True); s.add_argument('--report', required=True)
     sub.add_parser('status')
+    s = sub.add_parser('tails', help='声のつなぎ目を元の録画と比べ、語尾が切れた所と直す時刻を出す')
+    s.add_argument('--room', required=True, help='素材の部屋'); s.add_argument('--work', required=True, help='作品ID')
     for name in ('brief', 'check', 'score', 'review'):
         s = sub.add_parser(name)
         s.add_argument('--room', required=True, help='素材の部屋')
@@ -51,6 +54,14 @@ def main(argv=None):
         if name in ('check', 'review'):
             s.add_argument('--report', required=True)
     a = p.parse_args(argv)
+    if a.action == 'tails':
+        from app.services import speech_cuts, video_first_draft as D
+        try:
+            rows = D.tails(a.room, a.work)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print('\n'.join([*map(speech_cuts.describe, rows), f'[video_learning] tails={len(rows)}']))
+        return
     if a.action in ('brief', 'check', 'score', 'review'):
         from app.services import video_first_draft as D
         try:
