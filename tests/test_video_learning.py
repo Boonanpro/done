@@ -626,7 +626,7 @@ def test_kata_builds_what_its_own_check_accepts():
     k.media(0, 35, 400, 'cam', '本編'); k.bgm('main', 34.8, 380); k.closing(380, 410); k.center(50, 52, '誰が？'); k.topics([(35, '話題')], 400)
     k.talk(36, 38, 'S', '答えは{y:これ}'); k.question(38, 40, 'q.png', '何？'); k.talk(40, 42, 'M', 'なるほど')
     for t in (60, 120, 180):
-        k.small(t, t + 10, 'small.png')
+        k.small(t, t + 20, 'small.png')
     seq = k.sequence({}, k.ending(400, 'band.png'))
     assert not {n: v for n, v in K.check(seq).items() if v}
     talk = next(c for t in seq['tracks'] for c in t['clips'] if c.get('text') == '答えはこれ')
