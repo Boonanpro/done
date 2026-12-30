@@ -12,5 +12,9 @@
   "pornanti-line-gift": {
     "music": ["Technology Dark", "Ongoing Investigation", "Documentary Story", "Emotional Documentary Minimal Ambient"],
     "looks": []
+  },
+  "kosmos-invest": {
+    "music": ["Suspense Pulse Tension", "Financial Crisis Background", "Mysterious Lounge Beat"],
+    "looks": [{"name": "左上の生成り色の紙の問い", "label": "^いま話していること"}]
   }
 }
