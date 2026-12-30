@@ -7,7 +7,7 @@ from app.services import suya_kata as K
 
 
 def make():
-    return K.Kata({k: {} for k in ['cam', 'demo', 'opening', K.AID['top']]}, None)
+    return K.Kata({k: {} for k in ['cam', 'demo', 'opening', K.AID['top']]}, None, 'suya-youtube')
 
 
 def check(k):
@@ -150,7 +150,7 @@ def test_qr_rejects_short_late_missing_or_overlong_runs(starts, length):
 
 
 def test_ending_qr_stays_still_and_rejects_position_jump():
-    k = K.Kata({a: {'metadata': {'duration': 2}} for a in [*K.AID.values(), K.SE['end'][0], 'band']}, lambda *_: 'band')
+    k = K.Kata({a: {'metadata': {'duration': 2}} for a in [*K.AID.values(), K.SE['end'][0], 'band']}, lambda *_: 'band', 'suya-youtube')
     k.ending(50, 'band')
     seq = k.sequence({}, 60)
     card = seq['tracks'][3]['clips'][0]

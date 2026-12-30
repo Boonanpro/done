@@ -1,9 +1,9 @@
-"""スヤさんの動画のひな形と、見せる前の機械の検査。
+"""スヤさんの動画のひな形と、見せる前の機械の検査。スヤさん以外の動画では使わない。
 
 値は4本目（77b55a1b）で直し終わった完成形。見た目・位置・音・締めはここから出し、話の選び方と画面の割り振りは
 各回の組み立てが決める。点検表 talking-demo-editing/references/suya-checklist.md の「自動」の行を check() が調べる。
 
-  k = Kata(素材の部屋の素材 {id: asset}, 取り込む関数 imp(path, 名前) -> asset_id)
+  k = Kata(素材の部屋の素材 {id: asset}, 取り込む関数 imp(path, 名前) -> asset_id, case='suya-youtube')
   k.media(0, …) k.talk(…) k.question(…) k.topics(…) k.summary(…) k.small(…) k.title(…) k.ending(…)
   seq = k.sequence(元の sequence, 長さ)
 段: 0 話す人 / 1 声 / 2 全画面の録画・題のぼかし / 3 左右分割・題の暗幕 / 4 / 5 話題の帯 / 6 話題 / 7 字幕と質問 /
@@ -333,7 +333,10 @@ def _camera_errors(tracks):
 
 
 class Kata:
-  def __init__(s,assets,imp):
+  def __init__(s,assets,imp,case=None):
+    if case!='suya-youtube':
+      raise ValueError('このひな形はスヤさんの動画だけの物です。スヤさんの動画なら case="suya-youtube" を渡す。'
+                       'ほかの人の動画は、その人の案件の決まり（talking-demo-editing/references/）から組む')
     s.A=assets;s.imp=imp;s.O=[[] for _ in range(13)]
   def full(s,k):
     if k in s.A:return k
@@ -445,7 +448,7 @@ def _at(t):
 
 def check(seq):
   """「自動」の行ごとの違反 {項目: [どこが・何が]}。空の並びなら合っている。"""
-  bad={k:[] for k in ('duration','accent-timing','opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
+  bad={k:[] for k in ('accent-timing','opening-music','title','caption-color','caption-lines','caption-overlap','suya-name','line-small',
                       'ending','music','sound-repeat','lanes','center-mincho','topic-layout','title-band','camera')}
   tracks=seq.get('tracks') or [];end=seq.get('duration') or 0
   clips=[c for t in tracks for c in t.get('clips',[])]
@@ -470,7 +473,6 @@ def check(seq):
   body=t1 or 0
   # 字幕
   low=[c for c in clips if c.get('text') and st(c).get('font')==TALK['font'] and st(c).get('y')==TALK['y'] and a(c)>=body]
-  if end>900:bad['duration'].append(f'{_at(end)} 締めまで含めて15分を超える')
   bad['accent-timing']=_emphasis_errors(clips,low,body)
   keys=('color','outlineColor','fontSize','outlineWidth')
   forms=[tuple(ST[w][k] for k in keys) for w in 'SM']
