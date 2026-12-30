@@ -114,3 +114,60 @@ def test_screen_zoom_and_unrelated_channels_are_not_subject_to_portrait_rules():
     sheet = draft.sheet('suya-youtube')
     for name in ('camera', 'topic-layout', 'title-band', 'center-mincho'):
         assert sheet['checks'][name]['refs'] == [draft.AUTO]
+
+
+def test_periodic_qr_keeps_left_title_hides_logo_and_has_a_readable_window():
+    k = make()
+    k.imp = lambda *_: 'demo'
+    k.topics([(0, '店舗の選び方'), (77, '人件費は？')], 600)
+    for start in (61, 250, 490):
+        k.small(start, start+20, 'band')
+    seq = k.sequence({}, 620)
+    errors = K.check(seq)
+    assert not errors['line-small'] and not errors['topic-layout']
+    plates = seq['tracks'][5]['clips']
+    assert [(p['timeline_start'], p['timeline_end']) for p in plates
+            if p.get('crop', {}).get('right') == .3] == [(61, 81), (250, 270), (490, 510)]
+    assert all(not p.get('crop') for p in plates[::2])
+    assert not k.O[5][0].get('crop') and len(k.O[5]) == 1
+    plates[0]['crop'] = plates[1]['crop']
+    assert K.check(seq)['line-small']
+    del plates[0]['crop']
+    plates[1]['timeline_start'] += .5
+    assert K.check(seq)['topic-layout']
+    assert K.check(seq)['line-small']
+
+
+@pytest.mark.parametrize('starts,length', [([60, 200, 300], 10), ([245, 340, 450], 20),
+                                           ([60, 300], 20), ([60, 240, 350, 450], 35)])
+def test_qr_rejects_short_late_missing_or_overlong_runs(starts, length):
+    k = make()
+    k.imp = lambda *_: 'demo'
+    k.topics([(0, '事業を買う')], 600)
+    for start in starts:
+        k.small(start, start+length, 'band')
+    assert K.check(k.sequence({}, 620))['line-small']
+
+
+def test_ending_qr_stays_still_and_rejects_position_jump():
+    k = K.Kata({a: {'metadata': {'duration': 2}} for a in [*K.AID.values(), K.SE['end'][0], 'band']}, lambda *_: 'band')
+    k.ending(50, 'band')
+    seq = k.sequence({}, 60)
+    card = seq['tracks'][3]['clips'][0]
+    assert not card.get('motion_keys') and not K.check(seq)['ending']
+    card['motion_keys'] = [dict(t=0, x=0, ease='hold'), dict(t=3, x=-.08)]
+    assert K.check(seq)['ending']
+
+
+def test_voice_cta_is_not_an_extra_periodic_qr():
+    k = make()
+    k.imp = lambda *_: 'demo'
+    k.topics([(0, '問い合わせ方法')], 600)
+    for start, length in ((30, 15), (200, 30), (400, 21)):
+        k.small(start, start+length, 'band')
+    k.img(3, 530, 538, 'band', 'LINE案内｜相談会のQR')
+    seq = k.sequence({}, 620)
+    assert not K.check(seq)['line-small']
+    assert seq['tracks'][5]['clips'][-2]['timeline_start'] == 530
+    seq['tracks'][5]['clips'][-1]['timeline_end'] -= .48
+    assert K.check(seq)['topic-layout']

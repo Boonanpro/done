@@ -181,8 +181,49 @@ def _topic_font():
     return None
 
 
+def _ranges(clips):
+    """フェードで分けた画像も、連続して見える時間で数える。"""
+    runs = []
+    for x, y in sorted((c['timeline_start'], c['timeline_end']) for c in clips):
+        if runs and x <= runs[-1][1] + .001:
+            runs[-1][1] = max(y, runs[-1][1])
+        else:
+            runs.append([x, y])
+    return runs
+
+
+def _small_qr(c):
+    return (c.get('label') or '').startswith('LINE案内（この回のQR）')
+
+
+def _spoken_qr(c):
+    label = c.get('label') or ''
+    return label.startswith('LINE案内｜') and 'QR' in label
+
+
+def _logo_off(c):
+    crop = c.get('crop') or {}
+    return .30 <= crop.get('right', 0) <= .50 and not any(crop.get(k) for k in ('top', 'left', 'bottom'))
+
+
+def _topic_plate_parts(plate, windows):
+    """右だけを隠し、同じ章が続く間も左の札は残す。"""
+    a, b = plate['timeline_start'], plate['timeline_end']
+    points = [a] + [t for run in windows for t in run if a < t < b] + [b]
+    for i, (x, y) in enumerate(zip(points, points[1:])):
+        part = dict(plate, timeline_start=x, timeline_end=y, source_end=r3(y-x))
+        if i:
+            part['id'] = uid()
+        if any(u <= x < v for u, v in windows):
+            part.update(label='話題の帯（QRの間はロゴなし）',
+                        crop=dict(left=0, top=0, right=.30, bottom=0))
+        yield part
+
+
 def _layout_errors(clips, bad):
     plates = [c for c in clips if str(c.get('asset_id') or '').startswith(AID['top'])]
+    frames = _ranges(p for p in plates if _pose(p.get('transform') or {}) == (1, 0, 0)
+                     and not p.get('motion_keys') and (not any((p.get('crop') or {}).values()) or _logo_off(p)))
     topics = []
     for c in clips:
         label = c.get('label') or ''
@@ -208,9 +249,7 @@ def _layout_errors(clips, bad):
             valid = False
         if not valid:
             bad['topic-layout'].append(name+' 左上の札の文字の大きさ・位置 '+(c.get('text') or '')[:18])
-        if not any(p['timeline_start'] <= at+.03 and p['timeline_end'] >= c['timeline_end']-.03
-                   and _pose(p.get('transform') or {}) == (1, 0, 0) and not p.get('motion_keys')
-                   for p in plates):
+        if not any(x <= at+.03 and y >= c['timeline_end']-.03 for x, y in frames):
             bad['topic-layout'].append(name+' 文字の下に所定の枠がない')
     if plates and not topics:
         bad['topic-layout'].append('左上の枠に文字がない')
@@ -373,7 +412,7 @@ class Kata:
       c=s.img(9,t,t+d,path,'LINE案内（この回のQR）');c['opacity']=o;t+=d
   def ending(s,t,band):
     s.media(0,t,t+10,AID['endbg'],'最後の案内の背景',image=True)
-    c=s.img(3,t,t+5,band,'最後のLINE案内');c['motion_keys']=[dict(t=0,scale=.66,x=0,y=-.06,ease='ease_out'),dict(t=.25,scale=.8,x=0,y=-.06,ease='hold')]
+    s.img(3,t,t+5,band,'最後のLINE案内',tf=(.62,0,-.06))
     for x,y in((.29,.69),(.94,1.34),(1.59,5)):s.cap(7,t+x,t+y,'▼リンクは概要欄から▼','link')
     s.media(3,t+5,t+10,AID['icon'],'スヤのチャンネルのアイコン',image=True,pop=True)
     s.media(4,t+5.3,t+8.33,AID['button'],'チャンネル登録のボタン',tf=(1,0,.345))
@@ -382,6 +421,13 @@ class Kata:
   def sequence(s,base,T):
     q={k:copy.deepcopy(v) for k,v in base.items() if k!='tracks'};q['duration']=T
     q['tracks']=[dict(id='ln_'+uuid.uuid4().hex[:11],type='audio' if i in(1,11,12) else 'video',clips=sorted(o,key=lambda c:c['timeline_start'])) for i,o in enumerate(s.O)]
+    windows = _ranges(c for track in q['tracks'] for c in track['clips']
+                      if _small_qr(c) or _spoken_qr(c))
+    if windows:
+      q['tracks'][5]['clips'] = [
+          part for c in q['tracks'][5]['clips']
+          for part in (_topic_plate_parts(c, windows)
+                       if c.get('label') == '話題の帯とAIでセミリタイアのロゴ' else [c])]
     for a,b in zip(q['tracks'][11]['clips'],q['tracks'][11]['clips'][1:]):   # 前の効果音の尻尾は次の音の頭で止める
       if a['timeline_end']>b['timeline_start']:a['timeline_end']=b['timeline_start'];a['source_end']=r3(a['source_start']+a['timeline_end']-a['timeline_start'])
     for i in(11,12):
@@ -449,12 +495,28 @@ def check(seq):
       bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝は補足も会話字幕と同じ大きさ')
     if min(abs((st(c).get('y') or 0)-y) for y in (ST['center']['y'], TALK['y']))>.02:bad['center-mincho'].append(f'{_at(a(c))} 中央の明朝が所定の位置から外れている')
   # 案内と締め
-  small=sorted((a(c),z(c)) for c in clips if 'LINE' in lab(c) and '案内' in lab(c) and a(c)>=body and z(c)<end-12)
-  runs=[]
-  for x,y in small:
-    if runs and x-runs[-1][1]<.2:runs[-1][1]=max(y,runs[-1][1])
-    else:runs.append([x,y])
-  if sum(7<=y-x<=14 for x,y in runs)<3:bad['line-small'].append('約10秒の案内が3回に足りない')
+  runs = _ranges(c for c in clips if _small_qr(c) and a(c)>=body and z(c)<=end-10)
+  plates = [c for c in clips if asset(c,AID['top'])]
+  hidden = _ranges(p for p in plates if _logo_off(p))
+  if len(runs)<3:
+    bad['line-small'].append('本編の定期案内が3回に足りない')
+  if runs and runs[0][0]>240:
+    bad['line-small'].append('最初の案内が開始4分を過ぎている')
+  for x,y in runs:
+    if not 15<=round(y-x,3)<=30:
+      bad['line-small'].append(_at(x)+' 定期案内は15〜30秒')
+    if (not any(u<=x+.001 and v>=y-.001 for u,v in hidden)
+        or any(a(p)<y-.001 and z(p)>x+.001 and not _logo_off(p) for p in plates)):
+      bad['line-small'].append(_at(x)+' 左の帯を残して右上のロゴを隠す')
+  windows = _ranges(c for c in clips if _small_qr(c) or _spoken_qr(c))
+  for x,y in hidden:
+    if not any(u<=x+.001 and v>=y-.001 for u,v in windows):
+      bad['line-small'].append(_at(x)+' 案内の前後で右上のロゴを戻す')
+  for c in clips:
+    if lab(c)=='最後のLINE案内':
+      keys = c.get('motion_keys') or []
+      if len({_pose(k) for k in keys})>1:
+        bad['ending'].append(_at(a(c))+' 締めのQRは位置と大きさを固定する')
   if not any(asset(c,AID['button']) and z(c)>end-6 for c in clips):bad['ending'].append('最後に登録のお願いがない')
   if not any('案内' in lab(c) and end-11<a(c)<end-7 for c in clips):bad['ending'].append('登録のお願いの前にQRの案内がない')
   # 音
